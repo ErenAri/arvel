@@ -2,6 +2,7 @@
 
 > **Status:** LOCKED — Single Source of Truth
 > **Language:** **ARVEL** (*Arenas, Regions, Value Exclusivity, and Leaf-compilation*)
+> **CLI & File Extensions:** `arvel` toolchain; `.arvel.api` (interface) and `.arvel.impl` (implementation)
 > **Target Domain:** GC-free, memory-safe systems programming for massive codebases (1M–10M+ LOC)
 > **Authority:** Every subsequent specification (grammar, type system, memory model, IR, codegen, linker, runtime, standard library) **MUST** conform to `INV-01` through `INV-15` and the Hard Prohibitions below. Any design proposal that contradicts an invariant is rejected by default.
 
@@ -55,13 +56,13 @@ Arvel's surface grammar is strictly **context-free**, deterministic with **singl
   2. The lexer requires zero symbol-table or type-checker feedback.
   3. Parsing throughput scales linearly with file size and CPU cores with zero speculative backtracking.
 
-#### `INV-05`: Explicit `.api` / `.impl` File Split & Hermetic Module Boundaries
-Every module is explicitly partitioned into a public interface file (`.api`) and one or more implementation files (`.impl`), following the Carbon model. **`.impl` files cannot import other `.impl` files**—all cross-module dependencies must traverse `.api` boundaries. Trait/interface implementations obey strict orphan rules (coherence checked locally without whole-program search).
+#### `INV-05`: Explicit `.arvel.api` / `.arvel.impl` File Split & Hermetic Module Boundaries
+Every module is explicitly partitioned into a public interface file (`.arvel.api`) and one or more implementation files (`.arvel.impl`), following the Carbon model. **`.arvel.impl` files cannot import other `.arvel.impl` files**—all cross-module dependencies must traverse `.arvel.api` boundaries. Trait/interface implementations obey strict orphan rules (coherence checked locally without whole-program search).
 
-- **Rationale:** Enforces a strict compilation firewall at the filesystem and dependency-graph level. Editing an `.impl` file can never trigger downstream re-typechecking of dependent modules.
+- **Rationale:** Enforces a strict compilation firewall at the filesystem and dependency-graph level. Editing an `.arvel.impl` file can never trigger downstream re-typechecking of dependent modules.
 - **Verification Criteria:**
-  1. Module resolver rejects any import targeting an `.impl` file with a hard compile error.
-  2. Modifying any `.impl` file without changing its `.api` file results in **zero** downstream `.api` or `.impl` re-analysis (verified by incremental build telemetry).
+  1. Module resolver rejects any import targeting an `.arvel.impl` file with a hard compile error.
+  2. Modifying any `.arvel.impl` file without changing its `.arvel.api` file results in **zero** downstream `.arvel.api` or `.arvel.impl` re-analysis (verified by incremental build telemetry).
   3. Orphan-rule checker rejects any trait/interface implementation where neither the trait nor the primary target type is defined in the current package.
 
 #### `INV-06`: Four-Unit Incremental Analysis (`Layout`, `Type`, `Value`, `Body`) & Leaf-Only Function Bodies
@@ -91,9 +92,9 @@ The compiler is architected as a long-lived incremental query engine combining *
 
 - **Rationale:** Ensures sub-second edit-compile-test loops in multi-million-LOC workspaces and enables team-wide artifact sharing without rebuilding unchanged subgraphs.
 - **Verification Criteria:**
-  1. Re-running a query whose inputs changed semantically-equivalently (e.g., whitespace/comment edit or `.impl`-only change) backdates its revision and triggers **0** downstream recomputations.
+  1. Re-running a query whose inputs changed semantically-equivalently (e.g., whitespace/comment edit or `.arvel.impl`-only change) backdates its revision and triggers **0** downstream recomputations.
   2. Every query records exact read dependencies sufficient to emit a deterministic constructive trace key (`BLAKE3`) for cache lookup.
-  3. Durability tiers separate stdlib/third-party `.api` files from actively edited workspace `.impl` files so unchanged dependencies are skipped in O(1).
+  3. Durability tiers separate stdlib/third-party `.arvel.api` files from actively edited workspace `.arvel.impl` files so unchanged dependencies are skipped in O(1).
 
 #### `INV-09`: Definition-Site Checked Hybrid Generics (Witness-Table Debug / Budgeted Overlay Release)
 Generics are **definition-site type-checked** against explicit interface/trait constraints.
@@ -187,13 +188,13 @@ The following features, patterns, and architectural shortcuts are **permanently 
 | **P-01** | **First-class lifetime-annotated references (`&'a T`)** | `INV-01`, `INV-06` | Reintroduces viral lifetime polymorphism across APIs, breaks MVS simplicity, explodes type-checker complexity, and pushes borrow-checking costs into cross-module signatures. |
 | **P-02** | **Global tracing Garbage Collection (GC)** | `INV-01`, `INV-03` | Destroys deterministic latency and memory footprint guarantees, requires write barriers / safepoints / runtime metadata everywhere, and disqualifies Arvel for hard-realtime/OS/embedded systems. |
 | **P-03** | **Default global reference counting (Perceus-everywhere)** | `INV-01`, `INV-03` | Injects hidden retain/release traffic into hot loops, degrades cache locality, forces atomic/sync overhead on shared graphs, and violates the 0%-overhead MVS core. |
-| **P-04** | **Body-derived return-provenance summaries (Vx-style)** | `INV-03`, `INV-05`, `INV-06` | Forces callers to depend on callee function bodies to know aliasing/provenance, destroying `Body`-leaf isolation and breaking separate compilation across `.api`/`.impl` boundaries. |
+| **P-04** | **Body-derived return-provenance summaries (Vx-style)** | `INV-03`, `INV-05`, `INV-06` | Forces callers to depend on callee function bodies to know aliasing/provenance, destroying `Body`-leaf isolation and breaking separate compilation across `.arvel.api`/`.arvel.impl` boundaries. |
 | **P-05** | **Angle-bracket generics (`<T>`) or context-sensitive parsing** | `INV-04` | Breaks LL(1) determinism and `flap` separability due to `<`/`>` vs. comparison/shift ambiguity, requiring speculative backtracking or parser-to-sema feedback. |
-| **P-06** | **Textual `#include` / preprocessor header inclusion** | `INV-05`, `INV-08` | Causes $O(N^2)$ re-parsing of headers, breaks hermetic module caching, destroys `.api`/`.impl` boundaries, and makes incremental invalidation coarse and fragile. |
+| **P-06** | **Textual `#include` / preprocessor header inclusion** | `INV-05`, `INV-08` | Causes $O(N^2)$ re-parsing of headers, breaks hermetic module caching, destroys `.arvel.api`/`.arvel.impl` boundaries, and makes incremental invalidation coarse and fragile. |
 | **P-07** | **Wildcard / scope injection (`usingnamespace`)** | `INV-05`, `INV-06` | Destroys local name-resolution determinism, creates hidden cross-module invalidation edges, and makes incremental dependency tracking brittle at 1M–10M+ LOC scale. |
 | **P-08** | **Arbitrary token-stream procedural macros** | `INV-04`, `INV-06`, `INV-08` | Executes untrusted arbitrary code during parsing/expansion, breaks hermetic caching and constructive traces, destroys IDE/incremental predictability, and explodes compile times. |
-| **P-09** | **Retroactive / orphan trait or interface implementations** | `INV-05`, `INV-09` | Breaks modular coherence, forces whole-program impl lookup, invalidates separate compilation of `.api` units, and creates silent diamond-dependency conflicts. |
-| **P-10** | **Cross-`.impl` imports or `Body` -> non-`Body` dependency edges** | `INV-05`, `INV-06` | Turns local implementation edits into transitive rebuild cascades across the entire codebase, collapsing incremental compilation speed at 1M–10M+ LOC. |
+| **P-09** | **Retroactive / orphan trait or interface implementations** | `INV-05`, `INV-09` | Breaks modular coherence, forces whole-program impl lookup, invalidates separate compilation of `.arvel.api` units, and creates silent diamond-dependency conflicts. |
+| **P-10** | **Cross-`.arvel.impl` imports or `Body` -> non-`Body` dependency edges** | `INV-05`, `INV-06` | Turns local implementation edits into transitive rebuild cascades across the entire codebase, collapsing incremental compilation speed at 1M–10M+ LOC. |
 | **P-11** | **Unbounded monomorphization (any in Debug; unbudgeted in Release)** | `INV-09` | Causes quadratic/exponential IR bloat, destroys linear debug compile times, thrashes CPU instruction caches, and bloats linker inputs. |
 | **P-12** | **Maintaining a second divergent backend IR (e.g., Cranelift CLIF)** | `INV-10`, `INV-11` | Doubles lowering/ABI/SIMD maintenance surface, introduces Debug-vs-Release semantic divergence bugs, and wastes engineering budget better spent on one Canonical IR -> LLVM IR pipeline. |
 | **P-13** | **Implicit UB or `undef` values in Canonical IR** | `INV-10` | Enables silent miscompilations between Tier-1 (`TPDE-LLVM`) and Tier-2 (`LLVM -O3`), undermines memory/arithmetic safety guarantees, and makes debugging optimization bugs intractable. |
@@ -209,7 +210,7 @@ The following features, patterns, and architectural shortcuts are **permanently 
 | Subsystem | V0 Scope (Must Ship to Prove Safety + 100K LOC Speed) | V1+ Scope (Explicitly Deferred) |
 |---|---|---|
 | **Memory Model** | Full MVS (`let`, `inout`, `sink`, `yield`) + lexical regions; 64-bit `Arena[T]`/`Handle[T]` + `freeze`; opt-in `Shared[T]` (BRC); compile-time exclusivity & escape checker. | Advanced arena allocators/pooling strategies, custom allocator traits, formal mechanized soundness proof (e.g., Coq/Lean), optional arena compaction utilities. |
-| **Syntax & Modules** | Complete LL(1) `flap`-separable parser with `[T]` generics; strict `.api`/`.impl` split; mandatory top-level type signatures; local bidirectional level-based inference (PLDI 2025); strict orphan rules. | Declarative hygienic macro system (strictly hermetic, non-token-stream), advanced module visibility/re-export ergonomics, automated migration/refactoring tools. |
+| **Syntax & Modules** | Complete LL(1) `flap`-separable parser with `[T]` generics; strict `.arvel.api`/`.arvel.impl` split; mandatory top-level type signatures; local bidirectional level-based inference (PLDI 2025); strict orphan rules. | Declarative hygienic macro system (strictly hermetic, non-token-stream), advanced module visibility/re-export ergonomics, automated migration/refactoring tools. |
 | **Compiler Architecture & Incrementality** | 32-bit SoA AST/SemIR/AIR + global `InternPool` + deterministic `FxHasher`/`BLAKE3`; single-pass Braun SSA; 4-unit `Zcu` (`Layout`/`Type`/`Value`/`Body` leaf); Salsa Red-Green query engine (local incremental cache) with trace-compatible keys. | Distributed/remote **Cloud Shake** build cache server & execution, persistent on-disk incremental daemon across cold restarts, full IDE/LSP semantic server (`arvel-analyzer`). |
 | **Generics** | Definition-site type checking; polymorphic witness-table compilation for Debug/Dev; manual `@specialize` hot-kernel specialization via `<InstId, SpecificId>` overlays with static size budget. | Automated **PGO-driven** call-site specialization, profile collection/ingestion pipeline, cross-module specialization budget autotuning. |
 | **Canonical IR & Codegen** | Single strict Canonical IR (no UB, no `undef`, explicit `add.wrap`/`trap`/`sat`, strict IEEE-754 + `fma`, centralized x86_64/ARM64 ABI lowering); single LLVM IR emitter; **Tier-1 `TPDE-LLVM`** (Debug) + **Tier-2 `LLVM -O2/-O3`** (Release). | Full **ThinLTO** cross-package tuning, expanded SIMD legalization/target matrix (WASM, RISC-V, embedded targets), sanitizer integrations. |
@@ -221,7 +222,7 @@ The following features, patterns, and architectural shortcuts are **permanently 
 V0 is complete **only** when all four gates pass on a realistic **100K LOC** Arvel benchmark codebase:
 1. **Safety Gate:** 100% pass rate on the memory-safety conformance suite (exclusivity violations, escaping projections, dangling `Handle[T]` traps, `freeze` data-race prevention, `Shared[T]` BRC thread-safety).
 2. **Clean Build Speed Gate:** Debug clean build (`TPDE-LLVM` + Split DWARF + native fast linker) completes at **≥8x** faster codegen than `LLVM -O0` with linear scaling across generic instantiations.
-3. **Incremental Edit Gate:** Modifying a single function `Body` in an `.impl` file triggers **0** downstream `Layout`/`Type`/`Value` recomputations and completes incremental rebuild + relink in **sub-second** time.
+3. **Incremental Edit Gate:** Modifying a single function `Body` in an `.arvel.impl` file triggers **0** downstream `Layout`/`Type`/`Value` recomputations and completes incremental rebuild + relink in **sub-second** time.
 4. **Semantic Equivalence Gate:** Tier-1 (`TPDE-LLVM`) and Tier-2 (`LLVM -O2/-O3`) produce bit-for-bit identical results across the entire differential test suite.
 
 ---
