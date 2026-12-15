@@ -1035,7 +1035,7 @@ fn lower_expr(
                 let arm_body = NodeId::new(ast.extra_data[ams + 2]);
                 let is_last = ai + 1 == arms.len();
                 let pat_tag = ast.tags[pat.index()];
-                if pat_tag == NodeTag::PatVariant {
+                if pat_tag == NodeTag::PatVariant || pat_tag == NodeTag::PatStruct {
                     let pms = ast.lhs[pat.index()] as usize;
                     let segs = ast.extra_slice(ast.extra_data[pms], ast.extra_data[pms + 1]);
                     let sub_pats: Vec<u32> = ast
@@ -1072,10 +1072,10 @@ fn lower_expr(
                     b.emit_cond_br(cmp, hit_blk, next_blk);
                     b.seal_block(hit_blk);
                     b.cur_block = hit_blk;
-                    // Destructure payload bindings `Variant(a, b)` from offsets 8, 16, ...
+                    // Destructure payload bindings `Variant(a, b)` or `Variant.{ a, b }` from offsets 8, 16, ...
                     for (k, &spraw) in sub_pats.iter().enumerate() {
                         let spn = NodeId::new(spraw);
-                        if ast.tags[spn.index()] == NodeTag::PatIdent {
+                        if matches!(ast.tags[spn.index()], NodeTag::PatIdent | NodeTag::PatField) {
                             let bname = ast.token_slice(src, ast.main_tokens[spn.index()]);
                             let bv = b.intern_var(bname);
                             let off = ((1 + k) * 8) as u32;
