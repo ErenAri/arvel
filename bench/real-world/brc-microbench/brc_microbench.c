@@ -25,33 +25,32 @@ typedef struct {
     int64_t          value;
 } AtomicArcBox;
 
-__attribute__((noinline))
-static AtomicArcBox* atomic_arc_clone(AtomicArcBox* box) {
+static inline AtomicArcBox* atomic_arc_clone(AtomicArcBox* box) {
     atomic_fetch_add_explicit(&box->strong_rc, 1, memory_order_relaxed);
     return box;
 }
 
-__attribute__((noinline))
-static void atomic_arc_drop(AtomicArcBox* box) {
+static inline void atomic_arc_drop(AtomicArcBox* box) {
     if (atomic_fetch_sub_explicit(&box->strong_rc, 1, memory_order_acq_rel) == 1) {
         free(box);
     }
 }
 
 int main(void) {
-    /* 1. ARVEL Biased Reference Counting (0 atomic RMWs on owning thread) */
+    /* 1. ARVEL Inlined BRC Fast Path (0 atomic RMWs, 0 call overhead on owning thread!) */
     ArvelSharedBox* brc = arvel_shared_new(42, NULL);
     double t0 = now_ms();
     int64_t brc_sink = 0;
     for (uint64_t i = 0; i < ITERATIONS; ++i) {
-        ArvelSharedBox* c = arvel_shared_clone(brc);
-        brc_sink += arvel_shared_get(c);
-        arvel_shared_drop(c);
+        ArvelSharedBox* c = arvel_shared_clone_fast(brc);
+        __asm__ volatile("" : "+r"(c) : : "memory");
+        brc_sink += c->value;
+        arvel_shared_drop_fast(c);
     }
     double brc_ms = now_ms() - t0;
     arvel_shared_drop(brc);
 
-    /* 2. Standard Atomic Arc-style Reference Counting (LOCK XADD / atomic RMW every op) */
+    /* 2. Standard Inlined Atomic Arc (LOCK XADD / atomic RMW every op) */
     AtomicArcBox* arc = (AtomicArcBox*)malloc(sizeof(AtomicArcBox));
     atomic_init(&arc->strong_rc, 1);
     arc->value = 42;
@@ -59,6 +58,7 @@ int main(void) {
     int64_t arc_sink = 0;
     for (uint64_t i = 0; i < ITERATIONS; ++i) {
         AtomicArcBox* c = atomic_arc_clone(arc);
+        __asm__ volatile("" : "+r"(c) : : "memory");
         arc_sink += c->value;
         atomic_arc_drop(c);
     }

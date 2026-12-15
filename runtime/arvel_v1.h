@@ -20,14 +20,47 @@ extern "C" {
 
 #define ARVEL_TID_TOMBSTONE ((uint64_t)0xFFFFFFFFFFFFFFFFULL)
 
-typedef struct ArvelSharedBox ArvelSharedBox;
+typedef struct ArvelSharedBox {
+    uint64_t owner_tid; /* _Atomic uint64_t in arvel_v1.c */
+    uint32_t local_rc;  /* Non-atomic fast-path count (owner thread ONLY) */
+    uint32_t shared_rc; /* _Atomic uint32_t in arvel_v1.c */
+    uint32_t weak_rc;   /* _Atomic uint32_t in arvel_v1.c */
+    uint32_t dropped;   /* _Atomic uint32_t in arvel_v1.c */
+    int64_t  value;
+    void (*drop_fn)(int64_t val);
+} ArvelSharedBox;
 typedef void (*ArvelDropFn)(int64_t val);
+
+extern _Thread_local uint64_t g_arvel_tls_tid;
 
 uint64_t        arvel_self_tid(void);
 ArvelSharedBox* arvel_shared_new(int64_t val, ArvelDropFn drop_fn);
 ArvelSharedBox* arvel_shared_clone(ArvelSharedBox* box);
+ArvelSharedBox* arvel_shared_clone_slow(ArvelSharedBox* box);
 ArvelSharedBox* arvel_shared_clone_shared(ArvelSharedBox* box);
 void            arvel_shared_drop(ArvelSharedBox* box);
+void            arvel_shared_drop_slow(ArvelSharedBox* box);
+
+/* Always-inlined BRC owner-thread fast path (0 atomic RMWs, 0 call overhead!) */
+static inline ArvelSharedBox* arvel_shared_clone_fast(ArvelSharedBox* box) {
+    if (!box) return NULL;
+    uint64_t self = g_arvel_tls_tid;
+    if (__builtin_expect(box->owner_tid == self && self != 0, 1)) {
+        box->local_rc += 1;
+        return box;
+    }
+    return arvel_shared_clone_slow(box);
+}
+
+static inline void arvel_shared_drop_fast(ArvelSharedBox* box) {
+    if (!box) return;
+    uint64_t self = g_arvel_tls_tid;
+    if (__builtin_expect(box->owner_tid == self && self != 0 && box->local_rc > 1, 1)) {
+        box->local_rc -= 1;
+        return;
+    }
+    arvel_shared_drop_slow(box);
+}
 int64_t         arvel_shared_get(const ArvelSharedBox* box);
 uint32_t        arvel_shared_local_rc(const ArvelSharedBox* box);
 uint32_t        arvel_shared_shared_rc(const ArvelSharedBox* box);

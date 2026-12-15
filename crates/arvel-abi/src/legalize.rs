@@ -84,6 +84,156 @@ pub fn legalize_struct(
     }
 }
 
+/// Niche optimization kind for `Option[T]` (Spec 04 Section 2.1).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum NicheKind {
+    /// Separate discriminant tag byte/word required.
+    None,
+    /// `Option[Handle[T]]` = 8 bytes (invalid handle `0` represents `None`).
+    HandleZeroSentinel,
+    /// `Option[bool]` = 1 byte (`2` represents `None`; `0` = `Some(false)`, `1` = `Some(true)`).
+    BoolTwoSentinel,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnumVariantLayout {
+    pub name: String,
+    pub tag: u32,
+    pub payload_size: u64,
+    pub payload_align: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LegalizedEnum {
+    pub name: String,
+    pub niche: NicheKind,
+    pub tag_size: u64,
+    pub payload_offset: u64,
+    pub payload_size: u64,
+    pub size: u64,
+    pub align: u64,
+    pub variants: Vec<EnumVariantLayout>,
+}
+
+/// Compute layout for a tagged `enum` (`{ tag, [payload_size x i8] }`).
+pub fn legalize_enum(
+    name: impl Into<String>,
+    variants: &[(String, u64, u64)], // (variant_name, payload_size, payload_align)
+) -> LegalizedEnum {
+    let tag_size: u64 = if variants.len() <= 256 { 1 } else { 4 };
+    let mut max_psize: u64 = 0;
+    let mut max_palign: u64 = 1;
+    let mut out_vars = Vec::with_capacity(variants.len());
+    for (i, (vname, psz, pal)) in variants.iter().enumerate() {
+        let al = (*pal).max(1);
+        max_psize = max_psize.max(*psz);
+        max_palign = max_palign.max(al);
+        out_vars.push(EnumVariantLayout {
+            name: vname.clone(),
+            tag: i as u32,
+            payload_size: *psz,
+            payload_align: al,
+        });
+    }
+    let align = max_palign.max(tag_size);
+    let payload_offset = if max_psize == 0 {
+        0
+    } else {
+        (tag_size + max_palign - 1) & !(max_palign - 1)
+    };
+    let raw_size = if max_psize == 0 {
+        tag_size
+    } else {
+        payload_offset + max_psize
+    };
+    let size = (raw_size + align - 1) & !(align - 1);
+    LegalizedEnum {
+        name: name.into(),
+        niche: NicheKind::None,
+        tag_size,
+        payload_offset,
+        payload_size: max_psize,
+        size,
+        align,
+        variants: out_vars,
+    }
+}
+
+/// Compute niche-optimized `Option[T]` layout (`Option[Handle[T]]` = 8B, `Option[bool]` = 1B).
+pub fn legalize_option_niche(inner_name: &str, inner_size: u64, inner_align: u64) -> LegalizedEnum {
+    if inner_name == "Handle" || inner_name.starts_with("Handle[") {
+        return LegalizedEnum {
+            name: format!("Option_{inner_name}"),
+            niche: NicheKind::HandleZeroSentinel,
+            tag_size: 0,
+            payload_offset: 0,
+            payload_size: 8,
+            size: 8,
+            align: 8,
+            variants: vec![
+                EnumVariantLayout { name: "None".into(), tag: 0, payload_size: 0, payload_align: 1 },
+                EnumVariantLayout { name: "Some".into(), tag: 1, payload_size: 8, payload_align: 8 },
+            ],
+        };
+    }
+    if inner_name == "bool" {
+        return LegalizedEnum {
+            name: "Option_bool".into(),
+            niche: NicheKind::BoolTwoSentinel,
+            tag_size: 0,
+            payload_offset: 0,
+            payload_size: 1,
+            size: 1,
+            align: 1,
+            variants: vec![
+                EnumVariantLayout { name: "None".into(), tag: 2, payload_size: 0, payload_align: 1 },
+                EnumVariantLayout { name: "Some".into(), tag: 1, payload_size: 1, payload_align: 1 },
+            ],
+        };
+    }
+    legalize_enum(
+        format!("Option_{inner_name}"),
+        &[
+            ("None".into(), 0, 1),
+            ("Some".into(), inner_size, inner_align),
+        ],
+    )
+}
+
+/// Emit canonical LLVM aggregate type definition `%struct.Name = type { ... }`.
+pub fn llvm_struct_type_def(st: &LegalizedStruct) -> String {
+    let mut parts = Vec::with_capacity(st.fields.len());
+    for f in &st.fields {
+        let ty = match (f.size, f.is_float) {
+            (1, false) => "i8".to_owned(),
+            (2, false) => "i16".to_owned(),
+            (4, false) => "i32".to_owned(),
+            (4, true) => "float".to_owned(),
+            (8, false) => "i64".to_owned(),
+            (8, true) => "double".to_owned(),
+            (n, _) => format!("[{n} x i8]"),
+        };
+        parts.push(ty);
+    }
+    format!("%struct.{} = type {{ {} }}", st.name, parts.join(", "))
+}
+
+/// Emit canonical LLVM aggregate type definition `%enum.Name = type { ... }`.
+pub fn llvm_enum_type_def(en: &LegalizedEnum) -> String {
+    match en.niche {
+        NicheKind::HandleZeroSentinel => format!("%enum.{} = type {{ i64 }}", en.name),
+        NicheKind::BoolTwoSentinel => format!("%enum.{} = type {{ i8 }}", en.name),
+        NicheKind::None => {
+            let tag_ty = if en.tag_size == 1 { "i8" } else { "i32" };
+            if en.payload_size == 0 {
+                format!("%enum.{} = type {{ {tag_ty} }}", en.name)
+            } else {
+                format!("%enum.{} = type {{ {tag_ty}, [{} x i8] }}", en.name, en.payload_size)
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ArgClass {
     /// Zero-sized type (omitted from ABI register list).

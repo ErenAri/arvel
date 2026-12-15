@@ -13,6 +13,14 @@ use std::fmt::Write;
 
 /// Emit one single legalized LLVM IR text module from a verified `CanonModule`.
 pub fn emit_llvm_ir(module: &CanonModule) -> Result<String, String> {
+    emit_llvm_ir_with_debug(module, None)
+}
+
+/// Emit legalized LLVM IR with optional DWARF5 debug metadata (`-g` / `-gsplit-dwarf`).
+pub fn emit_llvm_ir_with_debug(
+    module: &CanonModule,
+    debug_source_file: Option<&str>,
+) -> Result<String, String> {
     if let Err(errs) = verify_canon_module(module) {
         return Err(format!("CanonIr verification failed: {errs:?}"));
     }
@@ -58,8 +66,9 @@ pub fn emit_llvm_ir(module: &CanonModule) -> Result<String, String> {
     writeln!(ir, "declare i64 @rt_fadd_bits(i64, i64)").unwrap();
     writeln!(ir, "declare i64 @rt_fdiv_bits(i64, i64)").unwrap();
     writeln!(ir, "declare i64 @rt_shared_new(i64)").unwrap();
-    writeln!(ir, "declare i64 @rt_shared_clone(i64)").unwrap();
-    writeln!(ir, "declare i64 @rt_shared_drop(i64)").unwrap();
+    writeln!(ir, "declare ptr @arvel_shared_clone_slow(ptr)").unwrap();
+    writeln!(ir, "declare void @arvel_shared_drop_slow(ptr)").unwrap();
+    writeln!(ir, "@g_arvel_tls_tid = external thread_local global i64").unwrap();
     writeln!(ir, "declare i64 @rt_shared_get(i64)").unwrap();
     writeln!(ir, "declare i64 @rt_shared_downgrade(i64)").unwrap();
     writeln!(ir, "declare i64 @rt_weak_upgrade(i64)").unwrap();
@@ -84,7 +93,61 @@ pub fn emit_llvm_ir(module: &CanonModule) -> Result<String, String> {
     // ---- Step 0: Inline LLVM GEP Hot-Path Intrinsics for Arena[T] & Buf (alwaysinline + !invariant.load) ----
     // ArvelBuf layout:   { ptr data (off 0), i64 len (off 8), i64 cap (off 16) }
     // ArvelArena layout: { ptr values (off 0), ptr meta (off 8), ptr free_next (off 16), i32 len (off 24), i32 cap (off 28), i32 elem_size (off 32) }
-    ir.push_str(r#"define internal i64 @rt_buf_len(i64 %b) alwaysinline {
+    ir.push_str(r#"define internal i64 @rt_shared_clone(i64 %b) alwaysinline {
+entry:
+  %isnull = icmp eq i64 %b, 0
+  br i1 %isnull, label %ret0, label %chk
+chk:
+  %p = inttoptr i64 %b to ptr
+  %owner = load i64, ptr %p, align 8
+  %self = load i64, ptr @g_arvel_tls_tid, align 8
+  %nz = icmp ne i64 %self, 0
+  %eq = icmp eq i64 %owner, %self
+  %fast = and i1 %nz, %eq
+  br i1 %fast, label %fast_path, label %slow_path
+fast_path:
+  %lrc_p = getelementptr inbounds i8, ptr %p, i64 8
+  %lrc = load i32, ptr %lrc_p, align 4
+  %lrc1 = add i32 %lrc, 1
+  store i32 %lrc1, ptr %lrc_p, align 4
+  ret i64 %b
+slow_path:
+  %res = call ptr @arvel_shared_clone_slow(ptr %p)
+  %ri = ptrtoint ptr %res to i64
+  ret i64 %ri
+ret0:
+  ret i64 0
+}
+
+define internal i64 @rt_shared_drop(i64 %b) alwaysinline {
+entry:
+  %isnull = icmp eq i64 %b, 0
+  br i1 %isnull, label %done, label %chk
+chk:
+  %p = inttoptr i64 %b to ptr
+  %owner = load i64, ptr %p, align 8
+  %self = load i64, ptr @g_arvel_tls_tid, align 8
+  %nz = icmp ne i64 %self, 0
+  %eq = icmp eq i64 %owner, %self
+  %own = and i1 %nz, %eq
+  br i1 %own, label %chk_rc, label %slow_path
+chk_rc:
+  %lrc_p = getelementptr inbounds i8, ptr %p, i64 8
+  %lrc = load i32, ptr %lrc_p, align 4
+  %gt1 = icmp ugt i32 %lrc, 1
+  br i1 %gt1, label %fast_dec, label %slow_path
+fast_dec:
+  %lrc1 = sub i32 %lrc, 1
+  store i32 %lrc1, ptr %lrc_p, align 4
+  ret i64 0
+slow_path:
+  call void @arvel_shared_drop_slow(ptr %p)
+  ret i64 0
+done:
+  ret i64 0
+}
+
+define internal i64 @rt_buf_len(i64 %b) alwaysinline {
 entry:
   %p = inttoptr i64 %b to ptr
   %len_p = getelementptr inbounds i8, ptr %p, i64 8
@@ -272,9 +335,41 @@ entry:
         writeln!(ir).unwrap();
     }
 
-    for f in &module.functions {
-        emit_fn(&mut ir, f);
+    let mut dbg_nodes = String::new();
+    let mut next_md: u32 = 10;
+    for (fi, f) in module.functions.iter().enumerate() {
+        let sp_id = if debug_source_file.is_some() {
+            let sp = next_md;
+            let loc = next_md + 1;
+            next_md += 2;
+            let line = (fi as u32) * 10 + 1;
+            writeln!(
+                dbg_nodes,
+                "!{sp} = distinct !DISubprogram(name: \"{}\", scope: !4, file: !4, line: {line}, type: !5, scopeLine: {line}, spFlags: DISPFlagDefinition, unit: !1)",
+                f.name
+            )
+            .unwrap();
+            writeln!(dbg_nodes, "!{loc} = !DILocation(line: {line}, column: 1, scope: !{sp})").unwrap();
+            Some((sp, loc))
+        } else {
+            None
+        };
+        emit_fn(&mut ir, f, sp_id);
         writeln!(ir).unwrap();
+    }
+
+    if let Some(src_file) = debug_source_file {
+        let escaped = src_file.replace('\\', "/").replace('"', "\\\"");
+        writeln!(ir, "!llvm.dbg.cu = !{{!1}}").unwrap();
+        writeln!(ir, "!llvm.module.flags = !{{!2, !3}}").unwrap();
+        writeln!(ir, "!1 = distinct !DICompileUnit(language: DW_LANG_C99, file: !4, producer: \"arvel v3\", isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug)").unwrap();
+        writeln!(ir, "!2 = !{{i32 7, !\"Dwarf Version\", i32 5}}").unwrap();
+        writeln!(ir, "!3 = !{{i32 2, !\"Debug Info Version\", i32 3}}").unwrap();
+        writeln!(ir, "!4 = !DIFile(filename: \"{escaped}\", directory: \".\")").unwrap();
+        writeln!(ir, "!5 = !DISubroutineType(types: !6)").unwrap();
+        writeln!(ir, "!6 = !{{!7}}").unwrap();
+        writeln!(ir, "!7 = !DIBasicType(name: \"i64\", size: 64, encoding: DW_ATE_signed)").unwrap();
+        ir.push_str(&dbg_nodes);
     }
 
     Ok(ir)
@@ -291,7 +386,7 @@ fn llvm_ordering(o: AtomicOrdering) -> &'static str {
     }
 }
 
-fn emit_fn(ir: &mut String, f: &CanonFn) {
+fn emit_fn(ir: &mut String, f: &CanonFn, dbg_sp_loc: Option<(u32, u32)>) {
     let params_str: Vec<String> = f
         .params
         .iter()
@@ -299,9 +394,17 @@ fn emit_fn(ir: &mut String, f: &CanonFn) {
         .map(|(i, (_, ty))| format!("{} %arg{i}", ty.llvm_name()))
         .collect();
     let linkage = if f.is_exported { "" } else { "internal " };
+    let dbg_attr = match dbg_sp_loc {
+        Some((sp, _)) => format!(" !dbg !{sp}"),
+        None => String::new(),
+    };
+    let loc_suffix = match dbg_sp_loc {
+        Some((_, loc)) => format!(", !dbg !{loc}"),
+        None => String::new(),
+    };
     writeln!(
         ir,
-        "define {linkage}{} @{}({}) {{",
+        "define {linkage}{} @{}({}){dbg_attr} {{",
         f.ret_ty.llvm_name(),
         f.name,
         params_str.join(", ")
@@ -529,8 +632,8 @@ fn emit_fn(ir: &mut String, f: &CanonFn) {
                     writeln!(body_buf, "  br i1 %v{cond}, label %bb{then_blk}, label %bb{else_blk}").unwrap();
                 }
                 CanonOp::Ret { val } => match val {
-                    Some(rv) => writeln!(body_buf, "  ret {} %v{rv}", f.ret_ty.llvm_name()).unwrap(),
-                    None => writeln!(body_buf, "  ret void").unwrap(),
+                    Some(rv) => writeln!(body_buf, "  ret {} %v{rv}{loc_suffix}", f.ret_ty.llvm_name()).unwrap(),
+                    None => writeln!(body_buf, "  ret void{loc_suffix}").unwrap(),
                 },
                 CanonOp::TrapOverflow => {
                     writeln!(body_buf, "  call void @arvel_trap_overflow()").unwrap();

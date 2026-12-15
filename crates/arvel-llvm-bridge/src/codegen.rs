@@ -1,6 +1,6 @@
 //! Dual-Tier Native Object Codegen Driver consuming ONE Single Legalized LLVM IR (`INV-11`).
 
-use crate::llvm_ir::emit_llvm_ir;
+use crate::llvm_ir::emit_llvm_ir_with_debug;
 use arvel_abi::CanonModule;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -31,6 +31,7 @@ pub struct CodegenConfig {
     pub opt_level: u8, // 0 for Tier1Dev, 2 or 3 for Tier2Release
     pub split_dwarf: bool,
     pub emit_debug_lines: bool,
+    pub debug_source_file: Option<String>,
 }
 
 impl CodegenConfig {
@@ -40,6 +41,17 @@ impl CodegenConfig {
             opt_level: 0,
             split_dwarf: cfg!(target_os = "linux"),
             emit_debug_lines: true,
+            debug_source_file: None,
+        }
+    }
+
+    pub fn dev_debug(source_file: impl Into<String>) -> Self {
+        Self {
+            tier: CodegenTier::Tier1Dev,
+            opt_level: 0,
+            split_dwarf: cfg!(target_os = "linux"),
+            emit_debug_lines: true,
+            debug_source_file: Some(source_file.into()),
         }
     }
 
@@ -49,6 +61,7 @@ impl CodegenConfig {
             opt_level: 3,
             split_dwarf: false,
             emit_debug_lines: false,
+            debug_source_file: None,
         }
     }
 }
@@ -109,7 +122,7 @@ pub fn compile_canon_module_to_obj(
     cfg: &CodegenConfig,
 ) -> Result<CodegenResult, String> {
     fs::create_dir_all(out_dir).map_err(|e| format!("create_dir_all failed: {e}"))?;
-    let ir_text = emit_llvm_ir(module)?;
+    let ir_text = emit_llvm_ir_with_debug(module, cfg.debug_source_file.as_deref())?;
     let ll_path = out_dir.join(format!("{}.ll", module.name));
     let ext = if cfg!(target_os = "windows") { "obj" } else { "o" };
     let obj_path = out_dir.join(format!("{}.{ext}", module.name));
@@ -131,7 +144,16 @@ pub fn compile_canon_module_to_obj(
             }
         }
     }
-    if cfg.split_dwarf && cfg!(target_os = "linux") {
+    if cfg.debug_source_file.is_some() {
+        if cfg!(target_os = "linux") {
+            cmd.arg("-g").arg("-gdwarf-5");
+            if cfg.split_dwarf {
+                cmd.arg("-gsplit-dwarf");
+            }
+        } else {
+            cmd.arg("-g");
+        }
+    } else if cfg.split_dwarf && cfg!(target_os = "linux") {
         cmd.arg("-gsplit-dwarf");
     }
     // Strict IEEE-754: disable implicit FMA contraction

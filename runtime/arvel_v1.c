@@ -26,7 +26,7 @@
  * ========================================================================= */
 
 static _Atomic uint64_t g_arvel_next_tid = 1;
-static _Thread_local uint64_t g_arvel_tls_tid = 0;
+_Thread_local uint64_t g_arvel_tls_tid = 0;
 
 uint64_t arvel_self_tid(void) {
     uint64_t t = g_arvel_tls_tid;
@@ -37,7 +37,7 @@ uint64_t arvel_self_tid(void) {
     return t;
 }
 
-struct ArvelSharedBox {
+typedef struct ArvelSharedBoxAtomic {
     _Atomic uint64_t owner_tid; /* Owning thread ID or ARVEL_TID_TOMBSTONE */
     uint32_t         local_rc;  /* Non-atomic fast-path count (owner thread ONLY) */
     _Atomic uint32_t shared_rc; /* Atomic slow-path count (remote threads) */
@@ -45,17 +45,20 @@ struct ArvelSharedBox {
     _Atomic uint32_t dropped;   /* 0 = live, 1 = value destroyed (CAS guard) */
     int64_t          value;
     ArvelDropFn      drop_fn;
-};
+} ArvelSharedBoxAtomic;
+
+#define ABOX(b) ((ArvelSharedBoxAtomic*)(b))
+#define CABOX(b) ((const ArvelSharedBoxAtomic*)(b))
 
 static inline void shared_destroy_value_and_release_implicit_weak(ArvelSharedBox* box) {
     uint32_t expected = 0;
     if (atomic_compare_exchange_strong_explicit(
-            &box->dropped, &expected, 1, memory_order_acq_rel, memory_order_relaxed)) {
+            &ABOX(box)->dropped, &expected, 1, memory_order_acq_rel, memory_order_relaxed)) {
         if (box->drop_fn) {
             box->drop_fn(box->value);
         }
         /* Release implicit weak reference held by strong count */
-        if (atomic_fetch_sub_explicit(&box->weak_rc, 1, memory_order_acq_rel) == 1) {
+        if (atomic_fetch_sub_explicit(&ABOX(box)->weak_rc, 1, memory_order_acq_rel) == 1) {
             free(box);
         }
     }
@@ -67,11 +70,11 @@ ArvelSharedBox* arvel_shared_new(int64_t val, ArvelDropFn drop_fn) {
         fputs("ARVEL_TRAP:OOM\n", stderr);
         exit(105);
     }
-    atomic_init(&box->owner_tid, arvel_self_tid());
+    atomic_init(&ABOX(box)->owner_tid, arvel_self_tid());
     box->local_rc = 1;
-    atomic_init(&box->shared_rc, 0);
-    atomic_init(&box->weak_rc, 1); /* 1 implicit weak ref while strong > 0 */
-    atomic_init(&box->dropped, 0);
+    atomic_init(&ABOX(box)->shared_rc, 0);
+    atomic_init(&ABOX(box)->weak_rc, 1); /* 1 implicit weak ref while strong > 0 */
+    atomic_init(&ABOX(box)->dropped, 0);
     box->value = val;
     box->drop_fn = drop_fn;
     return box;
@@ -80,33 +83,37 @@ ArvelSharedBox* arvel_shared_new(int64_t val, ArvelDropFn drop_fn) {
 /* Fast path on owning thread: plain non-atomic `local_rc++` (0 atomic RMW instructions!) */
 ArvelSharedBox* arvel_shared_clone(ArvelSharedBox* box) {
     if (!box) return NULL;
-    uint64_t owner = atomic_load_explicit(&box->owner_tid, memory_order_relaxed);
+    uint64_t owner = atomic_load_explicit(&ABOX(box)->owner_tid, memory_order_relaxed);
     if (__builtin_expect(owner == arvel_self_tid(), 1)) {
         box->local_rc += 1;
     } else {
-        atomic_fetch_add_explicit(&box->shared_rc, 1, memory_order_relaxed);
+        atomic_fetch_add_explicit(&ABOX(box)->shared_rc, 1, memory_order_relaxed);
     }
     return box;
+}
+
+ArvelSharedBox* arvel_shared_clone_slow(ArvelSharedBox* box) {
+    return arvel_shared_clone(box);
 }
 
 /* Cross-thread send clone: accounts for a handle transferred across a task.scope boundary. */
 ArvelSharedBox* arvel_shared_clone_shared(ArvelSharedBox* box) {
     if (!box) return NULL;
-    atomic_fetch_add_explicit(&box->shared_rc, 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&ABOX(box)->shared_rc, 1, memory_order_relaxed);
     return box;
 }
 
 /* Fast path on owning thread: plain non-atomic `local_rc--` (0 atomic RMWs when single-threaded!) */
 void arvel_shared_drop(ArvelSharedBox* box) {
     if (!box) return;
-    uint64_t owner = atomic_load_explicit(&box->owner_tid, memory_order_relaxed);
+    uint64_t owner = atomic_load_explicit(&ABOX(box)->owner_tid, memory_order_relaxed);
     if (__builtin_expect(owner == arvel_self_tid(), 1)) {
         box->local_rc -= 1;
         if (box->local_rc == 0) {
             /* Single-threaded fast-free: if shared_rc == 0 and weak_rc == 1, ZERO atomic RMWs! */
             if (__builtin_expect(
-                    atomic_load_explicit(&box->shared_rc, memory_order_acquire) == 0 &&
-                    atomic_load_explicit(&box->weak_rc, memory_order_acquire) == 1, 1)) {
+                    atomic_load_explicit(&ABOX(box)->shared_rc, memory_order_acquire) == 0 &&
+                    atomic_load_explicit(&ABOX(box)->weak_rc, memory_order_acquire) == 1, 1)) {
                 if (box->drop_fn) {
                     box->drop_fn(box->value);
                 }
@@ -114,21 +121,25 @@ void arvel_shared_drop(ArvelSharedBox* box) {
                 return;
             }
             /* Cross-thread / weak slow path: publish TOMBSTONE and re-check shared_rc */
-            atomic_store_explicit(&box->owner_tid, ARVEL_TID_TOMBSTONE, memory_order_release);
+            atomic_store_explicit(&ABOX(box)->owner_tid, ARVEL_TID_TOMBSTONE, memory_order_release);
             atomic_thread_fence(memory_order_seq_cst);
-            if (atomic_load_explicit(&box->shared_rc, memory_order_acquire) == 0) {
+            if (atomic_load_explicit(&ABOX(box)->shared_rc, memory_order_acquire) == 0) {
                 shared_destroy_value_and_release_implicit_weak(box);
             }
         }
     } else {
-        uint32_t prev = atomic_fetch_sub_explicit(&box->shared_rc, 1, memory_order_acq_rel);
+        uint32_t prev = atomic_fetch_sub_explicit(&ABOX(box)->shared_rc, 1, memory_order_acq_rel);
         if (prev == 1) {
             atomic_thread_fence(memory_order_seq_cst);
-            if (atomic_load_explicit(&box->owner_tid, memory_order_acquire) == ARVEL_TID_TOMBSTONE) {
+            if (atomic_load_explicit(&ABOX(box)->owner_tid, memory_order_acquire) == ARVEL_TID_TOMBSTONE) {
                 shared_destroy_value_and_release_implicit_weak(box);
             }
         }
     }
+}
+
+void arvel_shared_drop_slow(ArvelSharedBox* box) {
+    arvel_shared_drop(box);
 }
 
 int64_t arvel_shared_get(const ArvelSharedBox* box) {
@@ -140,32 +151,32 @@ uint32_t arvel_shared_local_rc(const ArvelSharedBox* box) {
 }
 
 uint32_t arvel_shared_shared_rc(const ArvelSharedBox* box) {
-    return box ? atomic_load_explicit(&box->shared_rc, memory_order_acquire) : 0;
+    return box ? atomic_load_explicit(&((ArvelSharedBoxAtomic*)box)->shared_rc, memory_order_acquire) : 0;
 }
 
 ArvelSharedBox* arvel_shared_downgrade(ArvelSharedBox* box) {
     if (!box) return NULL;
-    atomic_fetch_add_explicit(&box->weak_rc, 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&ABOX(box)->weak_rc, 1, memory_order_relaxed);
     return box;
 }
 
 ArvelSharedBox* arvel_weak_upgrade(ArvelSharedBox* box) {
     if (!box) return NULL;
-    if (atomic_load_explicit(&box->dropped, memory_order_acquire) != 0) {
+    if (atomic_load_explicit(&ABOX(box)->dropped, memory_order_acquire) != 0) {
         return NULL;
     }
-    uint64_t owner = atomic_load_explicit(&box->owner_tid, memory_order_acquire);
+    uint64_t owner = atomic_load_explicit(&ABOX(box)->owner_tid, memory_order_acquire);
     if (owner == arvel_self_tid()) {
         if (box->local_rc > 0) {
             box->local_rc += 1;
             return box;
         }
     }
-    uint32_t cur = atomic_load_explicit(&box->shared_rc, memory_order_acquire);
+    uint32_t cur = atomic_load_explicit(&ABOX(box)->shared_rc, memory_order_acquire);
     while (cur > 0) {
         if (atomic_compare_exchange_weak_explicit(
-                &box->shared_rc, &cur, cur + 1, memory_order_acq_rel, memory_order_acquire)) {
-            if (atomic_load_explicit(&box->dropped, memory_order_acquire) != 0) {
+                &ABOX(box)->shared_rc, &cur, cur + 1, memory_order_acq_rel, memory_order_acquire)) {
+            if (atomic_load_explicit(&ABOX(box)->dropped, memory_order_acquire) != 0) {
                 arvel_shared_drop(box);
                 return NULL;
             }
@@ -173,10 +184,10 @@ ArvelSharedBox* arvel_weak_upgrade(ArvelSharedBox* box) {
         }
     }
     /* Owner may still be alive with local_rc > 0 and shared_rc == 0 */
-    if (atomic_load_explicit(&box->owner_tid, memory_order_acquire) != ARVEL_TID_TOMBSTONE &&
-        atomic_load_explicit(&box->dropped, memory_order_acquire) == 0) {
-        atomic_fetch_add_explicit(&box->shared_rc, 1, memory_order_acq_rel);
-        if (atomic_load_explicit(&box->dropped, memory_order_acquire) != 0) {
+    if (atomic_load_explicit(&ABOX(box)->owner_tid, memory_order_acquire) != ARVEL_TID_TOMBSTONE &&
+        atomic_load_explicit(&ABOX(box)->dropped, memory_order_acquire) == 0) {
+        atomic_fetch_add_explicit(&ABOX(box)->shared_rc, 1, memory_order_acq_rel);
+        if (atomic_load_explicit(&ABOX(box)->dropped, memory_order_acquire) != 0) {
             arvel_shared_drop(box);
             return NULL;
         }
@@ -187,7 +198,7 @@ ArvelSharedBox* arvel_weak_upgrade(ArvelSharedBox* box) {
 
 void arvel_weak_drop(ArvelSharedBox* box) {
     if (!box) return;
-    if (atomic_fetch_sub_explicit(&box->weak_rc, 1, memory_order_acq_rel) == 1) {
+    if (atomic_fetch_sub_explicit(&ABOX(box)->weak_rc, 1, memory_order_acq_rel) == 1) {
         free(box);
     }
 }

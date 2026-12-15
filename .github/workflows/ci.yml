@@ -31,7 +31,7 @@ jobs:
       - name: Install LLVM 22, Clang 22, CMake, Ninja, and mold
         run: |
           sudo apt-get update
-          sudo apt-get install -y wget lsb-release software-properties-common gnupg cmake ninja-build mold libzstd-dev libedit-dev libcurl4-openssl-dev
+          sudo apt-get install -y wget lsb-release software-properties-common gnupg cmake ninja-build mold gdb libzstd-dev libedit-dev libcurl4-openssl-dev
           wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh
           chmod +x /tmp/llvm.sh
           sudo /tmp/llvm.sh 22
@@ -98,6 +98,14 @@ jobs:
           /tmp/parallel_graph_query
           clang-22 -std=c11 -O3 -I runtime bench/real-world/brc-microbench/brc_microbench.c runtime/arvel_rt.c -pthread -lm -o /tmp/brc_microbench
           /tmp/brc_microbench
+      - name: V3-BATCH-1 DWARF5 / Split-DWARF (-g) + llvm-dwarfdump + Live gdb Verification
+        run: |
+          rm -rf /tmp/arvel_build_dev_tier1
+          target/release/arvel build bench/real-world/graph-sssp/arvel -g --out /tmp/graph_sssp_dbg
+          ls -la /tmp/arvel_build_dev_tier1/*.dwo
+          llvm-dwarfdump-22 --debug-info /tmp/arvel_build_dev_tier1/*.dwo | grep -E "DW_TAG_compile_unit|DW_TAG_subprogram|DW_AT_producer|DW_AT_name" | head -n 20
+          gdb --batch -ex "b main" -ex "run" -ex "bt" -ex "continue" /tmp/graph_sssp_dbg
+          echo "V3_DWARF5_GDB_VERIFIED: OK"
 
   bootstrap-01-to-03-linux-elf:
     name: Linux ELF 0/1 Full Bootstrap (hex0 -> arvel-asm -> arvel-min -> arvel-self Gen1==Gen2 + Wheeler DDC + 46 Tests)

@@ -1,0 +1,9 @@
+[package]
+name = "arvel-diag"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+arvel-base.workspace = true
+rustc-hash.workspace = true

@@ -64,6 +64,9 @@ fn main() -> ExitCode {
     let mut inc_stats = false;
     let mut bench_edit = false;
     let mut release = false;
+    let mut debug_info = false;
+    let mut error_format = arvel_diag::ErrorFormat::Human;
+    let mut color_mode = arvel_diag::ColorMode::Auto;
     let mut tier_override: Option<CodegenTier> = None;
     let mut threads: Option<usize> = None;
 
@@ -74,6 +77,12 @@ fn main() -> ExitCode {
             "--incremental-stats" => inc_stats = true,
             "--bench-edit" => bench_edit = true,
             "--release" => release = true,
+            "-g" | "--debug-info" => debug_info = true,
+            "--error-format=json" => error_format = arvel_diag::ErrorFormat::Json,
+            "--error-format=human" => error_format = arvel_diag::ErrorFormat::Human,
+            "--color=always" => color_mode = arvel_diag::ColorMode::Always,
+            "--color=never" => color_mode = arvel_diag::ColorMode::Never,
+            "--color=auto" => color_mode = arvel_diag::ColorMode::Auto,
             "--tier1" => tier_override = Some(CodegenTier::Tier1Dev),
             "--tier2" => tier_override = Some(CodegenTier::Tier2Release),
             "--out" => {
@@ -187,7 +196,9 @@ fn main() -> ExitCode {
         "check" => {
             let mut ws = Workspace::new();
             let mut first_impl_fid: Option<(FileId, String)> = None;
+            let mut diag_sm = arvel_diag::SourceMap::new();
             for (fid, p, pkg, kind, txt) in loaded {
+                diag_sm.add_file(fid, p.to_string_lossy(), txt.clone());
                 if kind == FileKind::Impl && first_impl_fid.is_none() {
                     first_impl_fid = Some((fid, txt.clone()));
                 }
@@ -269,7 +280,8 @@ fn main() -> ExitCode {
 
             if err_count > 0 {
                 for d in report.diags.items().iter().take(20) {
-                    eprintln!("{d}");
+                    let rd = arvel_diag::RichDiagnostic::from_diag(d.clone());
+                    eprintln!("{}", arvel_diag::render(&rd, &diag_sm, error_format, color_mode));
                 }
                 ExitCode::FAILURE
             } else {
@@ -277,7 +289,7 @@ fn main() -> ExitCode {
             }
         }
         "build" | "run" | "test" => {
-            let tier = tier_override.unwrap_or(if release {
+            let tier = tier_override.unwrap_or(if release && !debug_info {
                 CodegenTier::Tier2Release
             } else {
                 CodegenTier::Tier1Dev
@@ -285,6 +297,7 @@ fn main() -> ExitCode {
             let opts = BuildOptions {
                 tier,
                 release,
+                debug_info,
                 timings,
                 inc_stats,
                 bench_edit,

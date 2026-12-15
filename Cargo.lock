@@ -45,6 +45,7 @@ dependencies = [
  "arvel-abi",
  "arvel-air",
  "arvel-base",
+ "arvel-diag",
  "arvel-link",
  "arvel-llvm-bridge",
  "arvel-query",
@@ -52,6 +53,14 @@ dependencies = [
  "arvel-syntax",
  "arvel-zir",
  "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "arvel-diag"
+version = "0.1.0"
+dependencies = [
+ "arvel-base",
  "rustc-hash",
 ]
 

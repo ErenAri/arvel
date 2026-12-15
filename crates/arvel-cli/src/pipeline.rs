@@ -19,6 +19,7 @@ use std::time::Instant;
 pub struct BuildOptions {
     pub tier: CodegenTier,
     pub release: bool,
+    pub debug_info: bool,
     pub timings: bool,
     pub inc_stats: bool,
     pub bench_edit: bool,
@@ -201,6 +202,10 @@ pub fn run_build_pipeline(
     let mut pkg_impl_files: BTreeMap<String, Vec<(FileId, String)>> = BTreeMap::new();
     let mut all_fn_arities: FxHashMap<String, usize> = FxHashMap::default();
 
+    let first_impl_path: Option<String> = loaded
+        .iter()
+        .find(|(_, _, _, k, _)| *k == FileKind::Impl)
+        .map(|(_, p, _, _, _)| p.to_string_lossy().into_owned());
     for (fid, p, pkg, kind, txt) in loaded {
         if kind == FileKind::Impl {
             if first_impl.is_none() {
@@ -286,11 +291,15 @@ pub fn run_build_pipeline(
     let rt_obj = build_dir.join(format!("arvel_rt.{rt_ext}"));
     compile_runtime_obj(&rt_c, &rt_obj, opts.tier)?;
 
-    let cg_cfg = if opts.release || opts.tier == CodegenTier::Tier2Release {
+    let mut cg_cfg = if opts.debug_info {
+        // INV-11: `-g` routes through parallel LLVM `-O0` FastISel + DWARF5 / Split-DWARF
+        CodegenConfig::dev_debug(first_impl_path.unwrap_or_else(|| "main.arvel.impl".to_owned()))
+    } else if opts.release || opts.tier == CodegenTier::Tier2Release {
         CodegenConfig::release()
     } else {
         CodegenConfig::dev()
     };
+    let _ = &mut cg_cfg;
 
     // Parallel per-package CGU lowering (AIR -> CanonIr -> Legalized LLVM IR -> Native .obj)
     let t_cg = Instant::now();

@@ -9,6 +9,7 @@ path = "src/main.rs"
 
 [dependencies]
 arvel-base.workspace = true
+arvel-diag.workspace = true
 arvel-syntax.workspace = true
 arvel-zir.workspace = true
 arvel-query.workspace = true

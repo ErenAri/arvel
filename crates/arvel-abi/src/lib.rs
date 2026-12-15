@@ -9,6 +9,8 @@ pub use canon_ir::{
     CanonVerifyError, CmpPred, FpMode, lower_air_to_canon, verify_canon_module,
 };
 pub use legalize::{
-    ArgClass, FieldLayout, LegalizedSig, LegalizedStruct, LegalizedVector, SimdElement,
-    TargetAbi, TargetSimdCap, legalize_fn_sig, legalize_simd_vector, legalize_struct,
+    ArgClass, EnumVariantLayout, FieldLayout, LegalizedEnum, LegalizedSig, LegalizedStruct,
+    LegalizedVector, NicheKind, SimdElement, TargetAbi, TargetSimdCap, legalize_enum,
+    legalize_fn_sig, legalize_option_niche, legalize_simd_vector, legalize_struct,
+    llvm_enum_type_def, llvm_struct_type_def,
 };

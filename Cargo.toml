@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/arvel-base",
+    "crates/arvel-diag",
     "crates/arvel-syntax",
     "crates/arvel-zir",
     "crates/arvel-query",
@@ -27,6 +28,7 @@ rayon = "1.10"
 rustc-hash = "2.1"
 
 arvel-base = { path = "crates/arvel-base" }
+arvel-diag = { path = "crates/arvel-diag" }
 arvel-syntax = { path = "crates/arvel-syntax" }
 arvel-zir = { path = "crates/arvel-zir" }
 arvel-query = { path = "crates/arvel-query" }

@@ -12,4 +12,4 @@ pub use codegen::{
     BackendDriverKind, CodegenConfig, CodegenResult, CodegenTier, compile_canon_module_to_obj,
     compile_runtime_obj, detect_clang,
 };
-pub use llvm_ir::emit_llvm_ir;
+pub use llvm_ir::{emit_llvm_ir, emit_llvm_ir_with_debug};
