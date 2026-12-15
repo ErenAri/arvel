@@ -518,7 +518,7 @@ fn v3b2_13_dwarf5_local_var_metadata_emitted() {
     let ir = emit_ir_for_arvel(src, Some("src/d1.arvel.impl"));
     assert!(ir.contains("!DILocalVariable(name: \"alpha\""), "missing alpha DILocalVariable");
     assert!(ir.contains("!DILocalVariable(name: \"beta\""), "missing beta DILocalVariable");
-    assert!(ir.contains("#dbg_declare("), "missing #dbg_declare");
+    assert!(ir.contains("@llvm.dbg.declare("), "missing @llvm.dbg.declare");
     assert!(ir.contains("line: 3"), "missing exact line 3");
 }
 
@@ -540,7 +540,7 @@ fn v3b2_15_dwarf5_compiles_with_clang_and_runs() {
 fn v3b2_16_non_debug_build_omits_dbg_declare() {
     let src = "impl module t::d4;\nfn main() -> i64 {\n    let x: i64 = 7;\n    x\n}\n";
     let ir = emit_ir_for_arvel(src, None);
-    assert!(!ir.contains("#dbg_declare"));
+    assert!(!ir.contains("@llvm.dbg.declare"));
     assert!(!ir.contains("!DILocalVariable"));
 }
 

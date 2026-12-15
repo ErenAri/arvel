@@ -446,6 +446,9 @@ entry:
     writeln!(ir, "declare double @llvm.fma.f64(double, double, double)").unwrap();
     writeln!(ir, "declare double @llvm.minnum.f64(double, double)").unwrap();
     writeln!(ir, "declare double @llvm.maxnum.f64(double, double)").unwrap();
+    if debug_source_file.is_some() {
+        writeln!(ir, "declare void @llvm.dbg.declare(metadata, metadata, metadata)").unwrap();
+    }
     writeln!(ir).unwrap();
 
     for (ename, eparams, eret) in &module.extern_decls {
@@ -799,7 +802,7 @@ fn emit_fn(
                         .unwrap();
                         writeln!(
                             body_buf,
-                            "  #dbg_declare(ptr %dbg_{slot}, !{lv_md}, !DIExpression(), !{loc_md})"
+                            "  call void @llvm.dbg.declare(metadata ptr %dbg_{slot}, metadata !{lv_md}, metadata !DIExpression()), !dbg !{loc_md}"
                         )
                         .unwrap();
                         let vty = val_tys.get(val).copied().unwrap_or(CanonTy::I64);
