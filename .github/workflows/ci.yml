@@ -103,25 +103,25 @@ jobs:
           for prog in json-arena lru-kv graph-sssp; do
             rustc -C opt-level=3 bench/real-world/$prog/rust/main.rs -o /tmp/rw_${prog}_rust
             clang++-22 -std=c++20 -O3 bench/real-world/$prog/cpp/main.cpp -o /tmp/rw_${prog}_cpp
-            python3 -c '
-import subprocess, time, sys
-prog = sys.argv[1]
-def bench(cmd):
-    best = 1e9
-    chk = ""
-    for _ in range(5):
-        t0 = time.perf_counter()
-        out = subprocess.check_output([cmd], text=True).strip().splitlines()[0]
-        dt = (time.perf_counter() - t0) * 1000.0
-        chk = out
-        if dt < best: best = dt
-    return chk, best
-ca, ta = bench(f"/tmp/rw_{prog}_o3")
-cr, tr = bench(f"/tmp/rw_{prog}_rust")
-cc, tc = bench(f"/tmp/rw_{prog}_cpp")
-assert ca == cr == cc, f"checksum mismatch: {ca} vs {cr} vs {cc}"
-print(f"REALWORLD_BENCH [{prog}]: chk={ca} arvel_ms={ta:.2f} rust_ms={tr:.2f} cpp_ms={tc:.2f} ratio_vs_rust={ta/tr:.2f}x ratio_vs_cpp={ta/tc:.2f}x")
-' "$prog"
+            python3 - "$prog" <<'PYEOF'
+          import subprocess, time, sys
+          prog = sys.argv[1]
+          def bench(cmd):
+              best = 1e9
+              chk = ""
+              for _ in range(5):
+                  t0 = time.perf_counter()
+                  out = subprocess.check_output([cmd], text=True).strip().splitlines()[0]
+                  dt = (time.perf_counter() - t0) * 1000.0
+                  chk = out
+                  if dt < best: best = dt
+              return chk, best
+          ca, ta = bench(f"/tmp/rw_{prog}_o3")
+          cr, tr = bench(f"/tmp/rw_{prog}_rust")
+          cc, tc = bench(f"/tmp/rw_{prog}_cpp")
+          assert ca == cr == cc, f"checksum mismatch: {ca} vs {cr} vs {cc}"
+          print(f"REALWORLD_BENCH [{prog}]: chk={ca} arvel_ms={ta:.2f} rust_ms={tr:.2f} cpp_ms={tc:.2f} ratio_vs_rust={ta/tr:.2f}x ratio_vs_cpp={ta/tc:.2f}x")
+          PYEOF
           done
       - name: V3-BATCH-2 Step 0b DWARF5 / Split-DWARF (-g) + DILocalVariable + Live gdb Print
         run: |
