@@ -185,7 +185,8 @@ jobs:
           target/release/arvel check --daemon /tmp/arvel_100k/arvel
           IMPL=$(find /tmp/arvel_100k/arvel -name '*.arvel.impl' | sort | head -n 1)
           for i in 1 2 3 4 5; do
-            echo "// v3b3 edit $i" >> "$IMPL"
+            # Real 1-line semantic body edit (not a comment): bump the first kernel's seed constant.
+            sed -i "0,/var acc: i64 = x + /s//var acc: i64 = x + $i + /" "$IMPL"
             target/release/arvel check --daemon "$IMPL" | tee -a /tmp/daemon_edit.log
           done
           target/release/arvel daemon stop
@@ -196,6 +197,10 @@ jobs:
           best = min(ms)
           print(f"V3B3_DAEMON_100K_EDIT: samples={ms} best_check_ms={best:.3f} median_check_ms={sorted(ms)[len(ms)//2]:.3f}")
           assert best < 5.0, f"warm daemon 1-line edit check {best} ms >= 5 ms"
+          rech = [int(re.search(r"bodies_rechecked=([0-9]+)", l).group(1)) for l in lines]
+          print(f"V3B3_DAEMON_100K_BODIES_RECHECKED: {rech}")
+          assert all(r == 1 for r in rech), f"expected exactly 1 body re-checked per edit, got {rech}"
+          assert all("Layout=0 Type=0 Value=0 ModuleApiHash=0" in l for l in lines)
           PYEOF
       - name: V3-BATCH-3 arvel doc std (RL-1 api-only)
         run: |
