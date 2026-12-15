@@ -412,6 +412,15 @@ int64_t rt_write_byte(int64_t b) {
     fputc((int)(b & 0xFF), stdout);
     return 0;
 }
+int64_t rt_write_err_byte(int64_t b) {
+    fputc((int)(b & 0xFF), stderr);
+    return 0;
+}
+int64_t rt_exit(int64_t code) {
+    fflush(stdout);
+    fflush(stderr);
+    exit((int)code);
+}
 int64_t rt_alloc(int64_t bytes) {
     size_t n = (bytes > 0) ? (size_t)bytes : 8;
     void* p = calloc(1, n);

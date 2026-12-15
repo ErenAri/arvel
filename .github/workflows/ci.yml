@@ -99,23 +99,31 @@ jobs:
           clang-22 -std=c11 -O3 -I runtime bench/real-world/brc-microbench/brc_microbench.c runtime/arvel_rt.c -pthread -lm -o /tmp/brc_microbench
           /tmp/brc_microbench
 
-  bootstrap-01-linux-elf:
-    name: Linux ELF 0/1 Bootstrap (Stage 0 hex0 -> Stage 1 arvel-asm -> Stage 2 arvel-min + V1 Oracle Diff)
+  bootstrap-01-to-03-linux-elf:
+    name: Linux ELF 0/1 Full Bootstrap (hex0 -> arvel-asm -> arvel-min -> arvel-self Gen1==Gen2 + Wheeler DDC + 46 Tests)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Stage 0 -> Stage 1 -> Stage 2 Pure 0/1 Bootstrap (Zero External Compiler/Linker/libc)
+      - name: Stage 0 -> 1 -> 2 -> 3 Pure 0/1 Bootstrap & Fixed-Point Proof (Zero External Compiler/Linker/libc)
         run: |
-          # Build Stage 0 (hex0, 256B fixed-point), Stage 1 (arvel-asm + 12 unit tests), Stage 2 (arvel-min)
-          # using ONLY POSIX shell + our own hex0/arvel-asm binaries (zero gcc/clang/rustc/ld/mold/libc!)
+          # Builds hex0 (256B fixed-point) -> arvel-asm (+12 tests) -> arvel-min -> arvel_self_gen0 -> gen1 == gen2
+          # BEFORE Rust, Clang, or mold are even installed!
           sh bootstrap/build_bootstrap.sh /tmp/arvel_bootstrap_out
-      - name: Install Rust + Clang + mold for V1 Reference Oracle Differential Comparison
+      - name: Install Rust + Clang + mold for Wheeler DDC & V1 Reference Oracle
         uses: dtolnay/rust-toolchain@stable
       - name: Build V1 Reference Oracle (arvel CLI) & Install mold/clang
         run: |
           sudo apt-get update
           sudo apt-get install -y clang mold
           cargo build --release --bin arvel
-      - name: Run 28-Program Differential Matrix (0/1 Bootstrap Chain vs V1 Reference Oracle)
+      - name: Wheeler Diverse Double-Compiling (DDC) Cryptographic Proof (arvel_self_ddc == gen1 == gen2)
         run: |
-          sh bootstrap/tests/diff_oracle.sh /tmp/arvel_bootstrap_out "$PWD/target/release/arvel" /tmp/arvel_diff_oracle
+          target/release/arvel build bootstrap/stage3 --tier1 --out /tmp/arvel_self_via_v1
+          /tmp/arvel_self_via_v1 < bootstrap/stage3/arvel_self.arvel.impl > /tmp/arvel_self_ddc
+          chmod +x /tmp/arvel_self_ddc
+          sha256sum /tmp/arvel_bootstrap_out/arvel_self_gen1 /tmp/arvel_bootstrap_out/arvel_self_gen2 /tmp/arvel_self_ddc
+          cmp -s /tmp/arvel_bootstrap_out/arvel_self_gen1 /tmp/arvel_self_ddc
+          echo "WHEELER_DDC_VERIFIED: sha256(arvel_self_ddc) == sha256(arvel_self_gen1) == sha256(arvel_self_gen2)"
+      - name: Run 46-Test Stage 3 Conformance, Safety Rejection & V1 Oracle Differential Suite
+        run: |
+          sh bootstrap/tests/stage3_suite.sh /tmp/arvel_bootstrap_out "$PWD/target/release/arvel" /tmp/arvel_stage3_tests

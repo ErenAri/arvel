@@ -72,6 +72,8 @@ pub fn emit_llvm_ir(module: &CanonModule) -> Result<String, String> {
     writeln!(ir, "declare i64 @rt_print_u64_hex(i64)").unwrap();
     writeln!(ir, "declare i64 @rt_read_byte()").unwrap();
     writeln!(ir, "declare i64 @rt_write_byte(i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_write_err_byte(i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_exit(i64)").unwrap();
     writeln!(ir, "declare i64 @rt_alloc(i64)").unwrap();
     writeln!(ir, "declare i64 @rt_load_u8(i64)").unwrap();
     writeln!(ir, "declare i64 @rt_store_u8(i64, i64)").unwrap();

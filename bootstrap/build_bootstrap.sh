@@ -62,6 +62,36 @@ T5=$(date +%s%3N 2>/dev/null || echo 0)
 MIN_BYTES=$(wc -c < "$OUT_DIR/arvel-min" | tr -d ' ')
 echo "[Stage 2] arvel-min size: $MIN_BYTES bytes [assembled by arvel-asm in $((T5 - T4)) ms]"
 
+# --- Stage 3: Build arvel_self_gen0 -> gen1 -> gen2 & Prove Cryptographic Fixed-Point ---
+SELF_SRC="$REPO_ROOT/bootstrap/stage3/arvel_self.arvel.impl"
+cp "$SELF_SRC" "$OUT_DIR/arvel_self.arvel.impl"
+
+T6=$(date +%s%3N 2>/dev/null || echo 0)
+"$OUT_DIR/arvel-min" < "$OUT_DIR/arvel_self.arvel.impl" > "$OUT_DIR/arvel_self_gen0.asm"
+"$OUT_DIR/arvel-asm" < "$OUT_DIR/arvel_self_gen0.asm" > "$OUT_DIR/arvel_self_gen0"
+chmod +x "$OUT_DIR/arvel_self_gen0"
+T7=$(date +%s%3N 2>/dev/null || echo 0)
+GEN0_BYTES=$(wc -c < "$OUT_DIR/arvel_self_gen0" | tr -d ' ')
+echo "[Stage 3 Gen0] arvel_self_gen0 size: $GEN0_BYTES bytes [built by arvel-min|arvel-asm in $((T7 - T6)) ms]"
+
+T8=$(date +%s%3N 2>/dev/null || echo 0)
+"$OUT_DIR/arvel_self_gen0" < "$OUT_DIR/arvel_self.arvel.impl" > "$OUT_DIR/arvel_self_gen1"
+chmod +x "$OUT_DIR/arvel_self_gen1"
+T9=$(date +%s%3N 2>/dev/null || echo 0)
+GEN1_BYTES=$(wc -c < "$OUT_DIR/arvel_self_gen1" | tr -d ' ')
+echo "[Stage 3 Gen1] arvel_self_gen1 size: $GEN1_BYTES bytes [direct ELF64 by gen0 in $((T9 - T8)) ms]"
+
+T10=$(date +%s%3N 2>/dev/null || echo 0)
+"$OUT_DIR/arvel_self_gen1" < "$OUT_DIR/arvel_self.arvel.impl" > "$OUT_DIR/arvel_self_gen2"
+chmod +x "$OUT_DIR/arvel_self_gen2"
+T11=$(date +%s%3N 2>/dev/null || echo 0)
+GEN2_BYTES=$(wc -c < "$OUT_DIR/arvel_self_gen2" | tr -d ' ')
+echo "[Stage 3 Gen2] arvel_self_gen2 size: $GEN2_BYTES bytes [direct ELF64 by gen1 in $((T11 - T10)) ms]"
+
+sha256sum "$OUT_DIR/arvel_self_gen0" "$OUT_DIR/arvel_self_gen1" "$OUT_DIR/arvel_self_gen2"
+cmp -s "$OUT_DIR/arvel_self_gen1" "$OUT_DIR/arvel_self_gen2"
+echo "[Stage 3] FIXED-POINT VERIFIED: sha256(arvel_self_gen1) == sha256(arvel_self_gen2)"
+
 echo "==================================================================="
-echo "BOOTSTRAP_01_BUILD_SUMMARY: hex0=${HEX0_BYTES}B arvel-asm=${ASM_BYTES}B arvel-min=${MIN_BYTES}B"
+echo "BOOTSTRAP_03_BUILD_SUMMARY: hex0=${HEX0_BYTES}B arvel-asm=${ASM_BYTES}B arvel-min=${MIN_BYTES}B gen0=${GEN0_BYTES}B gen1=${GEN1_BYTES}B gen2=${GEN2_BYTES}B"
 echo "==================================================================="

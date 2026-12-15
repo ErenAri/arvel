@@ -1,0 +1,2 @@
+api module stage3::arvel_self;
+pub fn main() -> i64;

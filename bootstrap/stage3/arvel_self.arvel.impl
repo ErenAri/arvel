@@ -1,0 +1,1883 @@
+impl module stage3::arvel_self;
+
+// =============================================================================
+// ARVEL Stage 3 Self-Hosting Compiler (`arvel-self`)
+// Written purely in ARVEL (Spec 01/02/04), zero external dependencies, zero libc.
+// Features:
+//   - Pointer-free SoA tables backed by `rt_alloc` (`SYS_brk`)
+//   - Direct native x86-64 ELF64 machine-code emission (no external assembler/linker)
+//   - Static safety & syntax enforcement:
+//       E-SYN-001 (braceless control flow), E-SYN-002 (<T> generics),
+//       E-SYN-004 (wildcard import / usingnamespace), E-SYN-005 (omitted top-level type),
+//       E-MOD-001 (.arvel.impl import), E-MEM-001 (use-after-sink),
+//       E-MEM-003 (aliasing inout/inout or inout/let), E-MEM-008 (mutating frozen arena)
+//   - Built-in 64-bit generational Arena[T] runtime (ABA-safe, stale-handle trap 103),
+//     wrapping (+% -% *%), trapping (+ - * / % -> 101/102), saturating (+| -| *|),
+//     Point.{ x, y } structs, enum + match, and freeze + PinnedHandle!
+// =============================================================================
+
+// ---- Part 1: Diagnostics, String Helpers & SoA Tables ----
+
+priv fn err_emit_c(let c: i64) -> i64 {
+    rt_write_err_byte(c);
+    0
+}
+
+// Emits canonical diagnostic code on stderr and exits 1.
+// code_id:
+//   1 = E-SYN-001   2 = E-SYN-002   4 = E-SYN-004   5 = E-SYN-005
+//   11 = E-MOD-001
+//   21 = E-MEM-001  23 = E-MEM-003  28 = E-MEM-008
+priv fn fail_diag(let code_id: i64) -> i64 {
+    err_emit_c(69); // 'E'
+    err_emit_c(45); // '-'
+    if code_id < 10 {
+        err_emit_c(83); err_emit_c(89); err_emit_c(78); // SYN
+    } else if code_id < 20 {
+        err_emit_c(77); err_emit_c(79); err_emit_c(68); // MOD
+    } else {
+        err_emit_c(77); err_emit_c(69); err_emit_c(77); // MEM
+    }
+    err_emit_c(45); // '-'
+    err_emit_c(48); // '0'
+    err_emit_c(48); // '0'
+    err_emit_c(48 + (code_id % 10));
+    err_emit_c(10); // '\n'
+    rt_exit(1);
+    0
+}
+
+priv fn str_eq(let a: i64, let b: i64) -> i64 {
+    var i: i64 = 0;
+    while i < 32 {
+        let ca: i64 = rt_load_u8(a + i);
+        let cb: i64 = rt_load_u8(b + i);
+        if ca != cb { return 0; }
+        if ca == 0 { return 1; }
+        i = i + 1;
+    }
+    1
+}
+
+priv fn str_copy32(let dst: i64, let src: i64) -> i64 {
+    var i: i64 = 0;
+    while i < 31 {
+        let c: i64 = rt_load_u8(src + i);
+        rt_store_u8(dst + i, c);
+        if c == 0 {
+            while i < 32 {
+                rt_store_u8(dst + i, 0);
+                i = i + 1;
+            }
+            return 0;
+        }
+        i = i + 1;
+    }
+    rt_store_u8(dst + 31, 0);
+    0
+}
+
+priv fn str_eq2(let s: i64, let c0: i64, let c1: i64) -> i64 {
+    if rt_load_u8(s) == c0 && rt_load_u8(s + 1) == c1 && rt_load_u8(s + 2) == 0 { return 1; }
+    0
+}
+priv fn str_eq3(let s: i64, let c0: i64, let c1: i64, let c2: i64) -> i64 {
+    if rt_load_u8(s) == c0 && rt_load_u8(s + 1) == c1 && rt_load_u8(s + 2) == c2 && rt_load_u8(s + 3) == 0 { return 1; }
+    0
+}
+priv fn str_eq4(let s: i64, let c0: i64, let c1: i64, let c2: i64, let c3: i64) -> i64 {
+    if rt_load_u8(s) == c0 && rt_load_u8(s + 1) == c1 && rt_load_u8(s + 2) == c2 && rt_load_u8(s + 3) == c3 && rt_load_u8(s + 4) == 0 { return 1; }
+    0
+}
+priv fn str_eq5(let s: i64, let c0: i64, let c1: i64, let c2: i64, let c3: i64, let c4: i64) -> i64 {
+    if rt_load_u8(s) == c0 && rt_load_u8(s + 1) == c1 && rt_load_u8(s + 2) == c2 && rt_load_u8(s + 3) == c3 && rt_load_u8(s + 4) == c4 && rt_load_u8(s + 5) == 0 { return 1; }
+    0
+}
+priv fn str_eq6(let s: i64, let c0: i64, let c1: i64, let c2: i64, let c3: i64, let c4: i64, let c5: i64) -> i64 {
+    if rt_load_u8(s) == c0 && rt_load_u8(s + 1) == c1 && rt_load_u8(s + 2) == c2 && rt_load_u8(s + 3) == c3 && rt_load_u8(s + 4) == c4 && rt_load_u8(s + 5) == c5 && rt_load_u8(s + 6) == 0 { return 1; }
+    0
+}
+
+// Check if string starts with prefix `rt_arena_` and ends with mutating verb (`insert4`/`remove`/`set`)
+priv fn is_arena_mut_call(let s: i64) -> i64 {
+    if rt_load_u8(s) != 114 || rt_load_u8(s + 1) != 116 || rt_load_u8(s + 2) != 95 { return 0; } // rt_
+    if rt_load_u8(s + 3) != 97 || rt_load_u8(s + 4) != 114 || rt_load_u8(s + 5) != 101 || rt_load_u8(s + 6) != 110 || rt_load_u8(s + 7) != 97 || rt_load_u8(s + 8) != 95 { return 0; } // arena_
+    let c9: i64 = rt_load_u8(s + 9);
+    // insert4 ('i'=105), remove ('r'=114), set ('s'=115), drop ('d'=100)
+    if c9 == 105 || c9 == 114 || c9 == 115 || c9 == 100 { return 1; }
+    0
+}
+
+// Check if string is "usingnamespace"
+priv fn is_kw_usingnamespace(let s: i64) -> i64 {
+    if rt_load_u8(s) == 117 && rt_load_u8(s + 1) == 115 && rt_load_u8(s + 2) == 105 && rt_load_u8(s + 3) == 110 && rt_load_u8(s + 4) == 103 && rt_load_u8(s + 5) == 110 && rt_load_u8(s + 6) == 97 { return 1; }
+    0
+}
+
+// Check if string is "continue"
+priv fn is_kw_continue(let s: i64) -> i64 {
+    if rt_load_u8(s) == 99 && rt_load_u8(s + 1) == 111 && rt_load_u8(s + 2) == 110 && rt_load_u8(s + 3) == 116 && rt_load_u8(s + 4) == 105 && rt_load_u8(s + 5) == 110 && rt_load_u8(s + 6) == 117 && rt_load_u8(s + 7) == 101 && rt_load_u8(s + 8) == 0 { return 1; }
+    0
+}
+
+// ---- Labels & Fixups ----
+priv fn new_lbl(let st: i64) -> i64 {
+    let id: i64 = rt_load_i64(st + 80);
+    rt_store_i64(st + 80, id + 1);
+    let arr: i64 = rt_load_i64(st + 72);
+    rt_store_i64(arr + id * 8, -1);
+    id
+}
+
+priv fn bind_lbl(let st: i64, let id: i64) -> i64 {
+    let pos: i64 = rt_load_i64(st + 64);
+    let arr: i64 = rt_load_i64(st + 72);
+    rt_store_i64(arr + id * 8, pos);
+    0
+}
+
+priv fn add_fixup(let st: i64, let off: i64, let lbl: i64, let kind: i64) -> i64 {
+    let idx: i64 = rt_load_i64(st + 112);
+    rt_store_i64(st + 112, idx + 1);
+    rt_store_i64(rt_load_i64(st + 88) + idx * 8, off);
+    rt_store_i64(rt_load_i64(st + 96) + idx * 8, lbl);
+    rt_store_i64(rt_load_i64(st + 104) + idx * 8, kind);
+    0
+}
+
+// ---- Function, Local, Field, Enum, Freeze SoA Tables ----
+priv fn fn_get_or_add(let st: i64, let name: i64) -> i64 {
+    let cnt: i64 = rt_load_i64(st + 136);
+    let names: i64 = rt_load_i64(st + 120);
+    let lbls: i64 = rt_load_i64(st + 128);
+    var i: i64 = 0;
+    while i < cnt {
+        if str_eq(names + i * 32, name) == 1 {
+            return rt_load_i64(lbls + i * 8);
+        }
+        i = i + 1;
+    }
+    let lid: i64 = new_lbl(st);
+    str_copy32(names + cnt * 32, name);
+    rt_store_i64(lbls + cnt * 8, lid);
+    rt_store_i64(st + 136, cnt + 1);
+    lid
+}
+
+priv fn fn_reg_builtin(let st: i64, let name_buf: i64, let lid: i64) -> i64 {
+    let cnt: i64 = rt_load_i64(st + 136);
+    str_copy32(rt_load_i64(st + 120) + cnt * 32, name_buf);
+    rt_store_i64(rt_load_i64(st + 128) + cnt * 8, lid);
+    rt_store_i64(st + 136, cnt + 1);
+    0
+}
+
+priv fn loc_add(let st: i64, let name: i64, let off: i64) -> i64 {
+    let cnt: i64 = rt_load_i64(st + 168);
+    str_copy32(rt_load_i64(st + 144) + cnt * 32, name);
+    rt_store_i64(rt_load_i64(st + 152) + cnt * 8, off);
+    rt_store_i64(rt_load_i64(st + 160) + cnt * 8, 0);
+    rt_store_i64(st + 168, cnt + 1);
+    cnt
+}
+
+// Returns local index (0..cnt-1) or -1 if not found
+priv fn loc_find_idx(let st: i64, let name: i64) -> i64 {
+    var i: i64 = rt_load_i64(st + 168) - 1;
+    let names: i64 = rt_load_i64(st + 144);
+    while i >= 0 {
+        if str_eq(names + i * 32, name) == 1 { return i; }
+        i = i - 1;
+    }
+    -1
+}
+
+priv fn fld_add(let st: i64, let name: i64, let off: i64) -> i64 {
+    let cnt: i64 = rt_load_i64(st + 200);
+    str_copy32(rt_load_i64(st + 184) + cnt * 32, name);
+    rt_store_i64(rt_load_i64(st + 192) + cnt * 8, off);
+    rt_store_i64(st + 200, cnt + 1);
+    0
+}
+
+priv fn fld_find(let st: i64, let name: i64) -> i64 {
+    var i: i64 = rt_load_i64(st + 200) - 1;
+    let names: i64 = rt_load_i64(st + 184);
+    while i >= 0 {
+        if str_eq(names + i * 32, name) == 1 {
+            return rt_load_i64(rt_load_i64(st + 192) + i * 8);
+        }
+        i = i - 1;
+    }
+    0
+}
+
+priv fn enum_add(let st: i64, let name: i64, let tag: i64) -> i64 {
+    let cnt: i64 = rt_load_i64(st + 224);
+    str_copy32(rt_load_i64(st + 208) + cnt * 32, name);
+    rt_store_i64(rt_load_i64(st + 216) + cnt * 8, tag);
+    rt_store_i64(st + 224, cnt + 1);
+    0
+}
+
+priv fn enum_find(let st: i64, let name: i64) -> i64 {
+    var i: i64 = rt_load_i64(st + 224) - 1;
+    let names: i64 = rt_load_i64(st + 208);
+    while i >= 0 {
+        if str_eq(names + i * 32, name) == 1 {
+            return rt_load_i64(rt_load_i64(st + 216) + i * 8);
+        }
+        i = i - 1;
+    }
+    -1
+}
+
+priv fn frz_push(let st: i64, let name: i64) -> i64 {
+    let sp: i64 = rt_load_i64(st + 264);
+    str_copy32(rt_load_i64(st + 256) + sp * 32, name);
+    rt_store_i64(st + 264, sp + 1);
+    0
+}
+
+priv fn frz_pop(let st: i64) -> i64 {
+    let sp: i64 = rt_load_i64(st + 264);
+    if sp > 0 { rt_store_i64(st + 264, sp - 1); }
+    0
+}
+
+priv fn frz_is_frozen(let st: i64, let name: i64) -> i64 {
+    var i: i64 = rt_load_i64(st + 264) - 1;
+    let names: i64 = rt_load_i64(st + 256);
+    while i >= 0 {
+        if str_eq(names + i * 32, name) == 1 { return 1; }
+        i = i - 1;
+    }
+    0
+}
+
+// ---- Part 2: Direct Native x86-64 ELF64 Machine-Code Emitter ----
+
+priv fn emit8(let st: i64, let b: i64) -> i64 {
+    let pos: i64 = rt_load_i64(st + 64);
+    rt_store_u8(rt_load_i64(st + 56) + pos, b & 255);
+    rt_store_i64(st + 64, pos + 1);
+    0
+}
+
+priv fn emit32(let st: i64, let v: i64) -> i64 {
+    emit8(st, v & 255);
+    emit8(st, (v >> 8) & 255);
+    emit8(st, (v >> 16) & 255);
+    emit8(st, (v >> 24) & 255);
+    0
+}
+
+priv fn emit64(let st: i64, let v: i64) -> i64 {
+    emit32(st, v);
+    emit32(st, v >> 32);
+    0
+}
+
+priv fn put32_at(let buf: i64, let off: i64, let v: i64) -> i64 {
+    rt_store_u8(buf + off + 0, v & 255);
+    rt_store_u8(buf + off + 1, (v >> 8) & 255);
+    rt_store_u8(buf + off + 2, (v >> 16) & 255);
+    rt_store_u8(buf + off + 3, (v >> 24) & 255);
+    0
+}
+
+priv fn put64_at(let buf: i64, let off: i64, let v: i64) -> i64 {
+    put32_at(buf, off, v);
+    put32_at(buf, off + 4, v >> 32);
+    0
+}
+
+// REX byte: w in {0,1}, r in 0..15, b in 0..15
+priv fn emit_rex(let st: i64, let w: i64, let r: i64, let b: i64) -> i64 {
+    var x: i64 = 0x40;
+    if w != 0 { x = x | 8; }
+    if (r & 8) != 0 { x = x | 4; }
+    if (b & 8) != 0 { x = x | 1; }
+    emit8(st, x);
+    0
+}
+
+priv fn emit_modrm_rr(let st: i64, let reg: i64, let rm: i64) -> i64 {
+    emit8(st, 0xC0 | ((reg & 7) << 3) | (rm & 7));
+    0
+}
+
+priv fn emit_modrm_mem(let st: i64, let reg: i64, let base: i64, let disp: i64) -> i64 {
+    emit8(st, 0x80 | ((reg & 7) << 3) | (base & 7));
+    if (base & 7) == 4 { emit8(st, 0x24); } // SIB for rsp/r12
+    emit32(st, disp);
+    0
+}
+
+// Registers: rax=0, rcx=1, rdx=2, rbx=3, rsp=4, rbp=5, rsi=6, rdi=7, r8=8..r15=15
+priv fn x_movi(let st: i64, let r: i64, let imm: i64) -> i64 {
+    emit_rex(st, 1, 0, r);
+    emit8(st, 0xB8 + (r & 7));
+    emit64(st, imm);
+    0
+}
+
+priv fn x_lea_lbl(let st: i64, let r: i64, let lbl: i64) -> i64 {
+    emit_rex(st, 1, 0, r);
+    emit8(st, 0xB8 + (r & 7));
+    add_fixup(st, rt_load_i64(st + 64), lbl, 1);
+    emit64(st, 0);
+    0
+}
+
+priv fn x_mov(let st: i64, let dst: i64, let src: i64) -> i64 {
+    emit_rex(st, 1, src, dst); emit8(st, 0x89); emit_modrm_rr(st, src, dst); 0
+}
+priv fn x_add(let st: i64, let dst: i64, let src: i64) -> i64 {
+    emit_rex(st, 1, src, dst); emit8(st, 0x01); emit_modrm_rr(st, src, dst); 0
+}
+priv fn x_sub(let st: i64, let dst: i64, let src: i64) -> i64 {
+    emit_rex(st, 1, src, dst); emit8(st, 0x29); emit_modrm_rr(st, src, dst); 0
+}
+priv fn x_imul(let st: i64, let dst: i64, let src: i64) -> i64 {
+    emit_rex(st, 1, dst, src); emit8(st, 0x0F); emit8(st, 0xAF); emit_modrm_rr(st, dst, src); 0
+}
+priv fn x_and(let st: i64, let dst: i64, let src: i64) -> i64 {
+    emit_rex(st, 1, src, dst); emit8(st, 0x21); emit_modrm_rr(st, src, dst); 0
+}
+priv fn x_or(let st: i64, let dst: i64, let src: i64) -> i64 {
+    emit_rex(st, 1, src, dst); emit8(st, 0x09); emit_modrm_rr(st, src, dst); 0
+}
+priv fn x_xor(let st: i64, let dst: i64, let src: i64) -> i64 {
+    emit_rex(st, 1, src, dst); emit8(st, 0x31); emit_modrm_rr(st, src, dst); 0
+}
+priv fn x_cmp(let st: i64, let a: i64, let b: i64) -> i64 {
+    emit_rex(st, 1, b, a); emit8(st, 0x39); emit_modrm_rr(st, b, a); 0
+}
+
+priv fn x_addi(let st: i64, let r: i64, let imm: i64) -> i64 {
+    emit_rex(st, 1, 0, r); emit8(st, 0x81); emit_modrm_rr(st, 0, r); emit32(st, imm); 0
+}
+priv fn x_subi(let st: i64, let r: i64, let imm: i64) -> i64 {
+    emit_rex(st, 1, 0, r); emit8(st, 0x81); emit_modrm_rr(st, 5, r); emit32(st, imm); 0
+}
+priv fn x_cmpi(let st: i64, let r: i64, let imm: i64) -> i64 {
+    emit_rex(st, 1, 0, r); emit8(st, 0x81); emit_modrm_rr(st, 7, r); emit32(st, imm); 0
+}
+priv fn x_shli(let st: i64, let r: i64, let n: i64) -> i64 {
+    emit_rex(st, 1, 0, r); emit8(st, 0xC1); emit_modrm_rr(st, 4, r); emit8(st, n); 0
+}
+priv fn x_shri(let st: i64, let r: i64, let n: i64) -> i64 {
+    emit_rex(st, 1, 0, r); emit8(st, 0xC1); emit_modrm_rr(st, 5, r); emit8(st, n); 0
+}
+priv fn x_shl_cl(let st: i64, let r: i64) -> i64 {
+    emit_rex(st, 1, 0, r); emit8(st, 0xD3); emit_modrm_rr(st, 4, r); 0
+}
+priv fn x_sar_cl(let st: i64, let r: i64) -> i64 {
+    emit_rex(st, 1, 0, r); emit8(st, 0xD3); emit_modrm_rr(st, 7, r); 0
+}
+priv fn x_neg(let st: i64, let r: i64) -> i64 {
+    emit_rex(st, 1, 0, r); emit8(st, 0xF7); emit_modrm_rr(st, 3, r); 0
+}
+priv fn x_not(let st: i64, let r: i64) -> i64 {
+    emit_rex(st, 1, 0, r); emit8(st, 0xF7); emit_modrm_rr(st, 2, r); 0
+}
+priv fn x_cqo(let st: i64) -> i64 { emit8(st, 0x48); emit8(st, 0x99); 0 }
+priv fn x_idiv(let st: i64, let r: i64) -> i64 {
+    emit_rex(st, 1, 0, r); emit8(st, 0xF7); emit_modrm_rr(st, 7, r); 0
+}
+priv fn x_push(let st: i64, let r: i64) -> i64 {
+    emit_rex(st, 0, 0, r); emit8(st, 0x50 + (r & 7)); 0
+}
+priv fn x_pop(let st: i64, let r: i64) -> i64 {
+    emit_rex(st, 0, 0, r); emit8(st, 0x58 + (r & 7)); 0
+}
+priv fn x_ret(let st: i64) -> i64 { emit8(st, 0xC3); 0 }
+priv fn x_syscall(let st: i64) -> i64 { emit8(st, 0x0F); emit8(st, 0x05); 0 }
+
+priv fn x_ld64(let st: i64, let dst: i64, let base: i64, let disp: i64) -> i64 {
+    emit_rex(st, 1, dst, base); emit8(st, 0x8B); emit_modrm_mem(st, dst, base, disp); 0
+}
+priv fn x_st64(let st: i64, let base: i64, let disp: i64, let src: i64) -> i64 {
+    emit_rex(st, 1, src, base); emit8(st, 0x89); emit_modrm_mem(st, src, base, disp); 0
+}
+priv fn x_ld8(let st: i64, let dst: i64, let base: i64, let disp: i64) -> i64 {
+    emit_rex(st, 1, dst, base); emit8(st, 0x0F); emit8(st, 0xB6); emit_modrm_mem(st, dst, base, disp); 0
+}
+priv fn x_st8(let st: i64, let base: i64, let disp: i64, let src: i64) -> i64 {
+    emit_rex(st, 0, src, base); emit8(st, 0x88); emit_modrm_mem(st, src, base, disp); 0
+}
+
+priv fn x_setcc(let st: i64, let cc: i64, let r: i64) -> i64 {
+    emit_rex(st, 0, 0, r); emit8(st, 0x0F); emit8(st, cc); emit_modrm_rr(st, 0, r);
+    emit_rex(st, 1, r, r); emit8(st, 0x0F); emit8(st, 0xB6); emit_modrm_rr(st, r, r);
+    0
+}
+
+priv fn x_jmp(let st: i64, let lbl: i64) -> i64 {
+    emit8(st, 0xE9); add_fixup(st, rt_load_i64(st + 64), lbl, 0); emit32(st, 0); 0
+}
+priv fn x_call(let st: i64, let lbl: i64) -> i64 {
+    emit8(st, 0xE8); add_fixup(st, rt_load_i64(st + 64), lbl, 0); emit32(st, 0); 0
+}
+priv fn x_jcc(let st: i64, let cc: i64, let lbl: i64) -> i64 {
+    emit8(st, 0x0F); emit8(st, cc); add_fixup(st, rt_load_i64(st + 64), lbl, 0); emit32(st, 0); 0
+}
+// cc constants: jo=0x80, je=0x84, jne=0x85, jl=0x8C, jge=0x8D, jle=0x8E, jg=0x8F, jb=0x82, jae=0x83
+// setcc: sete=0x94, setne=0x95, setl=0x9C, setge=0x9D, setle=0x9E, setg=0x9F
+
+priv fn emit_fn_prolog(let st: i64) -> i64 {
+    x_push(st, 5);           // push rbp
+    x_mov(st, 5, 4);         // mov rbp, rsp
+    x_subi(st, 4, 512);      // sub rsp, 512
+    0
+}
+
+priv fn emit_fn_epilog(let st: i64) -> i64 {
+    x_mov(st, 4, 5);         // mov rsp, rbp
+    x_pop(st, 5);            // pop rbp
+    x_ret(st);
+    0
+}
+
+// Helper to write a short ASCII name into a temp 32B buffer and register builtin fn label
+priv fn reg_b4(let st: i64, let tmp: i64, let c0: i64, let c1: i64, let c2: i64, let c3: i64, let lid: i64) -> i64 {
+    rt_store_u8(tmp, c0); rt_store_u8(tmp + 1, c1); rt_store_u8(tmp + 2, c2); rt_store_u8(tmp + 3, c3); rt_store_u8(tmp + 4, 0);
+    fn_reg_builtin(st, tmp, lid); 0
+}
+
+// ---- Part 2b: Direct x86-64 Runtime Stubs (Syscalls, Traps 101/102/103, Sat Arith, Generational Arena[T]) ----
+
+priv fn reg_name_rt(let st: i64, let b: i64, let n0: i64, let n1: i64, let n2: i64, let n3: i64, let lid: i64) -> i64 {
+    // Store up to 32B packed as 4 x i64 (little-endian ASCII) into `b` and register builtin fn!
+    rt_store_i64(b + 0, n0);
+    rt_store_i64(b + 8, n1);
+    rt_store_i64(b + 16, n2);
+    rt_store_i64(b + 24, n3);
+    fn_reg_builtin(st, b, lid);
+    0
+}
+
+priv fn emit_runtime_stubs(let st: i64) -> i64 {
+    let rt: i64 = rt_load_i64(st + 272);
+    let l_ovf: i64 = new_lbl(st);    rt_store_i64(rt + 0, l_ovf);
+    let l_divz: i64 = new_lbl(st);   rt_store_i64(rt + 8, l_divz);
+    let l_stale: i64 = new_lbl(st);  rt_store_i64(rt + 16, l_stale);
+    let l_div: i64 = new_lbl(st);    rt_store_i64(rt + 24, l_div);
+    let l_rem: i64 = new_lbl(st);    rt_store_i64(rt + 32, l_rem);
+    let l_asat: i64 = new_lbl(st);   rt_store_i64(rt + 40, l_asat);
+    let l_ssat: i64 = new_lbl(st);   rt_store_i64(rt + 48, l_ssat);
+    let l_msat: i64 = new_lbl(st);   rt_store_i64(rt + 56, l_msat);
+    let l_heap: i64 = new_lbl(st);   rt_store_i64(rt + 64, l_heap);
+
+    let nb: i64 = rt_alloc(32);
+    // Register "main" first so _start can call it!
+    let l_main: i64 = new_lbl(st);
+    reg_name_rt(st, nb, 0x6E69616D, 0, 0, 0, l_main); // "main"
+
+    let l_alloc: i64 = new_lbl(st);      reg_name_rt(st, nb, 0x636F6C6C615F7472, 0, 0, 0, l_alloc); // "rt_alloc"
+    let l_ld8: i64 = new_lbl(st);        reg_name_rt(st, nb, 0x5F64616F6C5F7472, 0x3875, 0, 0, l_ld8); // "rt_load_u8"
+    let l_st8: i64 = new_lbl(st);        reg_name_rt(st, nb, 0x65726F74735F7472, 0x38755F, 0, 0, l_st8); // "rt_store_u8"
+    let l_ld64: i64 = new_lbl(st);       reg_name_rt(st, nb, 0x5F64616F6C5F7472, 0x343669, 0, 0, l_ld64); // "rt_load_i64"
+    let l_st64: i64 = new_lbl(st);       reg_name_rt(st, nb, 0x65726F74735F7472, 0x3436695F, 0, 0, l_st64); // "rt_store_i64"
+    let l_rbyte: i64 = new_lbl(st);      reg_name_rt(st, nb, 0x5F646165725F7472, 0x65747962, 0, 0, l_rbyte); // "rt_read_byte"
+    let l_wbyte: i64 = new_lbl(st);      reg_name_rt(st, nb, 0x65746972775F7472, 0x657479625F, 0, 0, l_wbyte); // "rt_write_byte"
+    let l_webyte: i64 = new_lbl(st);     reg_name_rt(st, nb, 0x65746972775F7472, 0x7479625F7272655F, 0x65, 0, l_webyte); // "rt_write_err_byte"
+    let l_exit: i64 = new_lbl(st);       reg_name_rt(st, nb, 0x746978655F7472, 0, 0, 0, l_exit); // "rt_exit"
+    let l_phex: i64 = new_lbl(st);       reg_name_rt(st, nb, 0x746E6972705F7472, 0x65685F3436755F, 0x78, 0, l_phex); // "rt_print_u64_hex"
+    let l_pi64: i64 = new_lbl(st);       reg_name_rt(st, nb, 0x746E6972705F7472, 0x3436695F, 0, 0, l_pi64); // "rt_print_i64"
+
+    // Built-in 64-bit Generational Arena[T] shims
+    let l_anew: i64 = new_lbl(st);       reg_name_rt(st, nb, 0x616E6572615F7472, 0x77656E5F, 0, 0, l_anew); // "rt_arena_new"
+    let l_ains: i64 = new_lbl(st);       reg_name_rt(st, nb, 0x616E6572615F7472, 0x34747265736E695F, 0, 0, l_ains); // "rt_arena_insert4"
+    let l_arem: i64 = new_lbl(st);       reg_name_rt(st, nb, 0x616E6572615F7472, 0x65766F6D65725F, 0, 0, l_arem); // "rt_arena_remove"
+    let l_acon: i64 = new_lbl(st);       reg_name_rt(st, nb, 0x616E6572615F7472, 0x6E6961746E6F635F, 0x73, 0, l_acon); // "rt_arena_contains"
+    let l_aget: i64 = new_lbl(st);       reg_name_rt(st, nb, 0x616E6572615F7472, 0x7465675F, 0, 0, l_aget); // "rt_arena_get"
+    let l_aset: i64 = new_lbl(st);       reg_name_rt(st, nb, 0x616E6572615F7472, 0x7465735F, 0, 0, l_aset); // "rt_arena_set"
+    let l_apin: i64 = new_lbl(st);       reg_name_rt(st, nb, 0x616E6572615F7472, 0x6E69705F, 0, 0, l_apin); // "rt_arena_pin"
+    let l_agpin: i64 = new_lbl(st);      reg_name_rt(st, nb, 0x616E6572615F7472, 0x6E69705F7465675F, 0x64656E, 0, l_agpin); // "rt_arena_get_pinned"
+    let l_adrp: i64 = new_lbl(st);       reg_name_rt(st, nb, 0x616E6572615F7472, 0x706F72645F, 0, 0, l_adrp); // "rt_arena_drop"
+    rt_store_i64(rt + 72, l_alloc);      // save l_alloc for struct literals!
+
+    // === _start (at offset 0x78) ===
+    x_movi(st, 0, 12); x_movi(st, 7, 0); x_syscall(st); // brk(0)
+    x_lea_lbl(st, 3, l_heap);
+    x_st64(st, 3, 0, 0); x_st64(st, 3, 8, 0);
+    x_call(st, l_main);
+    x_push(st, 0); x_call(st, l_phex); x_addi(st, 4, 8);
+    x_movi(st, 0, 60); x_movi(st, 7, 0); x_syscall(st);
+
+    // __heap_cur (16 bytes: cur, end)
+    bind_lbl(st, l_heap);
+    emit64(st, 0); emit64(st, 0);
+
+    // === Traps: 101 overflow, 102 div_zero, 103 arena_stale ===
+    bind_lbl(st, l_ovf);   x_movi(st, 0, 60); x_movi(st, 7, 101); x_syscall(st);
+    bind_lbl(st, l_divz);  x_movi(st, 0, 60); x_movi(st, 7, 102); x_syscall(st);
+    bind_lbl(st, l_stale); x_movi(st, 0, 60); x_movi(st, 7, 103); x_syscall(st);
+
+    // === __rt_div_trap(rax / rbx) ===
+    bind_lbl(st, l_div);
+    let l_div_ok: i64 = new_lbl(st);
+    x_cmpi(st, 3, 0); x_jcc(st, 0x84, l_divz);
+    x_movi(st, 1, -9223372036854775807 - 1);
+    x_cmp(st, 0, 1); x_jcc(st, 0x85, l_div_ok);
+    x_cmpi(st, 3, -1); x_jcc(st, 0x84, l_ovf);
+    bind_lbl(st, l_div_ok);
+    x_cqo(st); x_idiv(st, 3); x_ret(st);
+
+    // === __rt_rem_trap(rax % rbx) ===
+    bind_lbl(st, l_rem);
+    let l_rem_ok: i64 = new_lbl(st);
+    x_cmpi(st, 3, 0); x_jcc(st, 0x84, l_divz);
+    x_movi(st, 1, -9223372036854775807 - 1);
+    x_cmp(st, 0, 1); x_jcc(st, 0x85, l_rem_ok);
+    x_cmpi(st, 3, -1); x_jcc(st, 0x84, l_ovf);
+    bind_lbl(st, l_rem_ok);
+    x_cqo(st); x_idiv(st, 3); x_mov(st, 0, 2); x_ret(st);
+
+    // === Saturating arithmetic: __rt_add_sat / __rt_sub_sat / __rt_mul_sat (rax op rbx) ===
+    bind_lbl(st, l_asat);
+    let l_as_ok: i64 = new_lbl(st);
+    let l_as_min: i64 = new_lbl(st);
+    x_add(st, 0, 3);
+    x_jcc(st, 0x81, l_as_ok); // jno ok
+    x_cmpi(st, 3, 0); x_jcc(st, 0x8C, l_as_min); // jl min
+    x_movi(st, 0, 9223372036854775807); x_ret(st);
+    bind_lbl(st, l_as_min);
+    x_movi(st, 0, -9223372036854775807 - 1);
+    bind_lbl(st, l_as_ok); x_ret(st);
+
+    bind_lbl(st, l_ssat);
+    let l_ss_ok: i64 = new_lbl(st);
+    let l_ss_min: i64 = new_lbl(st);
+    x_sub(st, 0, 3);
+    x_jcc(st, 0x81, l_ss_ok);
+    x_cmpi(st, 3, 0); x_jcc(st, 0x8F, l_ss_min); // jg min (a - pos overflowed -> min)
+    x_movi(st, 0, 9223372036854775807); x_ret(st);
+    bind_lbl(st, l_ss_min);
+    x_movi(st, 0, -9223372036854775807 - 1);
+    bind_lbl(st, l_ss_ok); x_ret(st);
+
+    bind_lbl(st, l_msat);
+    let l_ms_ok: i64 = new_lbl(st);
+    let l_ms_min: i64 = new_lbl(st);
+    x_mov(st, 1, 0); x_xor(st, 1, 3); // sign of result in rcx bit 63
+    x_imul(st, 0, 3);
+    x_jcc(st, 0x81, l_ms_ok);
+    x_cmpi(st, 1, 0); x_jcc(st, 0x8C, l_ms_min);
+    x_movi(st, 0, 9223372036854775807); x_ret(st);
+    bind_lbl(st, l_ms_min);
+    x_movi(st, 0, -9223372036854775807 - 1);
+    bind_lbl(st, l_ms_ok); x_ret(st);
+
+    // === fn_rt_alloc(bytes) ===
+    bind_lbl(st, l_alloc);
+    let l_al_ok: i64 = new_lbl(st);
+    let l_al_ret: i64 = new_lbl(st);
+    x_push(st, 5); x_mov(st, 5, 4);
+    x_ld64(st, 1, 5, 16);
+    x_cmpi(st, 1, 8); x_jcc(st, 0x8D, l_al_ok);
+    x_movi(st, 1, 8);
+    bind_lbl(st, l_al_ok);
+    x_addi(st, 1, 7); x_movi(st, 2, -8); x_and(st, 1, 2);
+    x_lea_lbl(st, 8, l_heap);
+    x_ld64(st, 9, 8, 0); x_ld64(st, 10, 8, 8);
+    x_mov(st, 11, 9); x_add(st, 11, 1);
+    x_cmp(st, 11, 10); x_jcc(st, 0x8E, l_al_ret);
+    x_mov(st, 7, 11); x_addi(st, 7, 65536);
+    x_push(st, 11); x_movi(st, 0, 12); x_syscall(st); x_pop(st, 11);
+    x_st64(st, 8, 8, 0);
+    bind_lbl(st, l_al_ret);
+    x_st64(st, 8, 0, 11);
+    x_mov(st, 0, 9); x_pop(st, 5); x_ret(st);
+
+    // === Memory Load/Store & Raw Syscall I/O ===
+    bind_lbl(st, l_ld8);  x_ld64(st, 1, 4, 8); x_ld8(st, 0, 1, 0); x_ret(st);
+    bind_lbl(st, l_st8);  x_ld64(st, 1, 4, 16); x_ld64(st, 0, 4, 8); x_st8(st, 1, 0, 0); x_movi(st, 0, 0); x_ret(st);
+    bind_lbl(st, l_ld64); x_ld64(st, 1, 4, 8); x_ld64(st, 0, 1, 0); x_ret(st);
+    bind_lbl(st, l_st64); x_ld64(st, 1, 4, 16); x_ld64(st, 0, 4, 8); x_st64(st, 1, 0, 0); x_movi(st, 0, 0); x_ret(st);
+
+    bind_lbl(st, l_rbyte);
+    let l_rbe: i64 = new_lbl(st);
+    x_subi(st, 4, 16); x_movi(st, 0, 0); x_movi(st, 7, 0); x_mov(st, 6, 4); x_movi(st, 2, 1); x_syscall(st);
+    x_cmpi(st, 0, 0); x_jcc(st, 0x8E, l_rbe);
+    x_ld8(st, 0, 4, 0); x_addi(st, 4, 16); x_ret(st);
+    bind_lbl(st, l_rbe);
+    x_movi(st, 0, -1); x_addi(st, 4, 16); x_ret(st);
+
+    bind_lbl(st, l_wbyte);
+    x_ld64(st, 0, 4, 8); x_subi(st, 4, 16); x_st8(st, 4, 0, 0);
+    x_movi(st, 0, 1); x_movi(st, 7, 1); x_mov(st, 6, 4); x_movi(st, 2, 1); x_syscall(st);
+    x_addi(st, 4, 16); x_movi(st, 0, 0); x_ret(st);
+
+    bind_lbl(st, l_webyte);
+    x_ld64(st, 0, 4, 8); x_subi(st, 4, 16); x_st8(st, 4, 0, 0);
+    x_movi(st, 0, 1); x_movi(st, 7, 2); x_mov(st, 6, 4); x_movi(st, 2, 1); x_syscall(st);
+    x_addi(st, 4, 16); x_movi(st, 0, 0); x_ret(st);
+
+    bind_lbl(st, l_exit);
+    x_ld64(st, 7, 4, 8); x_movi(st, 0, 60); x_syscall(st);
+
+    // === fn_rt_print_u64_hex(v) ===
+    bind_lbl(st, l_phex);
+    let l_phl: i64 = new_lbl(st);
+    let l_phd: i64 = new_lbl(st);
+    let l_phs: i64 = new_lbl(st);
+    x_push(st, 5); x_mov(st, 5, 4); x_subi(st, 4, 32);
+    x_ld64(st, 8, 5, 16);
+    x_movi(st, 0, 48); x_st8(st, 4, 0, 0); x_movi(st, 0, 120); x_st8(st, 4, 1, 0);
+    x_movi(st, 1, 15);
+    bind_lbl(st, l_phl);
+    x_mov(st, 0, 8); x_movi(st, 2, 15); x_and(st, 0, 2);
+    x_cmpi(st, 0, 10); x_jcc(st, 0x8C, l_phd);
+    x_addi(st, 0, 87); x_jmp(st, l_phs);
+    bind_lbl(st, l_phd); x_addi(st, 0, 48);
+    bind_lbl(st, l_phs);
+    x_mov(st, 9, 4); x_add(st, 9, 1); x_st8(st, 9, 2, 0);
+    x_shri(st, 8, 4); x_subi(st, 1, 1); x_cmpi(st, 1, 0); x_jcc(st, 0x8D, l_phl);
+    x_movi(st, 0, 10); x_st8(st, 4, 18, 0);
+    x_movi(st, 0, 1); x_movi(st, 7, 1); x_mov(st, 6, 4); x_movi(st, 2, 19); x_syscall(st);
+    x_movi(st, 0, 0); x_mov(st, 4, 5); x_pop(st, 5); x_ret(st);
+
+    // === fn_rt_print_i64(v) ===
+    bind_lbl(st, l_pi64);
+    let l_pip: i64 = new_lbl(st);
+    let l_pil: i64 = new_lbl(st);
+    let l_pis: i64 = new_lbl(st);
+    let l_piw: i64 = new_lbl(st);
+    x_push(st, 5); x_mov(st, 5, 4); x_subi(st, 4, 48);
+    x_ld64(st, 0, 5, 16); x_movi(st, 10, 0);
+    x_cmpi(st, 0, 0); x_jcc(st, 0x8D, l_pip);
+    x_movi(st, 10, 1); x_neg(st, 0);
+    bind_lbl(st, l_pip);
+    x_movi(st, 9, 31); x_movi(st, 2, 10); x_st8(st, 4, 31, 2);
+    x_cmpi(st, 0, 0); x_jcc(st, 0x85, l_pil);
+    x_subi(st, 9, 1); x_movi(st, 1, 48); x_mov(st, 11, 4); x_add(st, 11, 9); x_st8(st, 11, 0, 1);
+    x_jmp(st, l_pis);
+    bind_lbl(st, l_pil);
+    x_cmpi(st, 0, 0); x_jcc(st, 0x84, l_pis);
+    x_movi(st, 3, 10); x_cqo(st); x_idiv(st, 3); x_addi(st, 2, 48);
+    x_subi(st, 9, 1); x_mov(st, 11, 4); x_add(st, 11, 9); x_st8(st, 11, 0, 2);
+    x_jmp(st, l_pil);
+    bind_lbl(st, l_pis);
+    x_cmpi(st, 10, 0); x_jcc(st, 0x84, l_piw);
+    x_subi(st, 9, 1); x_movi(st, 1, 45); x_mov(st, 11, 4); x_add(st, 11, 9); x_st8(st, 11, 0, 1);
+    bind_lbl(st, l_piw);
+    x_mov(st, 6, 4); x_add(st, 6, 9); x_movi(st, 2, 32); x_sub(st, 2, 9);
+    x_movi(st, 0, 1); x_movi(st, 7, 1); x_syscall(st);
+    x_movi(st, 0, 0); x_mov(st, 4, 5); x_pop(st, 5); x_ret(st);
+
+    // === Built-in 64-bit Generational Arena[T] Runtime (ABA-safe, stale trap 103) ===
+    // Arena header (48B): [0]=values_ptr (cap*32B), [8]=meta_ptr (cap*8B: tag<<24|gen),
+    //                     [16]=free_next_ptr (cap*8B), [24]=len, [32]=cap, [40]=free_head (-1=none), [48]=tag
+    // Handle64: (tag<<56) | (gen<<32) | idx  (gen bit 0 = 1 LIVE, 0 FREE; remove bumps gen += 1 -> even; re-insert bumps gen += 1 -> odd!)
+
+    // rt_arena_new(words, cap, tag) -> arena_ptr
+    bind_lbl(st, l_anew);
+    x_push(st, 5); x_mov(st, 5, 4);
+    x_movi(st, 0, 64); x_push(st, 0); x_call(st, l_alloc); x_addi(st, 4, 8);
+    x_mov(st, 12, 0); // r12 = arena header
+    x_ld64(st, 13, 5, 24); // cap (arg 1: params at rbp+32=words, rbp+24=cap, rbp+16=tag)
+    let l_an_c: i64 = new_lbl(st);
+    x_cmpi(st, 13, 64); x_jcc(st, 0x8D, l_an_c); x_movi(st, 13, 64);
+    bind_lbl(st, l_an_c);
+    x_st64(st, 12, 32, 13); // cap
+    x_movi(st, 0, 0); x_st64(st, 12, 24, 0); // len = 0
+    x_movi(st, 0, -1); x_st64(st, 12, 40, 0); // free_head = -1
+    x_ld64(st, 0, 5, 16); x_movi(st, 1, 255); x_and(st, 0, 1); x_st64(st, 12, 48, 0); // tag
+    // values = alloc(cap * 32)
+    x_mov(st, 0, 13); x_shli(st, 0, 5); x_push(st, 0); x_call(st, l_alloc); x_addi(st, 4, 8);
+    x_st64(st, 12, 0, 0);
+    // meta = alloc(cap * 8)
+    x_mov(st, 0, 13); x_shli(st, 0, 3); x_push(st, 0); x_call(st, l_alloc); x_addi(st, 4, 8);
+    x_st64(st, 12, 8, 0);
+    // free_next = alloc(cap * 8)
+    x_mov(st, 0, 13); x_shli(st, 0, 3); x_push(st, 0); x_call(st, l_alloc); x_addi(st, 4, 8);
+    x_st64(st, 12, 16, 0);
+    x_mov(st, 0, 12); x_pop(st, 5); x_ret(st);
+
+    // rt_arena_drop(a) -> 0
+    bind_lbl(st, l_adrp); x_movi(st, 0, 0); x_ret(st);
+
+    // rt_arena_insert4(a, w0, w1, w2, w3) -> handle64
+    // params: rbp+48=a, rbp+40=w0, rbp+32=w1, rbp+24=w2, rbp+16=w3
+    bind_lbl(st, l_ains);
+    let l_ai_new: i64 = new_lbl(st);
+    let l_ai_put: i64 = new_lbl(st);
+    x_push(st, 5); x_mov(st, 5, 4);
+    x_ld64(st, 8, 5, 48); // r8 = arena
+    x_ld64(st, 9, 8, 40); // r9 = free_head
+    x_cmpi(st, 9, 0); x_jcc(st, 0x8C, l_ai_new); // < 0 -> allocate new slot
+    // Pop from free list: free_head = free_next[r9]
+    x_ld64(st, 10, 8, 16); x_mov(st, 11, 9); x_shli(st, 11, 3); x_add(st, 10, 11);
+    x_ld64(st, 0, 10, 0); x_st64(st, 8, 40, 0);
+    // Bump generation: old_gen = meta[r9] & 0xFFFFFF; new_gen = (old_gen + 1) | 1
+    x_ld64(st, 10, 8, 8); x_add(st, 10, 11);
+    x_ld64(st, 1, 10, 0); x_movi(st, 2, 0xFFFFFF); x_and(st, 1, 2);
+    x_addi(st, 1, 1); x_movi(st, 2, 1); x_or(st, 1, 2);
+    x_jmp(st, l_ai_put);
+    bind_lbl(st, l_ai_new);
+    x_ld64(st, 9, 8, 24); // idx = len
+    x_mov(st, 0, 9); x_addi(st, 0, 1); x_st64(st, 8, 24, 0); // len++
+    x_movi(st, 1, 1); // gen = 1 (LIVE)
+    bind_lbl(st, l_ai_put);
+    // Store meta[idx] = (tag << 24) | gen
+    x_ld64(st, 2, 8, 48); x_shli(st, 2, 24); x_or(st, 2, 1); // r2 = (tag<<24)|gen
+    x_ld64(st, 10, 8, 8); x_mov(st, 11, 9); x_shli(st, 11, 3); x_add(st, 10, 11);
+    x_st64(st, 10, 0, 2);
+    // Store 4 words into values + idx*32
+    x_ld64(st, 10, 8, 0); x_mov(st, 11, 9); x_shli(st, 11, 5); x_add(st, 10, 11);
+    x_ld64(st, 0, 5, 40); x_st64(st, 10, 0, 0);
+    x_ld64(st, 0, 5, 32); x_st64(st, 10, 8, 0);
+    x_ld64(st, 0, 5, 24); x_st64(st, 10, 16, 0);
+    x_ld64(st, 0, 5, 16); x_st64(st, 10, 24, 0);
+    // Return handle = (r2 << 32) | idx
+    x_shli(st, 2, 32); x_or(st, 2, 9); x_mov(st, 0, 2);
+    x_pop(st, 5); x_ret(st);
+
+    // rt_arena_contains(a, h) -> 1 or 0
+    bind_lbl(st, l_acon);
+    let l_ac_no: i64 = new_lbl(st);
+    x_ld64(st, 8, 4, 16); // a
+    x_ld64(st, 9, 4, 8);  // h
+    x_movi(st, 1, 0xFFFFFFFF); x_mov(st, 10, 9); x_and(st, 10, 1); // idx
+    x_ld64(st, 2, 8, 24); // len
+    x_cmp(st, 10, 2); x_jcc(st, 0x83, l_ac_no); // jae no
+    x_mov(st, 11, 9); x_shri(st, 11, 32); // h_meta = (tag<<24)|gen
+    x_mov(st, 1, 11); x_movi(st, 2, 1); x_and(st, 1, 2);
+    x_cmpi(st, 1, 0); x_jcc(st, 0x84, l_ac_no); // not live
+    x_ld64(st, 1, 8, 8); x_shli(st, 10, 3); x_add(st, 1, 10);
+    x_ld64(st, 2, 1, 0);
+    x_cmp(st, 2, 11); x_jcc(st, 0x85, l_ac_no);
+    x_movi(st, 0, 1); x_ret(st);
+    bind_lbl(st, l_ac_no);
+    x_movi(st, 0, 0); x_ret(st);
+
+    // rt_arena_remove(a, h) -> 1 if removed else 0
+    bind_lbl(st, l_arem);
+    let l_ar_no: i64 = new_lbl(st);
+    x_ld64(st, 8, 4, 16); x_ld64(st, 9, 4, 8);
+    x_movi(st, 1, 0xFFFFFFFF); x_mov(st, 10, 9); x_and(st, 10, 1); // idx
+    x_ld64(st, 2, 8, 24); x_cmp(st, 10, 2); x_jcc(st, 0x83, l_ar_no);
+    x_mov(st, 11, 9); x_shri(st, 11, 32);
+    x_ld64(st, 1, 8, 8); x_mov(st, 3, 10); x_shli(st, 3, 3); x_add(st, 1, 3);
+    x_ld64(st, 2, 1, 0);
+    x_cmp(st, 2, 11); x_jcc(st, 0x85, l_ar_no);
+    // Mark slot FREE: gen += 1 (even!)
+    x_addi(st, 2, 1); x_st64(st, 1, 0, 2);
+    // Push idx onto free_list
+    x_ld64(st, 1, 8, 16); x_add(st, 1, 3);
+    x_ld64(st, 2, 8, 40); x_st64(st, 1, 0, 2);
+    x_st64(st, 8, 40, 10);
+    x_movi(st, 0, 1); x_ret(st);
+    bind_lbl(st, l_ar_no);
+    x_movi(st, 0, 0); x_ret(st);
+
+    // rt_arena_get(a, h, word) -> i64 (traps 103 if stale/OOB!)
+    bind_lbl(st, l_aget);
+    x_ld64(st, 8, 4, 24); // a
+    x_ld64(st, 9, 4, 16); // h
+    x_ld64(st, 3, 4, 8);  // word
+    x_movi(st, 1, 0xFFFFFFFF); x_mov(st, 10, 9); x_and(st, 10, 1);
+    x_ld64(st, 2, 8, 24); x_cmp(st, 10, 2); x_jcc(st, 0x83, l_stale);
+    x_mov(st, 11, 9); x_shri(st, 11, 32);
+    x_ld64(st, 1, 8, 8); x_mov(st, 2, 10); x_shli(st, 2, 3); x_add(st, 1, 2);
+    x_ld64(st, 2, 1, 0); x_cmp(st, 2, 11); x_jcc(st, 0x85, l_stale);
+    x_ld64(st, 1, 8, 0); x_shli(st, 10, 5); x_add(st, 1, 10);
+    x_shli(st, 3, 3); x_add(st, 1, 3);
+    x_ld64(st, 0, 1, 0); x_ret(st);
+
+    // rt_arena_set(a, h, word, val) -> 0 (traps 103 if stale/OOB!)
+    bind_lbl(st, l_aset);
+    x_ld64(st, 8, 4, 32); // a
+    x_ld64(st, 9, 4, 24); // h
+    x_ld64(st, 3, 4, 16); // word
+    x_ld64(st, 0, 4, 8);  // val
+    x_movi(st, 1, 0xFFFFFFFF); x_mov(st, 10, 9); x_and(st, 10, 1);
+    x_ld64(st, 2, 8, 24); x_cmp(st, 10, 2); x_jcc(st, 0x83, l_stale);
+    x_mov(st, 11, 9); x_shri(st, 11, 32);
+    x_ld64(st, 1, 8, 8); x_mov(st, 2, 10); x_shli(st, 2, 3); x_add(st, 1, 2);
+    x_ld64(st, 2, 1, 0); x_cmp(st, 2, 11); x_jcc(st, 0x85, l_stale);
+    x_ld64(st, 1, 8, 0); x_shli(st, 10, 5); x_add(st, 1, 10);
+    x_shli(st, 3, 3); x_add(st, 1, 3);
+    x_st64(st, 1, 0, 0); x_movi(st, 0, 0); x_ret(st);
+
+    // rt_arena_pin(a, h) -> idx (or -1 if stale)
+    bind_lbl(st, l_apin);
+    let l_ap_no: i64 = new_lbl(st);
+    x_ld64(st, 8, 4, 16); x_ld64(st, 9, 4, 8);
+    x_movi(st, 1, 0xFFFFFFFF); x_mov(st, 10, 9); x_and(st, 10, 1);
+    x_ld64(st, 2, 8, 24); x_cmp(st, 10, 2); x_jcc(st, 0x83, l_ap_no);
+    x_mov(st, 11, 9); x_shri(st, 11, 32);
+    x_ld64(st, 1, 8, 8); x_mov(st, 2, 10); x_shli(st, 2, 3); x_add(st, 1, 2);
+    x_ld64(st, 2, 1, 0); x_cmp(st, 2, 11); x_jcc(st, 0x85, l_ap_no);
+    x_mov(st, 0, 10); x_ret(st);
+    bind_lbl(st, l_ap_no);
+    x_movi(st, 0, -1); x_ret(st);
+
+    // rt_arena_get_pinned(a, ph, word) -> i64 (0 generation checks!)
+    bind_lbl(st, l_agpin);
+    x_ld64(st, 8, 4, 24); // a
+    x_ld64(st, 10, 4, 16); // ph (raw index)
+    x_ld64(st, 3, 4, 8);  // word
+    x_ld64(st, 1, 8, 0); x_shli(st, 10, 5); x_add(st, 1, 10);
+    x_shli(st, 3, 3); x_add(st, 1, 3);
+    x_ld64(st, 0, 1, 0); x_ret(st);
+    0
+}
+
+priv fn emit_elf64(let st: i64) -> i64 {
+    let buf: i64 = rt_load_i64(st + 56);
+    let total: i64 = rt_load_i64(st + 64);
+
+    // 1. Patch all fixups (rel32 and abs64)
+    let fcnt: i64 = rt_load_i64(st + 112);
+    let foff: i64 = rt_load_i64(st + 88);
+    let flbl: i64 = rt_load_i64(st + 96);
+    let fknd: i64 = rt_load_i64(st + 104);
+    let ladd: i64 = rt_load_i64(st + 72);
+    var i: i64 = 0;
+    while i < fcnt {
+        let off: i64 = rt_load_i64(foff + i * 8);
+        let lid: i64 = rt_load_i64(flbl + i * 8);
+        let knd: i64 = rt_load_i64(fknd + i * 8);
+        let tgt: i64 = rt_load_i64(ladd + lid * 8);
+        if knd == 0 {
+            put32_at(buf, off, tgt - (off + 4));
+        } else {
+            put64_at(buf, off, 0x400000 + tgt);
+        }
+        i = i + 1;
+    }
+
+    // 2. Write 64-byte ELF64 Header at buf[0..63]
+    rt_store_u8(buf + 0, 0x7F); rt_store_u8(buf + 1, 0x45); rt_store_u8(buf + 2, 0x4C); rt_store_u8(buf + 3, 0x46);
+    rt_store_u8(buf + 4, 2); rt_store_u8(buf + 5, 1); rt_store_u8(buf + 6, 1); rt_store_u8(buf + 7, 0);
+    put64_at(buf, 8, 0);
+    rt_store_u8(buf + 16, 2); rt_store_u8(buf + 17, 0);     // ET_EXEC
+    rt_store_u8(buf + 18, 62); rt_store_u8(buf + 19, 0);    // EM_X86_64
+    put32_at(buf, 20, 1);                                    // EV_CURRENT
+    put64_at(buf, 24, 0x400078);                             // e_entry
+    put64_at(buf, 32, 64);                                   // e_phoff
+    put64_at(buf, 40, 0);                                    // e_shoff
+    put32_at(buf, 48, 0);                                    // e_flags
+    rt_store_u8(buf + 52, 64); rt_store_u8(buf + 53, 0);    // e_ehsize
+    rt_store_u8(buf + 54, 56); rt_store_u8(buf + 55, 0);    // e_phentsize
+    rt_store_u8(buf + 56, 1); rt_store_u8(buf + 57, 0);     // e_phnum
+    put32_at(buf, 58, 0); rt_store_u8(buf + 62, 0); rt_store_u8(buf + 63, 0);
+
+    // 3. Write 56-byte PT_LOAD Program Header at buf[64..119]
+    put32_at(buf, 64, 1);                                    // PT_LOAD
+    put32_at(buf, 68, 7);                                    // PF_R | PF_W | PF_X
+    put64_at(buf, 72, 0);                                    // p_offset
+    put64_at(buf, 80, 0x400000);                             // p_vaddr
+    put64_at(buf, 88, 0x400000);                             // p_paddr
+    put64_at(buf, 96, total);                                // p_filesz
+    put64_at(buf, 104, total + 0x10000);                     // p_memsz
+    put64_at(buf, 112, 0x1000);                              // p_align
+
+    // 4. Emit raw ELF64 binary bytes to stdout!
+    i = 0;
+    while i < total {
+        rt_write_byte(rt_load_u8(buf + i));
+        i = i + 1;
+    }
+    0
+}
+
+// ---- Part 3: SoA Lexer ----
+// Token kinds:
+//   0=EOF, 1=IDENT, 2=INT
+//   10='(' 11=')' 12='{' 13='}' 14=',' 15=';' 16=':' 17='.' 18='[' 19=']'
+//   20='+' 21='-' 22='*' 23='/' 24='%'
+//   25='+%' 26='-%' 27='*%'
+//   28='&' 29='|' 30='^' 31='!' 32='~' 33='<<' 34='>>'
+//   35='==' 36='!=' 37='<' 38='<=' 39='>' 40='>='
+//   41='&&' 42='||' 43='=' 44='+=' 45='-=' 46='->' 47='::' 48='=>'
+//   49='+|' 50='-|' 51='*|' 52='.{'
+
+priv fn is_id_start(let c: i64) -> i64 {
+    if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 { return 1; }
+    0
+}
+
+priv fn is_id_cont(let c: i64) -> i64 {
+    if is_id_start(c) == 1 || (c >= 48 && c <= 57) { return 1; }
+    0
+}
+
+priv fn next_tok(let st: i64) -> i64 {
+    let src: i64 = rt_load_i64(st + 0);
+    let len: i64 = rt_load_i64(st + 8);
+    var pos: i64 = rt_load_i64(st + 16);
+    let tstr: i64 = rt_load_i64(st + 40);
+
+    // Skip whitespace and // comments
+    loop {
+        if pos >= len {
+            rt_store_i64(st + 16, pos);
+            rt_store_i64(st + 24, 0);
+            rt_store_u8(tstr, 0);
+            return 0;
+        }
+        let c: i64 = rt_load_u8(src + pos);
+        if c <= 32 {
+            pos = pos + 1;
+            continue;
+        }
+        if c == 47 && (pos + 1) < len && rt_load_u8(src + pos + 1) == 47 {
+            pos = pos + 2;
+            while pos < len && rt_load_u8(src + pos) != 10 {
+                pos = pos + 1;
+            }
+            continue;
+        }
+        break;
+    }
+
+    let c0: i64 = rt_load_u8(src + pos);
+
+    // Identifier
+    if is_id_start(c0) == 1 {
+        var n: i64 = 0;
+        while pos < len && is_id_cont(rt_load_u8(src + pos)) == 1 {
+            if n < 31 {
+                rt_store_u8(tstr + n, rt_load_u8(src + pos));
+                n = n + 1;
+            }
+            pos = pos + 1;
+        }
+        rt_store_u8(tstr + n, 0);
+        rt_store_i64(st + 16, pos);
+        rt_store_i64(st + 24, 1);
+        rt_store_i64(st + 48, n);
+        return 1;
+    }
+
+    // Integer literal (decimal or 0xHEX)
+    if c0 >= 48 && c0 <= 57 {
+        var val: i64 = 0;
+        if c0 == 48 && (pos + 1) < len && (rt_load_u8(src + pos + 1) == 120 || rt_load_u8(src + pos + 1) == 88) {
+            pos = pos + 2;
+            while pos < len {
+                let ch: i64 = rt_load_u8(src + pos);
+                if ch == 95 { pos = pos + 1; continue; }
+                var d: i64 = -1;
+                if ch >= 48 && ch <= 57 { d = ch - 48; }
+                else if ch >= 65 && ch <= 70 { d = ch - 55; }
+                else if ch >= 97 && ch <= 102 { d = ch - 87; }
+                if d < 0 { break; }
+                val = (val << 4) | d;
+                pos = pos + 1;
+            }
+        } else {
+            while pos < len {
+                let ch: i64 = rt_load_u8(src + pos);
+                if ch == 95 { pos = pos + 1; continue; }
+                if ch < 48 || ch > 57 { break; }
+                val = val *% 10 +% (ch - 48);
+                pos = pos + 1;
+            }
+        }
+        rt_store_u8(tstr, 0);
+        rt_store_i64(st + 16, pos);
+        rt_store_i64(st + 24, 2);
+        rt_store_i64(st + 32, val);
+        return 2;
+    }
+
+    // Punctuation & Operators
+    rt_store_u8(tstr, 0);
+    var c1: i64 = 0;
+    if (pos + 1) < len { c1 = rt_load_u8(src + pos + 1); }
+    var kind: i64 = 0;
+    var adv: i64 = 1;
+
+    if c0 == 40 { kind = 10; }
+    else if c0 == 41 { kind = 11; }
+    else if c0 == 123 { kind = 12; }
+    else if c0 == 125 { kind = 13; }
+    else if c0 == 44 { kind = 14; }
+    else if c0 == 59 { kind = 15; }
+    else if c0 == 91 { kind = 18; }
+    else if c0 == 93 { kind = 19; }
+    else if c0 == 126 { kind = 32; }
+    else if c0 == 94 { kind = 30; }
+    else if c0 == 47 { kind = 23; }
+    else if c0 == 37 { kind = 24; }
+    else if c0 == 46 {
+        if c1 == 123 { kind = 52; adv = 2; } else { kind = 17; }
+    }
+    else if c0 == 58 {
+        if c1 == 58 { kind = 47; adv = 2; } else { kind = 16; }
+    }
+    else if c0 == 43 {
+        if c1 == 37 { kind = 25; adv = 2; }
+        else if c1 == 124 { kind = 49; adv = 2; }
+        else if c1 == 61 { kind = 44; adv = 2; }
+        else { kind = 20; }
+    }
+    else if c0 == 45 {
+        if c1 == 37 { kind = 26; adv = 2; }
+        else if c1 == 124 { kind = 50; adv = 2; }
+        else if c1 == 61 { kind = 45; adv = 2; }
+        else if c1 == 62 { kind = 46; adv = 2; }
+        else { kind = 21; }
+    }
+    else if c0 == 42 {
+        if c1 == 37 { kind = 27; adv = 2; }
+        else if c1 == 124 { kind = 51; adv = 2; }
+        else { kind = 22; }
+    }
+    else if c0 == 38 {
+        if c1 == 38 { kind = 41; adv = 2; } else { kind = 28; }
+    }
+    else if c0 == 124 {
+        if c1 == 124 { kind = 42; adv = 2; } else { kind = 29; }
+    }
+    else if c0 == 33 {
+        if c1 == 61 { kind = 36; adv = 2; } else { kind = 31; }
+    }
+    else if c0 == 61 {
+        if c1 == 61 { kind = 35; adv = 2; }
+        else if c1 == 62 { kind = 48; adv = 2; }
+        else { kind = 43; }
+    }
+    else if c0 == 60 {
+        if c1 == 61 { kind = 38; adv = 2; }
+        else if c1 == 60 { kind = 33; adv = 2; }
+        else { kind = 37; }
+    }
+    else if c0 == 62 {
+        if c1 == 61 { kind = 40; adv = 2; }
+        else if c1 == 62 { kind = 34; adv = 2; }
+        else { kind = 39; }
+    }
+    else {
+        // Skip unknown char (e.g. '@') and recurse
+        rt_store_i64(st + 16, pos + 1);
+        return next_tok(st);
+    }
+
+    rt_store_i64(st + 16, pos + adv);
+    rt_store_i64(st + 24, kind);
+    kind
+}
+
+// ---- Part 4: Strict LL(1) Parser + Static Safety Checker + Direct x86-64 Codegen ----
+
+priv fn skip_type(let st: i64) -> i64 {
+    next_tok(st);
+    // Reject angle-bracket generics `<T>` (E-SYN-002)
+    if rt_load_i64(st + 24) == 37 { fail_diag(2); }
+    if rt_load_i64(st + 24) == 18 {
+        var depth: i64 = 1;
+        while depth > 0 && rt_load_i64(st + 24) != 0 {
+            next_tok(st);
+            let k: i64 = rt_load_i64(st + 24);
+            if k == 18 { depth = depth + 1; }
+            else if k == 19 { depth = depth - 1; }
+        }
+        next_tok(st);
+    }
+    0
+}
+
+priv fn parse_import_decl(let st: i64) -> i64 {
+    // import foo::bar::{a, b};
+    // Enforces: E-SYN-004 (wildcard `*`), E-MOD-001 (`.impl` / `.arvel.impl` import)
+    next_tok(st); // consume 'import'
+    while rt_load_i64(st + 24) != 0 && rt_load_i64(st + 24) != 15 {
+        let k: i64 = rt_load_i64(st + 24);
+        if k == 22 { fail_diag(4); } // '*' wildcard -> E-SYN-004!
+        if k == 17 {
+            // '.' inside import path (e.g. `.impl` or `.arvel.impl`) -> E-MOD-001!
+            fail_diag(11);
+        }
+        if k == 1 && str_eq4(rt_load_i64(st + 40), 105, 109, 112, 108) == 1 {
+            // `impl` segment inside import -> E-MOD-001!
+            fail_diag(11);
+        }
+        next_tok(st);
+    }
+    if rt_load_i64(st + 24) == 15 { next_tok(st); }
+    0
+}
+
+priv fn parse_struct_decl(let st: i64) -> i64 {
+    next_tok(st); // consume 'struct' -> Name
+    next_tok(st); // consume Name
+    if rt_load_i64(st + 24) == 37 { fail_diag(2); } // struct Foo<T> -> E-SYN-002!
+    if rt_load_i64(st + 24) == 18 { skip_type(st); }
+    if rt_load_i64(st + 24) != 12 { fail_diag(1); }
+    next_tok(st); // consume '{'
+    var off: i64 = 0;
+    while rt_load_i64(st + 24) != 0 && rt_load_i64(st + 24) != 13 {
+        if rt_load_i64(st + 24) == 1 && str_eq3(rt_load_i64(st + 40), 112, 117, 98) == 1 {
+            next_tok(st);
+        }
+        fld_add(st, rt_load_i64(st + 40), off);
+        off = off + 8;
+        next_tok(st);
+        if rt_load_i64(st + 24) == 16 {
+            next_tok(st);
+            skip_type(st);
+        }
+        if rt_load_i64(st + 24) == 14 { next_tok(st); }
+    }
+    if rt_load_i64(st + 24) == 13 { next_tok(st); }
+    0
+}
+
+priv fn parse_enum_decl(let st: i64) -> i64 {
+    next_tok(st); // consume 'enum' -> Name
+    next_tok(st); // consume Name
+    if rt_load_i64(st + 24) == 37 { fail_diag(2); } // enum E<T> -> E-SYN-002!
+    if rt_load_i64(st + 24) != 12 { fail_diag(1); }
+    next_tok(st); // consume '{'
+    var tag: i64 = 0;
+    while rt_load_i64(st + 24) != 0 && rt_load_i64(st + 24) != 13 {
+        enum_add(st, rt_load_i64(st + 40), tag);
+        tag = tag + 1;
+        next_tok(st);
+        if rt_load_i64(st + 24) == 14 { next_tok(st); }
+    }
+    if rt_load_i64(st + 24) == 13 { next_tok(st); }
+    0
+}
+
+priv fn parse_fn_decl(let st: i64) -> i64 {
+    next_tok(st); // consume 'fn' -> fn name
+    let fname: i64 = rt_alloc(32);
+    str_copy32(fname, rt_load_i64(st + 40));
+    next_tok(st); // consume fn name
+
+    // Reject angle-bracket generics `fn foo<T>(...)` -> E-SYN-002!
+    if rt_load_i64(st + 24) == 37 { fail_diag(2); }
+    if rt_load_i64(st + 24) == 18 { skip_type(st); }
+
+    rt_store_i64(st + 168, 0); // loc_cnt = 0
+    rt_store_i64(st + 176, 0); // loc_slots = 0
+    rt_store_i64(st + 248, 0); // lp_sp = 0
+    rt_store_i64(st + 264, 0); // frz_sp = 0
+
+    let pnames: i64 = rt_alloc(512);
+    var pcnt: i64 = 0;
+    if rt_load_i64(st + 24) == 10 {
+        next_tok(st); // '('
+        while rt_load_i64(st + 24) != 0 && rt_load_i64(st + 24) != 11 {
+            let ts: i64 = rt_load_i64(st + 40);
+            if rt_load_i64(st + 24) == 1 && (str_eq3(ts, 108, 101, 116) == 1 || str_eq5(ts, 105, 110, 111, 117, 116) == 1 || str_eq4(ts, 115, 105, 110, 107) == 1) {
+                next_tok(st);
+            }
+            str_copy32(pnames + pcnt * 32, rt_load_i64(st + 40));
+            pcnt = pcnt + 1;
+            next_tok(st);
+            // Mandatory parameter type annotation (E-SYN-005)!
+            if rt_load_i64(st + 24) != 16 { fail_diag(5); }
+            next_tok(st);
+            skip_type(st);
+            if rt_load_i64(st + 24) == 14 { next_tok(st); }
+        }
+        if rt_load_i64(st + 24) == 11 { next_tok(st); }
+    }
+
+    // Optional return type `-> Type`
+    if rt_load_i64(st + 24) == 46 {
+        next_tok(st);
+        skip_type(st);
+    }
+
+    // Declaration-only `;` (e.g. .api)
+    if rt_load_i64(st + 24) == 15 {
+        next_tok(st);
+        return 0;
+    }
+
+    // Register params into locals: [rbp + 16 + (pcnt - 1 - i)*8]
+    var i: i64 = 0;
+    while i < pcnt {
+        loc_add(st, pnames + i * 32, 16 + (pcnt - 1 - i) * 8);
+        i = i + 1;
+    }
+
+    let flbl: i64 = fn_get_or_add(st, fname);
+    bind_lbl(st, flbl);
+    emit_fn_prolog(st);
+    parse_block(st);
+    emit_fn_epilog(st);
+    0
+}
+
+priv fn parse_block(let st: i64) -> i64 {
+    if rt_load_i64(st + 24) != 12 { fail_diag(1); } // E-SYN-001: missing '{'
+    next_tok(st); // consume '{'
+    let saved_loc: i64 = rt_load_i64(st + 168);
+    while rt_load_i64(st + 24) != 0 && rt_load_i64(st + 24) != 13 {
+        parse_stmt(st);
+    }
+    rt_store_i64(st + 168, saved_loc);
+    if rt_load_i64(st + 24) == 13 { next_tok(st); }
+    0
+}
+
+priv fn parse_stmt(let st: i64) -> i64 {
+    let k: i64 = rt_load_i64(st + 24);
+    let ts: i64 = rt_load_i64(st + 40);
+    if k == 1 {
+        if str_eq3(ts, 108, 101, 116) == 1 || str_eq3(ts, 118, 97, 114) == 1 {
+            return parse_let_var(st);
+        }
+        if str_eq2(ts, 105, 102) == 1 { return parse_if(st); }
+        if str_eq5(ts, 119, 104, 105, 108, 101) == 1 { return parse_while(st); }
+        if str_eq4(ts, 108, 111, 111, 112) == 1 { return parse_loop(st); }
+        if str_eq5(ts, 98, 114, 101, 97, 107) == 1 { return parse_break(st); }
+        if is_kw_continue(ts) == 1 { return parse_continue(st); }
+        if str_eq6(ts, 114, 101, 116, 117, 114, 110) == 1 { return parse_return(st); }
+        if str_eq6(ts, 102, 114, 101, 101, 122, 101) == 1 { return parse_freeze(st); }
+        if str_eq5(ts, 109, 97, 116, 99, 104) == 1 { return parse_match(st); }
+    }
+    parse_expr(st);
+    if rt_load_i64(st + 24) == 15 { next_tok(st); }
+    0
+}
+
+priv fn parse_let_var(let st: i64) -> i64 {
+    next_tok(st); // consume let/var
+    let vname: i64 = rt_alloc(32);
+    str_copy32(vname, rt_load_i64(st + 40));
+    next_tok(st);
+    if rt_load_i64(st + 24) == 16 {
+        next_tok(st);
+        skip_type(st);
+    }
+    if rt_load_i64(st + 24) == 43 {
+        next_tok(st);
+        parse_expr(st);
+        let slot: i64 = rt_load_i64(st + 176) + 1;
+        rt_store_i64(st + 176, slot);
+        let off: i64 = 0 - slot * 8;
+        loc_add(st, vname, off);
+        x_st64(st, 5, off, 0);
+    }
+    if rt_load_i64(st + 24) == 15 { next_tok(st); }
+    0
+}
+
+priv fn parse_return(let st: i64) -> i64 {
+    next_tok(st);
+    let k: i64 = rt_load_i64(st + 24);
+    if k != 15 && k != 13 { parse_expr(st); }
+    emit_fn_epilog(st);
+    if rt_load_i64(st + 24) == 15 { next_tok(st); }
+    0
+}
+
+priv fn parse_if(let st: i64) -> i64 {
+    next_tok(st); // consume 'if'
+    parse_expr(st);
+    // Strict Spec 01 E-SYN-001: block '{' is MANDATORY after `if` condition!
+    if rt_load_i64(st + 24) != 12 { fail_diag(1); }
+    let l_else: i64 = new_lbl(st);
+    let l_end: i64 = new_lbl(st);
+    x_cmpi(st, 0, 0);
+    x_jcc(st, 0x84, l_else);
+    parse_block(st);
+    if rt_load_i64(st + 24) == 1 && str_eq4(rt_load_i64(st + 40), 101, 108, 115, 101) == 1 {
+        x_jmp(st, l_end);
+        bind_lbl(st, l_else);
+        next_tok(st); // consume 'else'
+        if rt_load_i64(st + 24) == 1 && str_eq2(rt_load_i64(st + 40), 105, 102) == 1 {
+            parse_if(st);
+        } else {
+            parse_block(st);
+        }
+        bind_lbl(st, l_end);
+    } else {
+        bind_lbl(st, l_else);
+    }
+    0
+}
+
+priv fn parse_while(let st: i64) -> i64 {
+    next_tok(st); // consume 'while'
+    let l_start: i64 = new_lbl(st);
+    let l_end: i64 = new_lbl(st);
+    let sp: i64 = rt_load_i64(st + 248);
+    rt_store_i64(rt_load_i64(st + 232) + sp * 8, l_start);
+    rt_store_i64(rt_load_i64(st + 240) + sp * 8, l_end);
+    rt_store_i64(st + 248, sp + 1);
+    bind_lbl(st, l_start);
+    parse_expr(st);
+    if rt_load_i64(st + 24) != 12 { fail_diag(1); }
+    x_cmpi(st, 0, 0);
+    x_jcc(st, 0x84, l_end);
+    parse_block(st);
+    x_jmp(st, l_start);
+    bind_lbl(st, l_end);
+    rt_store_i64(st + 248, sp);
+    0
+}
+
+priv fn parse_loop(let st: i64) -> i64 {
+    next_tok(st); // consume 'loop'
+    if rt_load_i64(st + 24) != 12 { fail_diag(1); }
+    let l_start: i64 = new_lbl(st);
+    let l_end: i64 = new_lbl(st);
+    let sp: i64 = rt_load_i64(st + 248);
+    rt_store_i64(rt_load_i64(st + 232) + sp * 8, l_start);
+    rt_store_i64(rt_load_i64(st + 240) + sp * 8, l_end);
+    rt_store_i64(st + 248, sp + 1);
+    bind_lbl(st, l_start);
+    parse_block(st);
+    x_jmp(st, l_start);
+    bind_lbl(st, l_end);
+    rt_store_i64(st + 248, sp);
+    0
+}
+
+priv fn parse_break(let st: i64) -> i64 {
+    next_tok(st);
+    let sp: i64 = rt_load_i64(st + 248) - 1;
+    x_jmp(st, rt_load_i64(rt_load_i64(st + 240) + sp * 8));
+    if rt_load_i64(st + 24) == 15 { next_tok(st); }
+    0
+}
+
+priv fn parse_continue(let st: i64) -> i64 {
+    next_tok(st);
+    let sp: i64 = rt_load_i64(st + 248) - 1;
+    x_jmp(st, rt_load_i64(rt_load_i64(st + 232) + sp * 8));
+    if rt_load_i64(st + 24) == 15 { next_tok(st); }
+    0
+}
+
+// freeze (arena as ro) { body }
+priv fn parse_freeze(let st: i64) -> i64 {
+    next_tok(st); // consume 'freeze'
+    if rt_load_i64(st + 24) == 10 { next_tok(st); } // '('
+    let aname: i64 = rt_alloc(32);
+    str_copy32(aname, rt_load_i64(st + 40));
+    let aidx: i64 = loc_find_idx(st, aname);
+    next_tok(st); // consume arena name
+    let rname: i64 = rt_alloc(32);
+    str_copy32(rname, aname);
+    if rt_load_i64(st + 24) == 1 && str_eq2(rt_load_i64(st + 40), 97, 115) == 1 {
+        next_tok(st); // 'as'
+        str_copy32(rname, rt_load_i64(st + 40));
+        next_tok(st); // ro alias
+    }
+    if rt_load_i64(st + 24) == 11 { next_tok(st); } // ')'
+
+    // Bind `ro` alias to same stack slot as `arena` and push `aname` onto freeze stack!
+    let saved_loc: i64 = rt_load_i64(st + 168);
+    if aidx >= 0 {
+        let aoff: i64 = rt_load_i64(rt_load_i64(st + 152) + aidx * 8);
+        loc_add(st, rname, aoff);
+    }
+    frz_push(st, aname);
+    parse_block(st);
+    frz_pop(st);
+    rt_store_i64(st + 168, saved_loc);
+    0
+}
+
+// match scrutinee { pat => expr, ... }
+priv fn parse_match(let st: i64) -> i64 {
+    next_tok(st); // consume 'match'
+    parse_expr(st); // scrutinee in rax
+    if rt_load_i64(st + 24) != 12 { fail_diag(1); }
+    next_tok(st); // '{'
+    // Save scrutinee on stack [rsp+0]
+    x_push(st, 0);
+    let l_end: i64 = new_lbl(st);
+    while rt_load_i64(st + 24) != 0 && rt_load_i64(st + 24) != 13 {
+        let l_next: i64 = new_lbl(st);
+        let k: i64 = rt_load_i64(st + 24);
+        var is_wild: i64 = 0;
+        var pval: i64 = 0;
+        if k == 2 {
+            pval = rt_load_i64(st + 32);
+            next_tok(st);
+        } else if k == 1 {
+            let ts: i64 = rt_load_i64(st + 40);
+            if rt_load_u8(ts) == 95 && rt_load_u8(ts + 1) == 0 {
+                is_wild = 1;
+                next_tok(st);
+            } else {
+                // Enum::Variant or Variant
+                let v1: i64 = rt_alloc(32);
+                str_copy32(v1, ts);
+                next_tok(st);
+                if rt_load_i64(st + 24) == 47 {
+                    next_tok(st); // '::'
+                    str_copy32(v1, rt_load_i64(st + 40));
+                    next_tok(st);
+                }
+                pval = enum_find(st, v1);
+            }
+        }
+        if rt_load_i64(st + 24) == 48 { next_tok(st); } // '=>'
+        if is_wild == 0 {
+            x_ld64(st, 0, 4, 0);
+            x_cmpi(st, 0, pval);
+            x_jcc(st, 0x85, l_next);
+        }
+        if rt_load_i64(st + 24) == 12 { parse_block(st); } else { parse_expr(st); }
+        x_jmp(st, l_end);
+        bind_lbl(st, l_next);
+        if rt_load_i64(st + 24) == 14 { next_tok(st); }
+    }
+    if rt_load_i64(st + 24) == 13 { next_tok(st); }
+    bind_lbl(st, l_end);
+    x_addi(st, 4, 8); // pop scrutinee without clobbering rax!
+    0
+}
+
+// ---- Expressions (Full Precedence Climbing + Direct x86-64 Codegen) ----
+
+priv fn parse_expr(let st: i64) -> i64 {
+    let k: i64 = rt_load_i64(st + 24);
+    let ts: i64 = rt_load_i64(st + 40);
+    if k == 1 {
+        if str_eq2(ts, 105, 102) == 1 { return parse_if(st); }
+        if str_eq5(ts, 109, 97, 116, 99, 104) == 1 { return parse_match(st); }
+        if str_eq6(ts, 102, 114, 101, 101, 122, 101) == 1 { return parse_freeze(st); }
+
+        // Check assignment: `ident = ...`, `ident += ...`, `ident -= ...`, or `ident.field = ...`
+        let lidx: i64 = loc_find_idx(st, ts);
+        if lidx >= 0 {
+            let saved_pos: i64 = rt_load_i64(st + 16);
+            let saved_name: i64 = rt_alloc(32);
+            str_copy32(saved_name, ts);
+            next_tok(st);
+            let nk: i64 = rt_load_i64(st + 24);
+            let loff: i64 = rt_load_i64(rt_load_i64(st + 152) + lidx * 8);
+            if nk == 43 || nk == 44 || nk == 45 {
+                // E-MEM-008: cannot mutate frozen arena!
+                if frz_is_frozen(st, saved_name) == 1 { fail_diag(28); }
+                next_tok(st);
+                parse_expr(st);
+                if nk == 43 {
+                    // Reassignment re-initializes moved var
+                    rt_store_i64(rt_load_i64(st + 160) + lidx * 8, 0);
+                    x_st64(st, 5, loff, 0);
+                } else {
+                    if rt_load_i64(rt_load_i64(st + 160) + lidx * 8) != 0 { fail_diag(21); }
+                    x_mov(st, 3, 0);
+                    x_ld64(st, 0, 5, loff);
+                    if nk == 44 { x_add(st, 0, 3); } else { x_sub(st, 0, 3); }
+                    x_jcc(st, 0x80, rt_load_i64(rt_load_i64(st + 272) + 0));
+                    x_st64(st, 5, loff, 0);
+                }
+                return 0;
+            }
+            if nk == 17 {
+                // Peek `.field =`
+                next_tok(st);
+                let fname: i64 = rt_alloc(32);
+                str_copy32(fname, rt_load_i64(st + 40));
+                next_tok(st);
+                if rt_load_i64(st + 24) == 43 {
+                    if frz_is_frozen(st, saved_name) == 1 { fail_diag(28); }
+                    if rt_load_i64(rt_load_i64(st + 160) + lidx * 8) != 0 { fail_diag(21); }
+                    let foff: i64 = fld_find(st, fname);
+                    next_tok(st);
+                    parse_expr(st);
+                    x_ld64(st, 3, 5, loff);
+                    x_st64(st, 3, foff, 0);
+                    return 0;
+                }
+            }
+            // Restore lexer state to ident
+            rt_store_i64(st + 16, saved_pos);
+            rt_store_i64(st + 24, 1);
+            str_copy32(rt_load_i64(st + 40), saved_name);
+        }
+    }
+    parse_or(st);
+    0
+}
+
+priv fn parse_or(let st: i64) -> i64 {
+    parse_and(st);
+    while rt_load_i64(st + 24) == 42 {
+        next_tok(st);
+        let l_done: i64 = new_lbl(st);
+        x_cmpi(st, 0, 0); x_setcc(st, 0x95, 0);
+        x_cmpi(st, 0, 0); x_jcc(st, 0x85, l_done);
+        parse_and(st);
+        x_cmpi(st, 0, 0); x_setcc(st, 0x95, 0);
+        bind_lbl(st, l_done);
+    }
+    0
+}
+
+priv fn parse_and(let st: i64) -> i64 {
+    parse_bor(st);
+    while rt_load_i64(st + 24) == 41 {
+        next_tok(st);
+        let l_done: i64 = new_lbl(st);
+        x_cmpi(st, 0, 0); x_setcc(st, 0x95, 0);
+        x_cmpi(st, 0, 0); x_jcc(st, 0x84, l_done);
+        parse_bor(st);
+        x_cmpi(st, 0, 0); x_setcc(st, 0x95, 0);
+        bind_lbl(st, l_done);
+    }
+    0
+}
+
+priv fn parse_bor(let st: i64) -> i64 {
+    parse_bxor(st);
+    while rt_load_i64(st + 24) == 29 {
+        next_tok(st); x_push(st, 0); parse_bxor(st); x_mov(st, 3, 0); x_pop(st, 0); x_or(st, 0, 3);
+    }
+    0
+}
+
+priv fn parse_bxor(let st: i64) -> i64 {
+    parse_band(st);
+    while rt_load_i64(st + 24) == 30 {
+        next_tok(st); x_push(st, 0); parse_band(st); x_mov(st, 3, 0); x_pop(st, 0); x_xor(st, 0, 3);
+    }
+    0
+}
+
+priv fn parse_band(let st: i64) -> i64 {
+    parse_eq(st);
+    while rt_load_i64(st + 24) == 28 {
+        next_tok(st); x_push(st, 0); parse_eq(st); x_mov(st, 3, 0); x_pop(st, 0); x_and(st, 0, 3);
+    }
+    0
+}
+
+priv fn parse_eq(let st: i64) -> i64 {
+    parse_rel(st);
+    while rt_load_i64(st + 24) == 35 || rt_load_i64(st + 24) == 36 {
+        let op: i64 = rt_load_i64(st + 24);
+        next_tok(st); x_push(st, 0); parse_rel(st);
+        x_mov(st, 3, 0); x_pop(st, 0); x_cmp(st, 0, 3);
+        if op == 35 { x_setcc(st, 0x94, 0); } else { x_setcc(st, 0x95, 0); }
+    }
+    0
+}
+
+priv fn parse_rel(let st: i64) -> i64 {
+    parse_shf(st);
+    while rt_load_i64(st + 24) >= 37 && rt_load_i64(st + 24) <= 40 {
+        let op: i64 = rt_load_i64(st + 24);
+        next_tok(st); x_push(st, 0); parse_shf(st);
+        x_mov(st, 3, 0); x_pop(st, 0); x_cmp(st, 0, 3);
+        if op == 37 { x_setcc(st, 0x9C, 0); }
+        else if op == 38 { x_setcc(st, 0x9E, 0); }
+        else if op == 39 { x_setcc(st, 0x9F, 0); }
+        else { x_setcc(st, 0x9D, 0); }
+    }
+    0
+}
+
+priv fn parse_shf(let st: i64) -> i64 {
+    parse_add(st);
+    while rt_load_i64(st + 24) == 33 || rt_load_i64(st + 24) == 34 {
+        let op: i64 = rt_load_i64(st + 24);
+        next_tok(st); x_push(st, 0); parse_add(st);
+        x_mov(st, 1, 0); x_pop(st, 0);
+        if op == 33 { x_shl_cl(st, 0); } else { x_sar_cl(st, 0); }
+    }
+    0
+}
+
+priv fn parse_add(let st: i64) -> i64 {
+    parse_mul(st);
+    loop {
+        let op: i64 = rt_load_i64(st + 24);
+        if op != 20 && op != 21 && op != 25 && op != 26 && op != 49 && op != 50 { break; }
+        next_tok(st); x_push(st, 0); parse_mul(st);
+        x_mov(st, 3, 0); x_pop(st, 0);
+        let rt: i64 = rt_load_i64(st + 272);
+        if op == 20 { x_add(st, 0, 3); x_jcc(st, 0x80, rt_load_i64(rt + 0)); }
+        else if op == 21 { x_sub(st, 0, 3); x_jcc(st, 0x80, rt_load_i64(rt + 0)); }
+        else if op == 25 { x_add(st, 0, 3); }
+        else if op == 26 { x_sub(st, 0, 3); }
+        else if op == 49 { x_call(st, rt_load_i64(rt + 40)); }
+        else { x_call(st, rt_load_i64(rt + 48)); }
+    }
+    0
+}
+
+priv fn parse_mul(let st: i64) -> i64 {
+    parse_un(st);
+    loop {
+        let op: i64 = rt_load_i64(st + 24);
+        if op != 22 && op != 23 && op != 24 && op != 27 && op != 51 { break; }
+        next_tok(st); x_push(st, 0); parse_un(st);
+        x_mov(st, 3, 0); x_pop(st, 0);
+        let rt: i64 = rt_load_i64(st + 272);
+        if op == 22 { x_imul(st, 0, 3); x_jcc(st, 0x80, rt_load_i64(rt + 0)); }
+        else if op == 27 { x_imul(st, 0, 3); }
+        else if op == 23 { x_call(st, rt_load_i64(rt + 24)); }
+        else if op == 24 { x_call(st, rt_load_i64(rt + 32)); }
+        else { x_call(st, rt_load_i64(rt + 56)); }
+    }
+    0
+}
+
+priv fn parse_un(let st: i64) -> i64 {
+    let k: i64 = rt_load_i64(st + 24);
+    if k == 21 {
+        next_tok(st); parse_un(st);
+        x_neg(st, 0); x_jcc(st, 0x80, rt_load_i64(rt_load_i64(st + 272) + 0));
+        return 0;
+    }
+    if k == 31 {
+        next_tok(st); parse_un(st);
+        x_cmpi(st, 0, 0); x_setcc(st, 0x94, 0);
+        return 0;
+    }
+    if k == 32 {
+        next_tok(st); parse_un(st);
+        x_not(st, 0);
+        return 0;
+    }
+    parse_post(st);
+    0
+}
+
+priv fn parse_post(let st: i64) -> i64 {
+    parse_primary(st);
+    while rt_load_i64(st + 24) == 17 {
+        next_tok(st);
+        let foff: i64 = fld_find(st, rt_load_i64(st + 40));
+        next_tok(st);
+        x_ld64(st, 0, 0, foff);
+    }
+    0
+}
+
+priv fn parse_struct_lit(let st: i64) -> i64 {
+    // Expects current token is '{' (12) or '.{' (52) — already consumed by caller!
+    // Allocate 64 bytes via rt_alloc(64) and push ptr on stack
+    let l_alloc: i64 = rt_load_i64(rt_load_i64(st + 272) + 72);
+    x_movi(st, 0, 64); x_push(st, 0); x_call(st, l_alloc); x_addi(st, 4, 8);
+    x_push(st, 0);
+    while rt_load_i64(st + 24) != 0 && rt_load_i64(st + 24) != 13 {
+        let foff: i64 = fld_find(st, rt_load_i64(st + 40));
+        next_tok(st);
+        if rt_load_i64(st + 24) == 16 { next_tok(st); }
+        parse_expr(st);
+        x_ld64(st, 3, 4, 0);
+        x_st64(st, 3, foff, 0);
+        if rt_load_i64(st + 24) == 14 { next_tok(st); }
+    }
+    if rt_load_i64(st + 24) == 13 { next_tok(st); }
+    x_pop(st, 0);
+    0
+}
+
+priv fn parse_call_args(let st: i64, let callee: i64) -> i64 {
+    // Enforces:
+    //   - E-MEM-001 (use-after-sink move)
+    //   - E-MEM-003 (Law of Exclusivity: overlapping inout/inout or inout/let in same call)
+    //   - E-MEM-008 (mutating frozen arena via inout or rt_arena_insert4/remove/set)
+    next_tok(st); // consume '('
+    let arg_names: i64 = rt_alloc(512); // up to 16 args x 32B
+    let arg_modes: i64 = rt_alloc(128); // 0=let, 1=inout, 2=sink
+    var argc: i64 = 0;
+    let is_amut: i64 = is_arena_mut_call(callee);
+
+    while rt_load_i64(st + 24) != 0 && rt_load_i64(st + 24) != 11 {
+        var mode: i64 = 0;
+        let ts: i64 = rt_load_i64(st + 40);
+        if rt_load_i64(st + 24) == 1 {
+            if str_eq3(ts, 108, 101, 116) == 1 { mode = 0; next_tok(st); }
+            else if str_eq5(ts, 105, 110, 111, 117, 116) == 1 { mode = 1; next_tok(st); }
+            else if str_eq4(ts, 115, 105, 110, 107) == 1 { mode = 2; next_tok(st); }
+        }
+        // Record bare identifier root for exclusivity, freeze, and sink tracking!
+        var has_root: i64 = 0;
+        let rbuf: i64 = rt_alloc(32);
+        if rt_load_i64(st + 24) == 1 {
+            str_copy32(rbuf, rt_load_i64(st + 40));
+            has_root = 1;
+            // E-MEM-008: mutating frozen arena via `inout a` or `rt_arena_insert4/remove/set(a, ...)`!
+            if (mode == 1 || (is_amut == 1 && argc == 0)) && frz_is_frozen(st, rbuf) == 1 {
+                fail_diag(28);
+            }
+            // E-MEM-003: Law of Exclusivity check against all previous args in this call!
+            var j: i64 = 0;
+            while j < argc {
+                let pm: i64 = rt_load_i64(arg_modes + j * 8);
+                if (mode == 1 || pm == 1) && str_eq(arg_names + j * 32, rbuf) == 1 {
+                    fail_diag(23);
+                }
+                j = j + 1;
+            }
+            if argc < 16 {
+                str_copy32(arg_names + argc * 32, rbuf);
+                rt_store_i64(arg_modes + argc * 8, mode);
+            }
+        }
+        parse_expr(st);
+        x_push(st, 0);
+        // E-MEM-001: if mode == sink, mark local moved!
+        if mode == 2 && has_root == 1 {
+            let lidx: i64 = loc_find_idx(st, rbuf);
+            if lidx >= 0 {
+                rt_store_i64(rt_load_i64(st + 160) + lidx * 8, 1);
+            }
+        }
+        argc = argc + 1;
+        if rt_load_i64(st + 24) == 14 { next_tok(st); }
+    }
+    if rt_load_i64(st + 24) == 11 { next_tok(st); }
+    let flbl: i64 = fn_get_or_add(st, callee);
+    x_call(st, flbl);
+    if argc > 0 { x_addi(st, 4, argc * 8); }
+    0
+}
+
+priv fn parse_primary(let st: i64) -> i64 {
+    let k: i64 = rt_load_i64(st + 24);
+    if k == 2 {
+        x_movi(st, 0, rt_load_i64(st + 32));
+        next_tok(st);
+        return 0;
+    }
+    if k == 10 {
+        next_tok(st);
+        parse_expr(st);
+        if rt_load_i64(st + 24) == 11 { next_tok(st); }
+        return 0;
+    }
+    if k == 1 {
+        let ts: i64 = rt_load_i64(st + 40);
+        if str_eq4(ts, 116, 114, 117, 101) == 1 { x_movi(st, 0, 1); next_tok(st); return 0; }
+        if str_eq5(ts, 102, 97, 108, 115, 101) == 1 { x_movi(st, 0, 0); next_tok(st); return 0; }
+
+        let name: i64 = rt_alloc(32);
+        str_copy32(name, ts);
+        next_tok(st);
+        let nk: i64 = rt_load_i64(st + 24);
+
+        // Enum::Variant -> integer tag
+        if nk == 47 {
+            next_tok(st); // consume '::'
+            let tag: i64 = enum_find(st, rt_load_i64(st + 40));
+            next_tok(st);
+            x_movi(st, 0, tag);
+            return 0;
+        }
+        // Spec 01 struct literal `Point.{ x: 1, y: 2 }`
+        if nk == 52 {
+            next_tok(st); // consume '.{'
+            return parse_struct_lit(st);
+        }
+        // Also support `Point { x: 1, y: 2 }` for uppercase type names
+        if nk == 12 && rt_load_u8(name) >= 65 && rt_load_u8(name) <= 90 {
+            next_tok(st); // consume '{'
+            return parse_struct_lit(st);
+        }
+        // Function call
+        if nk == 10 {
+            return parse_call_args(st, name);
+        }
+        // Local variable read (enforce E-MEM-001 use-after-sink!)
+        let lidx: i64 = loc_find_idx(st, name);
+        if lidx >= 0 {
+            if rt_load_i64(rt_load_i64(st + 160) + lidx * 8) != 0 {
+                fail_diag(21); // E-MEM-001!
+            }
+            let loff: i64 = rt_load_i64(rt_load_i64(st + 152) + lidx * 8);
+            x_ld64(st, 0, 5, loff);
+            return 0;
+        }
+        // Bare enum variant
+        let etag: i64 = enum_find(st, name);
+        if etag >= 0 {
+            x_movi(st, 0, etag);
+            return 0;
+        }
+    }
+    x_movi(st, 0, 0);
+    0
+}
+
+// ---- Entry Point: Initialize SoA State, Read stdin, Compile, Emit ELF64 ----
+fn main() -> i64 {
+    let st: i64 = rt_alloc(512);
+    let src_buf: i64 = rt_alloc(262144);
+    rt_store_i64(st + 0, src_buf);
+    rt_store_i64(st + 40, rt_alloc(64));
+    rt_store_i64(st + 56, rt_alloc(524288));
+    rt_store_i64(st + 64, 120); // code starts right after 120-byte ELF64 header
+    rt_store_i64(st + 72, rt_alloc(65536));
+    rt_store_i64(st + 88, rt_alloc(131072));
+    rt_store_i64(st + 96, rt_alloc(131072));
+    rt_store_i64(st + 104, rt_alloc(131072));
+    rt_store_i64(st + 120, rt_alloc(16384));
+    rt_store_i64(st + 128, rt_alloc(4096));
+    rt_store_i64(st + 144, rt_alloc(8192));
+    rt_store_i64(st + 152, rt_alloc(2048));
+    rt_store_i64(st + 160, rt_alloc(2048));
+    rt_store_i64(st + 184, rt_alloc(8192));
+    rt_store_i64(st + 192, rt_alloc(2048));
+    rt_store_i64(st + 208, rt_alloc(8192));
+    rt_store_i64(st + 216, rt_alloc(2048));
+    rt_store_i64(st + 232, rt_alloc(512));
+    rt_store_i64(st + 240, rt_alloc(512));
+    rt_store_i64(st + 256, rt_alloc(1024));
+    rt_store_i64(st + 272, rt_alloc(256));
+
+    // Read all of stdin into src_buf
+    var slen: i64 = 0;
+    loop {
+        let ch: i64 = rt_read_byte();
+        if ch < 0 { break; }
+        rt_store_u8(src_buf + slen, ch);
+        slen = slen + 1;
+    }
+    rt_store_i64(st + 8, slen);
+
+    // Emit direct x86-64 runtime stubs (_start, traps 101/102/103, Arena[T], syscalls)
+    emit_runtime_stubs(st);
+
+    // Prime lexer & compile all top-level declarations
+    next_tok(st);
+    while rt_load_i64(st + 24) != 0 {
+        let ts: i64 = rt_load_i64(st + 40);
+        if rt_load_i64(st + 24) == 1 {
+            if is_kw_usingnamespace(ts) == 1 { fail_diag(4); } // E-SYN-004!
+            if str_eq6(ts, 105, 109, 112, 111, 114, 116) == 1 {
+                parse_import_decl(st);
+                continue;
+            }
+            if str_eq3(ts, 97, 112, 105) == 1 || str_eq4(ts, 105, 109, 112, 108) == 1 {
+                while rt_load_i64(st + 24) != 0 && rt_load_i64(st + 24) != 15 { next_tok(st); }
+                if rt_load_i64(st + 24) == 15 { next_tok(st); }
+                continue;
+            }
+            if str_eq3(ts, 112, 117, 98) == 1 || str_eq4(ts, 112, 114, 105, 118) == 1 {
+                next_tok(st);
+                continue;
+            }
+            if str_eq6(ts, 115, 116, 114, 117, 99, 116) == 1 {
+                parse_struct_decl(st);
+                continue;
+            }
+            if str_eq4(ts, 101, 110, 117, 109) == 1 {
+                parse_enum_decl(st);
+                continue;
+            }
+            if str_eq2(ts, 102, 110) == 1 {
+                parse_fn_decl(st);
+                continue;
+            }
+        }
+        next_tok(st);
+    }
+
+    emit_elf64(st);
+    rt_exit(0);
+    0
+}
