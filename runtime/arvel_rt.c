@@ -2,6 +2,12 @@
  * ARVEL V0 Minimal Native Runtime Implementation (C11)
  */
 
+#ifndef _WIN32
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+#endif
+
 #include "arvel_rt.h"
 #include <stdio.h>
 #include <stdlib.h>

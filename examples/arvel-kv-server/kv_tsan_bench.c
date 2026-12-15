@@ -10,6 +10,12 @@
  *      - 100% ThreadSanitizer (TSan) clean under `clang -fsanitize=thread`!
  */
 
+#ifndef _WIN32
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+#endif
+
 #include "arvel_rt.h"
 #include "arvel_v1.h"
 #include "arvel_pal.h"
