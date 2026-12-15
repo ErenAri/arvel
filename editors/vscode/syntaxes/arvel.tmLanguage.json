@@ -1,0 +1,125 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "ARVEL",
+  "scopeName": "source.arvel",
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#attributes"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#conventions"
+    },
+    {
+      "include": "#types"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#operators"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.documentation.arvel",
+          "match": "///.*$"
+        },
+        {
+          "name": "comment.line.double-slash.arvel",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.arvel",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.arvel",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.arvel",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "attributes": {
+      "patterns": [
+        {
+          "name": "meta.attribute.arvel",
+          "match": "@[A-Za-z_][A-Za-z0-9_]*"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.arvel",
+          "match": "\\b(if|else|match|while|for|in|loop|break|continue|return|freeze|as|unsafe|where|task)\\b"
+        },
+        {
+          "name": "keyword.declaration.arvel",
+          "match": "\\b(api|impl|module|import|pub|priv|fn|struct|enum|interface|type|const|var|self|Self|true|false)\\b"
+        }
+      ]
+    },
+    "conventions": {
+      "patterns": [
+        {
+          "name": "storage.modifier.convention.arvel",
+          "match": "\\b(let|inout|sink|yield)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "storage.type.primitive.arvel",
+          "match": "\\b(i8|i16|i32|i64|u8|u16|u32|u64|isize|usize|f32|f64|bool|char|unit)\\b"
+        },
+        {
+          "name": "entity.name.type.arvel",
+          "match": "\\b(Arena|Handle|PinnedHandle|Shared|Weak|Option|Result|Slice|Vec|String|HashMap|Mutex|Channel|TcpListener|TcpStream|CancelToken)\\b"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.arvel",
+          "match": "\\b0x[0-9a-fA-F_]+\\b"
+        },
+        {
+          "name": "constant.numeric.decimal.arvel",
+          "match": "\\b[0-9][0-9_]*(\\.[0-9_]+)?\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.arithmetic.arvel",
+          "match": "(\\+%|-%|\\*%|\\+\\||-\\||\\*\\||->|=>|::|\\.{|\\?)"
+        }
+      ]
+    }
+  }
+}

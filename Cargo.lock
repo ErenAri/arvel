@@ -46,8 +46,11 @@ dependencies = [
  "arvel-air",
  "arvel-base",
  "arvel-diag",
+ "arvel-doc",
+ "arvel-fmt",
  "arvel-link",
  "arvel-llvm-bridge",
+ "arvel-pkg",
  "arvel-query",
  "arvel-sema",
  "arvel-syntax",
@@ -62,6 +65,22 @@ version = "0.1.0"
 dependencies = [
  "arvel-base",
  "rustc-hash",
+]
+
+[[package]]
+name = "arvel-doc"
+version = "0.1.0"
+dependencies = [
+ "arvel-base",
+ "arvel-syntax",
+]
+
+[[package]]
+name = "arvel-fmt"
+version = "0.1.0"
+dependencies = [
+ "arvel-base",
+ "arvel-syntax",
 ]
 
 [[package]]
@@ -96,6 +115,26 @@ dependencies = [
  "arvel-link",
  "arvel-syntax",
  "rayon",
+]
+
+[[package]]
+name = "arvel-lsp"
+version = "0.1.0"
+dependencies = [
+ "arvel-base",
+ "arvel-diag",
+ "arvel-doc",
+ "arvel-fmt",
+ "arvel-query",
+ "arvel-sema",
+ "arvel-syntax",
+]
+
+[[package]]
+name = "arvel-pkg"
+version = "0.1.0"
+dependencies = [
+ "blake3",
 ]
 
 [[package]]

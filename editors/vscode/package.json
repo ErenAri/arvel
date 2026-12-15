@@ -1,0 +1,54 @@
+{
+  "name": "arvel-lang",
+  "displayName": "ARVEL Language Support",
+  "description": "Syntax highlighting, formatting, and LSP 3.17 IDE support for ARVEL (.arvel.api / .arvel.impl)",
+  "version": "0.1.0",
+  "publisher": "arvel-lang",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Formatters",
+    "Linters"
+  ],
+  "activationEvents": [
+    "onLanguage:arvel"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "arvel",
+        "aliases": [
+          "ARVEL",
+          "arvel"
+        ],
+        "extensions": [
+          ".arvel.api",
+          ".arvel.impl",
+          ".arvel"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "arvel",
+        "scopeName": "source.arvel",
+        "path": "./syntaxes/arvel.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "ARVEL",
+      "properties": {
+        "arvel.lsp.path": {
+          "type": "string",
+          "default": "arvel-lsp",
+          "description": "Path to the arvel-lsp language server executable."
+        }
+      }
+    }
+  }
+}

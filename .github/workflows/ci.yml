@@ -150,6 +150,71 @@ jobs:
           clang-22 -std=c11 -O2 -fsanitize=thread -g -I runtime examples/arvel-kv-server/kv_tsan_bench.c runtime/arvel_rt.c -pthread -lm -o /tmp/arvel_kv_tsan
           /tmp/arvel_kv_tsan --tsan
           echo "V3_BATCH2_KV_TSAN_VERIFIED: OK"
+      - name: V3-BATCH-3 Step 0 Inline Arena Insert Fast Path — Real-World Release Re-Bench
+        run: |
+          for prog in json-arena lru-kv graph-sssp; do
+            target/release/arvel build bench/real-world/$prog/arvel --release --out /tmp/rw_${prog}_v3b3
+            python3 - "$prog" <<'PYEOF'
+          import subprocess, time, sys
+          prog = sys.argv[1]
+          def bench(cmd):
+              best = 1e9
+              chk = ""
+              for _ in range(5):
+                  t0 = time.perf_counter()
+                  out = subprocess.check_output([cmd], text=True).strip().splitlines()[0]
+                  dt = (time.perf_counter() - t0) * 1000.0
+                  chk = out
+                  if dt < best: best = dt
+              return chk, best
+          ca, ta = bench(f"/tmp/rw_{prog}_v3b3")
+          cr, tr = bench(f"/tmp/rw_{prog}_rust")
+          cc, tc = bench(f"/tmp/rw_{prog}_cpp")
+          assert ca == cr == cc, f"checksum mismatch: {ca} vs {cr} vs {cc}"
+          print(f"V3B3_REALWORLD_BENCH [{prog}]: chk={ca} arvel_ms={ta:.2f} rust_ms={tr:.2f} cpp_ms={tc:.2f} ratio_vs_rust={ta/tr:.2f}x ratio_vs_cpp={ta/tc:.2f}x")
+          PYEOF
+          done
+      - name: V3-BATCH-3 Warm arvel daemon — 100K LOC 1-line .arvel.impl Check Latency
+        run: |
+          export ARVEL_DAEMON_PORT_FILE=/tmp/arvel_daemon.port
+          target/release/arvel daemon start
+          target/release/arvel check --daemon /tmp/arvel_100k/arvel
+          target/release/arvel check --daemon /tmp/arvel_100k/arvel
+          IMPL=$(find /tmp/arvel_100k/arvel -name '*.arvel.impl' | sort | head -n 1)
+          for i in 1 2 3 4 5; do
+            echo "// v3b3 edit $i" >> "$IMPL"
+            target/release/arvel check --daemon "$IMPL" | tee -a /tmp/daemon_edit.log
+          done
+          target/release/arvel daemon stop
+          python3 - <<'PYEOF'
+          import re
+          lines = open("/tmp/daemon_edit.log").read().splitlines()
+          ms = [float(re.search(r"check_ms=([0-9.]+)", l).group(1)) for l in lines]
+          best = min(ms)
+          print(f"V3B3_DAEMON_100K_EDIT: samples={ms} best_check_ms={best:.3f} median_check_ms={sorted(ms)[len(ms)//2]:.3f}")
+          assert best < 5.0, f"warm daemon 1-line edit check {best} ms >= 5 ms"
+          PYEOF
+      - name: V3-BATCH-3 arvel doc std (RL-1 api-only)
+        run: |
+          target/release/arvel doc std --out /tmp/arvel_std_doc | tee /tmp/doc.log
+          grep -q "impl_files_read=0" /tmp/doc.log
+          test -f /tmp/arvel_std_doc/index.html
+          test -f /tmp/arvel_std_doc/search-index.json
+      - name: V3-BATCH-3 Self-Contained Release Bundle + Smoke Test
+        run: |
+          cargo build --release --bin arvel-lsp
+          BUNDLE=/tmp/arvel-bundle
+          rm -rf "$BUNDLE" && mkdir -p "$BUNDLE/bin"
+          cp target/release/arvel target/release/arvel-lsp "$BUNDLE/bin/"
+          cp -r std runtime "$BUNDLE/"
+          ls -la "$BUNDLE" "$BUNDLE/bin"
+          export PATH="$BUNDLE/bin:$PATH"
+          export ARVEL_STD_DIR="$BUNDLE/std"
+          cd /tmp && rm -rf hello
+          arvel new hello && cd hello && arvel fmt --check && arvel doc && arvel build && arvel run | tee /tmp/hello.out
+          grep -q "0x0000000000000000" /tmp/hello.out
+          arvel check --locked
+          echo "V3B3_RELEASE_BUNDLE_SMOKE: OK"
 
   bootstrap-01-to-03-linux-elf:
     name: Linux ELF 0/1 Full Bootstrap (hex0 -> arvel-asm -> arvel-min -> arvel-self Gen1==Gen2 + Wheeler DDC + 46 Tests)

@@ -1,5 +1,6 @@
-//! Unified ARVEL CLI (V0 M1–M4: `parse`, `check`, `build`, `run`, `test`).
+//! Unified ARVEL CLI (`parse`, `check`, `build`, `run`, `test`, `new`, `init`, `fmt`, `doc`, `daemon`).
 
+mod daemon;
 mod pipeline;
 
 use arvel_base::FileId;
@@ -114,19 +115,128 @@ fn infer_package_name(root: &Path, file: &Path) -> String {
         .to_owned()
 }
 
+fn print_usage() {
+    eprintln!("Usage:");
+    eprintln!("  arvel new    <name> [--lib]");
+    eprintln!("  arvel init   [--lib]");
+    eprintln!("  arvel fmt    [dir-or-file] [--check]");
+    eprintln!("  arvel doc    [dir-or-file] [--out <dir>]");
+    eprintln!("  arvel daemon <start|stop|status> [dir]");
+    eprintln!("  arvel parse  [dir-or-file] [--timings] [--threads N]");
+    eprintln!("  arvel check  [dir-or-file] [--daemon] [--locked] [--timings] [--incremental-stats] [--bench-edit] [--threads N]");
+    eprintln!("  arvel build  [dir-or-file] [--release] [--locked] [--tier1|--tier2] [-g] [--timings] [--out <exe>] [--threads N]");
+    eprintln!("  arvel run    [dir-or-file] [--release] [--locked] [--tier1|--tier2] [--timings]");
+    eprintln!("  arvel test   [dir-or-file] [--release] [--locked]");
+}
+
+fn resolve_target_root(target: Option<PathBuf>) -> Result<(PathBuf, Option<PathBuf>), String> {
+    if let Some(p) = target {
+        if p.is_dir() && p.join("arvel.toml").is_file() {
+            return Ok((p.clone(), Some(p.join("arvel.toml"))));
+        }
+        return Ok((p, None));
+    }
+    let cwd = env::current_dir().map_err(|e| format!("failed to get cwd: {e}"))?;
+    if let Some(manifest) = arvel_pkg::discover_manifest(&cwd) {
+        let root = manifest.parent().unwrap_or(&cwd).to_path_buf();
+        return Ok((root, Some(manifest)));
+    }
+    Err("missing target directory or file (and no arvel.toml found in current or parent directories)".to_owned())
+}
+
 fn main() -> ExitCode {
+    std::thread::Builder::new()
+        .name("arvel-main".to_owned())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(run_cli)
+        .expect("failed to spawn arvel-main thread")
+        .join()
+        .unwrap_or(ExitCode::FAILURE)
+}
+
+fn run_cli() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() || args[0] == "--help" || args[0] == "-h" {
-        eprintln!("Usage:");
-        eprintln!("  arvel parse <dir-or-file> [--timings] [--threads N]");
-        eprintln!("  arvel check <dir-or-file> [--timings] [--incremental-stats] [--bench-edit] [--threads N]");
-        eprintln!("  arvel build <dir-or-file> [--release] [--tier1|--tier2] [--timings] [--incremental-stats] [--bench-edit] [--out <exe>] [--threads N]");
-        eprintln!("  arvel run   <dir-or-file> [--release] [--tier1|--tier2] [--timings]");
-        eprintln!("  arvel test  <dir-or-file> [--release]");
+        print_usage();
         return ExitCode::SUCCESS;
     }
 
     let cmd = args[0].as_str();
+
+    // Handle `arvel new <name> [--lib]`
+    if cmd == "new" {
+        let mut name: Option<String> = None;
+        let mut is_lib = false;
+        for a in args.iter().skip(1) {
+            match a.as_str() {
+                "--lib" => is_lib = true,
+                other if !other.starts_with('-') => name = Some(other.to_owned()),
+                other => {
+                    eprintln!("unknown flag for new: {other}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        let Some(pkg_name) = name else {
+            eprintln!("error: usage: arvel new <name> [--lib]");
+            return ExitCode::FAILURE;
+        };
+        let parent = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        match arvel_pkg::scaffold_new(&parent, &pkg_name, is_lib) {
+            Ok(created) => {
+                println!(
+                    "Created {} package `{}` at {}",
+                    if is_lib { "library" } else { "binary" },
+                    pkg_name,
+                    created.display()
+                );
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+
+    // Handle `arvel init [--lib]`
+    if cmd == "init" {
+        let mut is_lib = false;
+        let mut dir: Option<PathBuf> = None;
+        for a in args.iter().skip(1) {
+            match a.as_str() {
+                "--lib" => is_lib = true,
+                other if !other.starts_with('-') => dir = Some(PathBuf::from(other)),
+                other => {
+                    eprintln!("unknown flag for init: {other}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        let target_dir = dir.unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        let pkg_name = target_dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("app")
+            .to_owned();
+        match arvel_pkg::init_in_dir(&target_dir, &pkg_name, is_lib) {
+            Ok(()) => {
+                println!("Initialized ARVEL package in {}", target_dir.display());
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+
+    // Handle `arvel daemon <start|stop|status|serve>`
+    if cmd == "daemon" {
+        let sub = args.get(1).map(|s| s.as_str()).unwrap_or("status");
+        return daemon::run_daemon_cmd(sub);
+    }
+
     let mut target: Option<PathBuf> = None;
     let mut out_exe: Option<PathBuf> = None;
     let mut timings = false;
@@ -134,6 +244,9 @@ fn main() -> ExitCode {
     let mut bench_edit = false;
     let mut release = false;
     let mut debug_info = false;
+    let mut check_only = false;
+    let mut locked = false;
+    let mut use_daemon = false;
     let mut error_format = arvel_diag::ErrorFormat::Human;
     let mut color_mode = arvel_diag::ColorMode::Auto;
     let mut tier_override: Option<CodegenTier> = None;
@@ -146,6 +259,9 @@ fn main() -> ExitCode {
             "--incremental-stats" => inc_stats = true,
             "--bench-edit" => bench_edit = true,
             "--release" => release = true,
+            "--check" => check_only = true,
+            "--locked" => locked = true,
+            "--daemon" => use_daemon = true,
             "-g" | "--debug-info" => debug_info = true,
             "--error-format=json" => error_format = arvel_diag::ErrorFormat::Json,
             "--error-format=human" => error_format = arvel_diag::ErrorFormat::Human,
@@ -179,22 +295,144 @@ fn main() -> ExitCode {
         let _ = rayon::ThreadPoolBuilder::new().num_threads(n).build_global();
     }
 
-    let Some(root) = target else {
-        eprintln!("error: missing target directory or file");
-        return ExitCode::FAILURE;
+    // Handle `arvel fmt [dir-or-file] [--check]`
+    if cmd == "fmt" {
+        let (root, _) = match resolve_target_root(target) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let mut files = Vec::new();
+        collect_arvel_files(&root, &mut files);
+        if files.is_empty() {
+            eprintln!("error: no .arvel.api or .arvel.impl files found under {}", root.display());
+            return ExitCode::FAILURE;
+        }
+        let mut unformatted = 0usize;
+        let mut formatted_count = 0usize;
+        for f in &files {
+            let src = match fs::read_to_string(f) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("error reading {}: {e}", f.display());
+                    return ExitCode::FAILURE;
+                }
+            };
+            let formatted = arvel_fmt::format_source(&src);
+            if formatted != src {
+                if check_only {
+                    unformatted += 1;
+                    eprintln!(
+                        "unformatted: {} ({})",
+                        f.display(),
+                        arvel_fmt::diff_summary(&f.to_string_lossy(), &src, &formatted)
+                    );
+                } else {
+                    if let Err(e) = fs::write(f, &formatted) {
+                        eprintln!("error writing {}: {e}", f.display());
+                        return ExitCode::FAILURE;
+                    }
+                    formatted_count += 1;
+                }
+            }
+        }
+        if check_only {
+            if unformatted > 0 {
+                eprintln!("arvel fmt --check: {unformatted}/{} file(s) need formatting", files.len());
+                return ExitCode::FAILURE;
+            }
+            println!("arvel fmt --check: all {} file(s) formatted cleanly", files.len());
+            return ExitCode::SUCCESS;
+        }
+        println!("arvel fmt: formatted {formatted_count}/{} file(s)", files.len());
+        return ExitCode::SUCCESS;
+    }
+
+    // Handle `arvel doc [dir-or-file] [--out <dir>]` (strictly `.arvel.api`-only per RL-1)
+    if cmd == "doc" {
+        let (root, _) = match resolve_target_root(target) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let out_dir = out_exe.unwrap_or_else(|| {
+            if root.is_dir() {
+                root.join("target").join("doc")
+            } else {
+                PathBuf::from("target").join("doc")
+            }
+        });
+        match arvel_doc::generate_docs(&root, &out_dir) {
+            Ok(report) => {
+                println!(
+                    "arvel doc: generated {} module(s), {} item(s) (impl_files_read={}) -> {}",
+                    report.modules_documented,
+                    report.items_documented,
+                    report.files_read_impl,
+                    report.out_dir.display()
+                );
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+
+    let (root, manifest_opt) = match resolve_target_root(target) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
     };
 
-    let mut paths = Vec::new();
-    collect_arvel_files(&root, &mut paths);
-    if paths.is_empty() {
+    // Fast path: `arvel check --daemon [dir]`
+    if cmd == "check" && use_daemon {
+        return daemon::check_via_daemon(&root);
+    }
+
+    let mut paths_with_pkg: Vec<(PathBuf, String)> = Vec::new();
+    if let Some(manifest_path) = manifest_opt {
+        let ws = match arvel_pkg::resolve_workspace(&manifest_path) {
+            Ok(w) => w,
+            Err(e) => {
+                eprintln!("error resolving workspace: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        if let Err(e) = arvel_pkg::sync_or_verify_lockfile(&ws, locked) {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+        for pkg in &ws.packages {
+            for f in &pkg.source_files {
+                paths_with_pkg.push((f.clone(), pkg.name.clone()));
+            }
+        }
+    } else {
+        let mut paths = Vec::new();
+        collect_arvel_files(&root, &mut paths);
+        for p in paths {
+            let pkg = infer_package_name(&root, &p);
+            paths_with_pkg.push((p, pkg));
+        }
+    }
+
+    if paths_with_pkg.is_empty() {
         eprintln!("error: no .arvel.api or .arvel.impl files found under {}", root.display());
         return ExitCode::FAILURE;
     }
 
     let t_read = Instant::now();
-    let mut loaded: Vec<(FileId, PathBuf, String, FileKind, String)> = Vec::with_capacity(paths.len());
+    let mut loaded: Vec<(FileId, PathBuf, String, FileKind, String)> = Vec::with_capacity(paths_with_pkg.len());
     let mut total_lines = 0usize;
-    for (idx, p) in paths.into_iter().enumerate() {
+    for (idx, (p, pkg)) in paths_with_pkg.into_iter().enumerate() {
         let text = match fs::read_to_string(&p) {
             Ok(s) => s,
             Err(e) => {
@@ -208,7 +446,6 @@ fn main() -> ExitCode {
         } else {
             FileKind::Impl
         };
-        let pkg = infer_package_name(&root, &p);
         loaded.push((FileId::new(idx as u32), p, pkg, kind, text));
     }
     auto_resolve_std_modules(&mut loaded, &mut total_lines);

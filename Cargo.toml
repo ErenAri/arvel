@@ -11,6 +11,10 @@ members = [
     "crates/arvel-abi",
     "crates/arvel-llvm-bridge",
     "crates/arvel-link",
+    "crates/arvel-pkg",
+    "crates/arvel-fmt",
+    "crates/arvel-doc",
+    "crates/arvel-lsp",
     "crates/arvel-cli",
     "crates/arvel-fuzz",
     "bench/synth-100k",
@@ -37,6 +41,9 @@ arvel-air = { path = "crates/arvel-air" }
 arvel-abi = { path = "crates/arvel-abi" }
 arvel-llvm-bridge = { path = "crates/arvel-llvm-bridge" }
 arvel-link = { path = "crates/arvel-link" }
+arvel-pkg = { path = "crates/arvel-pkg" }
+arvel-fmt = { path = "crates/arvel-fmt" }
+arvel-doc = { path = "crates/arvel-doc" }
 
 [profile.release]
 opt-level = 3

@@ -1,0 +1,18 @@
+[package]
+name = "arvel-lsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "arvel-lsp"
+path = "src/main.rs"
+
+[dependencies]
+arvel-base.workspace = true
+arvel-diag.workspace = true
+arvel-syntax.workspace = true
+arvel-query.workspace = true
+arvel-sema.workspace = true
+arvel-fmt.workspace = true
+arvel-doc.workspace = true

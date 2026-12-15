@@ -293,7 +293,12 @@ pub fn run_build_pipeline(
         CodegenTier::Tier1Dev => "dev_tier1",
         CodegenTier::Tier2Release => "rel_tier2",
     };
-    let build_dir = std::env::temp_dir().join(format!("arvel_build_{tier_tag}"));
+    // `ARVEL_BUILD_DIR` isolates concurrent builds (e.g. parallel tests); default keeps the
+    // stable per-tier path that CI scripts consume (`/tmp/arvel_build_dev_tier1/*.ll`).
+    let build_dir = match std::env::var_os("ARVEL_BUILD_DIR") {
+        Some(d) if !d.is_empty() => PathBuf::from(d).join(format!("arvel_build_{tier_tag}")),
+        _ => std::env::temp_dir().join(format!("arvel_build_{tier_tag}")),
+    };
     std::fs::create_dir_all(&build_dir).map_err(|e| format!("mkdir failed: {e}"))?;
 
     let rt_c = find_runtime_c().ok_or_else(|| "could not locate runtime/arvel_rt.c".to_owned())?;

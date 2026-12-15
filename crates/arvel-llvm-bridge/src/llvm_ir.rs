@@ -387,8 +387,53 @@ define internal i64 @rt_arena_insert_ptr(i64 %a, i64 %elem) alwaysinline {
 entry:
   %ap = inttoptr i64 %a to ptr
   %ep = inttoptr i64 %elem to ptr
-  %h = call i64 @arvel_arena_insert(ptr %ap, ptr %ep)
+  %fh_p = getelementptr inbounds i8, ptr %ap, i64 36
+  %fh = load i32, ptr %fh_p, align 4
+  %no_free = icmp eq i32 %fh, -1
+  %len_p = getelementptr inbounds i8, ptr %ap, i64 24
+  %len = load i32, ptr %len_p, align 4
+  %cap_p = getelementptr inbounds i8, ptr %ap, i64 28
+  %cap = load i32, ptr %cap_p, align 4
+  %has_cap = icmp ult i32 %len, %cap
+  %has_ep = icmp ne i64 %elem, 0
+  %ok1 = and i1 %no_free, %has_cap
+  %fast_ok = and i1 %ok1, %has_ep
+  br i1 %fast_ok, label %fast, label %slow
+fast:
+  %nlen = add i32 %len, 1
+  store i32 %nlen, ptr %len_p, align 4
+  %idx64 = zext i32 %len to i64
+  %tag_p = getelementptr inbounds i8, ptr %ap, i64 44
+  %tag8 = load i8, ptr %tag_p, align 1
+  %tag32 = zext i8 %tag8 to i32
+  %tsh = shl i32 %tag32, 24
+  %mval = or i32 %tsh, 1
+  %meta_p = getelementptr inbounds i8, ptr %ap, i64 8
+  %meta_arr = load ptr, ptr %meta_p, align 8
+  %mslot = getelementptr inbounds i32, ptr %meta_arr, i64 %idx64
+  store i32 %mval, ptr %mslot, align 4
+  %fn_p = getelementptr inbounds i8, ptr %ap, i64 16
+  %fn_arr = load ptr, ptr %fn_p, align 8
+  %fnslot = getelementptr inbounds i32, ptr %fn_arr, i64 %idx64
+  store i32 -1, ptr %fnslot, align 4
+  %vals = load ptr, ptr %ap, align 8
+  %esz_p = getelementptr inbounds i8, ptr %ap, i64 32
+  %esz32 = load i32, ptr %esz_p, align 4
+  %esz64 = zext i32 %esz32 to i64
+  %boff = mul i64 %idx64, %esz64
+  %dst = getelementptr inbounds i8, ptr %vals, i64 %boff
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %dst, ptr align 8 %ep, i64 %esz64, i1 false)
+  %lc_p = getelementptr inbounds i8, ptr %ap, i64 40
+  %lc = load i32, ptr %lc_p, align 4
+  %nlc = add i32 %lc, 1
+  store i32 %nlc, ptr %lc_p, align 4
+  %m64 = zext i32 %mval to i64
+  %msh = shl i64 %m64, 32
+  %h = or i64 %msh, %idx64
   ret i64 %h
+slow:
+  %sh = call i64 @arvel_arena_insert(ptr %ap, ptr %ep)
+  ret i64 %sh
 }
 
 define internal i64 @rt_arena_get_ptr(i64 %a, i64 %h) alwaysinline {
@@ -446,6 +491,7 @@ entry:
     writeln!(ir, "declare double @llvm.fma.f64(double, double, double)").unwrap();
     writeln!(ir, "declare double @llvm.minnum.f64(double, double)").unwrap();
     writeln!(ir, "declare double @llvm.maxnum.f64(double, double)").unwrap();
+    writeln!(ir, "declare void @llvm.memcpy.p0.p0.i64(ptr noalias nocapture writeonly, ptr noalias nocapture readonly, i64, i1 immarg)").unwrap();
     if debug_source_file.is_some() {
         writeln!(ir, "declare void @llvm.dbg.declare(metadata, metadata, metadata)").unwrap();
     }

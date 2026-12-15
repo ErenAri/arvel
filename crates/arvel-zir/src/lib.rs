@@ -2,7 +2,7 @@
 //! and comment/whitespace-invariant semantic BLAKE3 hashing (Spec 03 Section 1.4).
 
 use arvel_base::{FileId, NodeId, ZirInstId};
-use arvel_syntax::{Ast, FileKind, NodeTag};
+use arvel_syntax::{Ast, FileKind, NodeTag, TokenTag};
 use rayon::prelude::*;
 use std::io::{self, IoSlice, IoSliceMut, Read, Write};
 use std::mem::size_of;
@@ -408,30 +408,50 @@ pub fn lower_ast_to_zir(ast: &Ast, kind: FileKind, src: &str) -> Zir {
             let itm_s = ast.extra_data[meta_s + 3];
             let itm_l = ast.extra_data[meta_s + 4];
             let items = ast.extra_slice(itm_s, itm_l);
+            // Each item owns a contiguous token range: from the smallest main token in its
+            // AST slice up to (but excluding) the next item's first token. Hashing that token
+            // stream (kind + lexeme) is position-independent: growing or shrinking one body
+            // shifts absolute NodeId/extra indices for later items but leaves their digests
+            // untouched, so exactly one `Body` unit is re-checked per body edit.
+            let mut first_toks: Vec<usize> = Vec::with_capacity(items.len());
+            for (pos, &nid_raw) in items.iter().enumerate() {
+                let start_i = if pos == 0 { 0 } else { items[pos - 1] as usize + 1 };
+                let end_i = (nid_raw as usize + 1).min(ast.node_count());
+                let mut min_tok = ast.main_tokens[nid_raw as usize].index();
+                for k in start_i..end_i {
+                    min_tok = min_tok.min(ast.main_tokens[k].index());
+                }
+                first_toks.push(min_tok);
+            }
+            let tok_count = ast.tokens.tags.len();
             for (pos, &nid_raw) in items.iter().enumerate() {
                 let nid = NodeId::new(nid_raw);
                 let name = ast.token_slice(src, ast.main_tokens[nid.index()]).to_owned();
                 let is_fn_body = ast.tags[nid.index()] == NodeTag::FnDecl;
-                // Hash the contiguous AST/ZIR slice owned by this top-level item
-                let start_i = if pos == 0 { 0 } else { items[pos - 1] as usize + 1 };
-                let end_i = (nid.index() + 1).min(zir.tags.len());
+                let tok_start = if pos == 0 { 0 } else { first_toks[pos] };
+                let tok_end = first_toks.get(pos + 1).copied().unwrap_or(tok_count).max(tok_start);
                 let mut h = blake3::Hasher::new();
-                h.update(b"DECL");
+                h.update(b"DECL2");
                 h.update(name.as_bytes());
-                for k in start_i..end_i {
-                    h.update(&[zir.tags[k] as u8]);
-                    h.update(&zir.data[k].to_le_bytes());
+                for t in tok_start..tok_end {
+                    let tid = arvel_base::TokenId::new(t as u32);
+                    let ttag = ast.tokens.tags[t];
+                    h.update(&[ttag as u8]);
+                    // Keywords/punctuation are fully identified by their tag; their raw slice
+                    // would include trailing whitespace/comments, so only hash lexemes of
+                    // identifiers and literals (comment/whitespace-invariant backdating).
                     if matches!(
-                        ast.tags[k],
-                        NodeTag::IdentExpr
-                            | NodeTag::LitInt
-                            | NodeTag::LitFloat
-                            | NodeTag::LitString
-                            | NodeTag::FieldExpr
+                        ttag,
+                        TokenTag::Ident
+                            | TokenTag::Underscore
+                            | TokenTag::IntLit
+                            | TokenTag::FloatLit
+                            | TokenTag::StringLit
+                            | TokenTag::CharLit
                     ) {
-                        let s = (zir.data[k] & 0xFFFF_FFFF) as u32;
-                        let l = (zir.data[k] >> 32) as u32;
-                        h.update(zir.get_str(s, l).as_bytes());
+                        let lex = ast.token_slice(src, tid);
+                        h.update(&(lex.len() as u32).to_le_bytes());
+                        h.update(lex.as_bytes());
                     }
                 }
                 zir.decl_digests.push(ZirDeclDigest {
