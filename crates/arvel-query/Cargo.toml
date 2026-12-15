@@ -1,0 +1,11 @@
+[package]
+name = "arvel-query"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+arvel-base.workspace = true
+arvel-syntax.workspace = true
+arvel-zir.workspace = true
+blake3.workspace = true
+rustc-hash.workspace = true

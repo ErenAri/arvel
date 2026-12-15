@@ -1,0 +1,33 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/arvel-base",
+    "crates/arvel-syntax",
+    "crates/arvel-zir",
+    "crates/arvel-query",
+    "crates/arvel-sema",
+    "crates/arvel-cli",
+    "bench/synth-100k",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+
+[workspace.dependencies]
+blake3 = "1.5"
+parking_lot = "0.12"
+rayon = "1.10"
+rustc-hash = "2.1"
+
+arvel-base = { path = "crates/arvel-base" }
+arvel-syntax = { path = "crates/arvel-syntax" }
+arvel-zir = { path = "crates/arvel-zir" }
+arvel-query = { path = "crates/arvel-query" }
+arvel-sema = { path = "crates/arvel-sema" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

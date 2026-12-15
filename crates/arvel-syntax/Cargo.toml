@@ -1,0 +1,7 @@
+[package]
+name = "arvel-syntax"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+arvel-base.workspace = true

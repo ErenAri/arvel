@@ -1,0 +1,10 @@
+[package]
+name = "arvel-zir"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+arvel-base.workspace = true
+arvel-syntax.workspace = true
+blake3.workspace = true
+rayon.workspace = true

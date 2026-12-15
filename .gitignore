@@ -1,0 +1,5 @@
+/target
+/bench/synth-100k/out
+*.dwo
+*.o
+*.zir

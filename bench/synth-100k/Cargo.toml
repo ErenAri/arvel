@@ -1,0 +1,10 @@
+[package]
+name = "synth-100k"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "synth-100k"
+path = "src/main.rs"
+
+[dependencies]

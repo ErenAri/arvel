@@ -1,0 +1,16 @@
+[package]
+name = "arvel-cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "arvel"
+path = "src/main.rs"
+
+[dependencies]
+arvel-base.workspace = true
+arvel-syntax.workspace = true
+arvel-zir.workspace = true
+arvel-query.workspace = true
+arvel-sema.workspace = true
+rayon.workspace = true
