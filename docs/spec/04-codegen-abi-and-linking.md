@@ -1,6 +1,6 @@
 # Specification 04: Canonical IR, Centralized ABI Lowering, Dual Back-End, and Linking
 
-> **Status:** V0 Specification
+> **Status:** V0 Specification (`GATE-4`)
 > **Invariant Compliance:** Implements `INV-10`, `INV-11`, `INV-12`, `INV-15`; interoperates with `INV-01`–`INV-03`, `INV-07`–`INV-09`, `INV-13`, `INV-14`.
 > **Prohibition Audit:** Zero violations of `P-01`–`P-15` (specifically enforces `P-12`, `P-13`, `P-14`).
 
@@ -14,7 +14,7 @@ Before LLVM IR emission, every `AirBody` lowers to a verified **Canonical IR (`C
 
 | `CanonIr` Op | Surface Syntax | Semantics | Emitted LLVM IR |
 |---|---|---|---|
-| `add.wrap` / `sub.wrap` / `mul.wrap` | `+%`, `-%`, `*%` | Two's-complement modulo $2^W$ | `add`/`sub`/`mul` (**NEVER** `nsw`/`nuw`) |
+| `add.wrap` / `sub.wrap` / `mul.wrap` | `+%`, `-%`, `*%` | Two's-complement modulo `2^W` | `add`/`sub`/`mul` (**NEVER** `nsw`/`nuw`) |
 | `add.trap` / `sub.trap` / `mul.trap` | `+`, `-`, `*` | Deterministic trap on overflow | `@llvm.{s,u}{add,sub,mul}.with.overflow.iN` + cold branch to `@arvel_trap_overflow` |
 | `add.sat` / `sub.sat` / `mul.sat` | `+|`, `-|`, `*|`, | Clamp to `[MIN, MAX]` | `@llvm.{s,u}{add,sub}.sat.iN`; `mul.sat` via widened overflow check + `select` clamp |
 | `div.trap` / `rem.trap` | `/`, `%` | Trap on `rhs == 0` or signed `INT_MIN / -1` | Explicit guard branches to `@arvel_trap_div_zero` / `@arvel_trap_overflow`, then `{s,u}{div,rem}` |
@@ -33,7 +33,7 @@ LLVM `nsw` / `nuw` flags are **FORBIDDEN** by default and may **ONLY** be emitte
 - **Zero Fast-Math Flags:** Emitted LLVM FP instructions (`fadd`, `fsub`, `fmul`, `fdiv`, `frem`, `fcmp`) **NEVER** carry `fast`, `nnan`, `ninf`, `nsz`, `arcp`, `contract`, or `reassoc`.
 - **No Implicit Contraction:** `a * b + c` always lowers to separate `fmul` + `fadd` (`fp-contract=off`). Fused multiply-add is strictly explicit: `fma(a, b, c)` -> `@llvm.fma.f32` / `@llvm.fma.f64`.
 - **IEEE 754-2018 `min`/`max`:** `min`/`max` lower to `@llvm.minimum.fN` / `@llvm.maximum.fN` (propagating NaN, ordering `-0.0 < +0.0`); `min_num`/`max_num` lower to `@llvm.minnum.fN` / `@llvm.maxnum.fN`.
-- **Explicit NaN Canonicalization:** Hardware quiet-NaN payloads are preserved in hot arithmetic (0% overhead). At bit-observing boundaries (`to_bits_canonical()`, `@derive(Hash)` on floats, and differential CI mode), `CanonIr` emits `canon.nan(x)`:
+- **Explicit NaN Canonicalization:** Hardware quiet-NaN payloads are preserved in hot arithmetic (0% overhead). At bit-observing boundaries (`to_bits_canonical()`, `@derive(Hash)` on floats, and differential CI mode), `CanonIr` emits `canon.nan(x)` (`f32` canonical qNaN = `0x7FC0_0000`, `f64` canonical qNaN = `0x7FF8_0000_0000_0000`):
   ```llvm
   %is_nan = fcmp uno float %x, %x
   %res    = select i1 %is_nan, float 0x7FF8000000000000, float %x
@@ -71,9 +71,9 @@ Large aggregates are **never** passed or returned as raw LLVM struct values (pre
 
 ### 2.4 Zero-Boilerplate C / C++ FFI
 Because `arvel_abi::legalize` implements exact SysV/Win64/AAPCS64 C ABI classification, `@stable_abi` MVS structs cross `extern "C"` boundaries directly with zero wrapper shims:
-- `inout T` $\leftrightarrow$ `T* restrict`
-- `let T` (large) $\leftrightarrow$ `const T* restrict`
-- `sink T` (or small `Copy` `let T`) $\leftrightarrow$ by-value `T`
+- `inout T` `<->` `T* restrict`
+- `let T` (large) `<->` `const T* restrict`
+- `sink T` (or small `Copy` `let T`) `<->` by-value `T`
 
 ---
 
@@ -150,6 +150,6 @@ Every compiler PR touching `AirBody`, `CanonIr`, `arvel_abi`, or codegen MUST pa
    - Generates well-typed Arvel programs exercising `add.wrap`/`trap`/`sat`, `div.trap`, `shl.mask`, strict IEEE-754 + `fma` + `canon.nan`, `Arena`/`Handle` + `freeze`, `match`, and `@specialize` vs. polymorphic generics.
    - Runs every generated program under Tier-1 and Tier-2 and asserts **bit-for-bit identical stdout, memory checksum, exit code, and trap code** (`@arvel_trap_*`). Any mismatch fails CI as a P0 regression.
 3. **Weak-Memory-Model Concurrency Gate (Forced Tier-2 `-O3` + ARM64):**
-   - Stress-tests `Shared[T]` BRC handoff, `task.scope` join visibility, `CancelToken`, and `freeze` concurrent reads **forced onto Tier-2 `-O3`** on both **x86-64 (TSO)** and **ARM64 (weakly ordered)** hardware/runners (plus ThreadSanitizer). Prevents missing `Acquire`/`Release` fences from hiding behind Tier-1's unoptimized instruction ordering.
+   - In V0, stress-tests `CanonIr` atomic primitives (`atomic.load`/`store`/`rmw`/`cmpxchg`/`fence`) **forced onto Tier-2 `-O3`** on both **x86-64 (TSO)** and **ARM64 (weakly ordered)** runners (plus ThreadSanitizer). In V1+, extends to `Shared[T]` BRC handoff, `task.scope` join visibility, `CancelToken`, and `freeze` concurrent reads. Prevents missing `Acquire`/`Release` fences from hiding behind Tier-1's unoptimized instruction ordering.
 4. **Bounded Alive2 Formal Verification on Custom IR Passes:**
    - Runs **Alive2** on bounded bitwidths (`i8`, `i16`, `i32`) over every custom `CanonIr` -> LLVM optimization/lowering rule (`add.trap` range-proven `nsw`/`nuw`, `PinnedHandle` check elision, `freeze` `!invariant.load` tagging) to mathematically prove zero introduced `poison`/`undef` and exact semantic refinement.

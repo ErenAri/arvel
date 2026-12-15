@@ -1,6 +1,6 @@
 # Specification 03: Data-Oriented Compiler IR, Incremental Query Engine, SSA, and Hybrid Generics
 
-> **Status:** V0 Specification
+> **Status:** V0 Specification (`GATE-3`)
 > **Invariant Compliance:** Implements `INV-06`, `INV-07`, `INV-08`, `INV-09`; interoperates with `INV-01`–`INV-05`, `INV-10`–`INV-12`.
 > **Prohibition Audit:** Zero violations of `P-01`–`P-15` (specifically enforces `P-08`, `P-10`, `P-11`).
 
@@ -31,7 +31,7 @@ const ERROR: u32 = 0xFFFF_FFFE; // Poison index for non-cascading error recovery
 Built-in primitives (`unit`, `bool`, `i8`..`i64`, `u8`..`u64`, `isize`, `usize`, `f32`, `f64`, `char`, `str`, `never`) occupy fixed pre-interned indices `0..31` in Shard `0`, enabling `O(1)` primitive checks (`id < 32`) with zero memory loads.
 
 ### 1.2 (a) SoA Parse Tree / AST (`MultiArrayList` Layout)
-Per source file, allocated from a single arena slab and freed in $O(1)$:
+Per source file, allocated from a single arena slab and freed in `O(1)`:
 
 ```text
 struct TokenList {              // Exact: 5 bytes / token
@@ -85,7 +85,7 @@ struct InternPool {
 4. **Order-Independent Reproducibility:** Because concurrent workers may assign different `slot_idx` values across runs, **no `BLAKE3` cache hash or `ModuleApiHash` ever hashes a raw `InternId` integer**. Hashes always combine structural tags and canonical `blake3_lo`/full-`BLAKE3` digests.
 
 ### 1.4 (c) Untyped Per-File IR (`Zir` — Zero-Copy `readv`/`writev`)
-Lowered per `.api`/`.impl` file in parallel directly from `Ast` (no cross-module type lookup):
+Lowered per `.arvel.api`/`.arvel.impl` file in parallel directly from `Ast` (no cross-module type lookup):
 
 ```text
 struct ZirHeader {              // Exact: 64 bytes (8-byte aligned POD)
@@ -139,31 +139,34 @@ struct AirBody {                // Exact: 16 bytes / instruction (4 insts / 64 B
 
 ### 2.1 Strict Dependency DAG (`Body` Leaf Partition)
 ```text
-                  +--------------------+     +--------------------+
-                  | SourceFile(.api)   |     | SourceFile(.impl)  |
-                  +---------+----------+     +---------+----------+
-                            |                          |
-                     ParseAst / LowerZir        ParseAst / LowerZir
-                            |                          |
-            +---------------+---------------+          |
-            v               v               v          |
-      +-----------+   +-----------+   +-----------+    |
-      |   Type    |<->|   Value   |<->|  Layout   |    |  <-- .api units ONLY
-      +-----+-----+   +-----+-----+   +-----+-----+    |      (DAG; cycles rejected)
-            |               |               |          |
-            +---------------+---------------+          |
-                            |  (ModuleApiHash)         |
-                            v                          v
-                  +----------------------------------------+
-                  |        Body(FnId)  [STRICT LEAF]       |  <-- ZERO outgoing edges
-                  +-------------------+--------------------+      to any Type/Layout/
-                                      |                           Value/Body unit!
-                                      v
-                  +----------------------------------------+
-                  |   Codegen(FnId, SpecificId?) -> .o     |
-                  +----------------------------------------+
+                  +-----------------------+     +------------------------+
+                  | SourceFile(.arvel.api)|     | SourceFile(.arvel.impl)|
+                  +-----------+-----------+     +-----------+------------+
+                              |                             |
+                       ParseAst / LowerZir           ParseAst / LowerZir
+                              |                             |
+            +-----------------+-----------------+           |
+            v                 v                 v           |
+      +-----------+     +-----------+     +-----------+     |
+      |   Type    |<--->|   Value   |<--->|  Layout   |     | <-- .arvel.api units ONLY
+      +-----+-----+     +-----+-----+     +-----+-----+     |     (DAG; cycles rejected)
+            |                 |                 |           |
+            +-----------------+-----------------+           |
+                              |  (ModuleApiHash;            |
+                              |   SpecBodyHash isolated     |
+                              |   for Release @specialize)  |
+                              v                             v
+                  +-------------------------------------------+
+                  |         Body(FnId)  [STRICT LEAF]         | <-- ZERO outgoing edges
+                  +---------------------+---------------------+     to any Type/Layout/
+                                        |                           Value/Body unit!
+                                        v
+                  +-------------------------------------------+
+                  |    Codegen(FnId, SpecificId?) -> .o       |
+                  +-------------------------------------------+
 ```
 - **Hard Invariant Enforcement (`INV-06`):** The query engine maintains a thread-local `QueryKind` stack. Calling `query(Body(fn_id))` while any frame on the stack is `Type`, `Layout`, `Value`, or `Body` triggers an immediate internal compiler panic (`ICE: Body-leaf invariant violated`).
+- **Isolated `SpecBodyHash(FnId)`:** Per locked [Spec 01 Section 3.2](file:///c:/projects/arvel/docs/spec/01-grammar-and-modules.md), opt-in `@specialize` bodies placed in `.arvel.api` are hashed separately into `SpecBodyHash(FnId)` (excluded from `ModuleApiHash`) and queried ONLY by Release-mode specialization codegen units.
 
 ### 2.2 Salsa Red-Green + Cloud Shake Constructive Traces (Long-Lived Daemon `arveld`)
 
@@ -174,7 +177,7 @@ struct MemoCell<V> {
     value_blake3: [u8; 32],         // Canonical structural hash (for backdating & traces)
     changed_at:   Revision,         // Last revision where value_blake3 actually changed
     verified_at:  Revision,         // Last revision where deps were confirmed clean
-    durability:   Durability,       // Low (.impl) | Medium (workspace .api) | High (stdlib/deps)
+    durability:   Durability,       // Low (.arvel.impl) | Medium (workspace .arvel.api) | High (stdlib/deps)
     deps:         SmallVec<[DepEdge; 8]>, // Ordered (QueryKey, observed_blake3)
 }
 ```
@@ -214,10 +217,10 @@ struct MemoCell<V> {
 
 | Edit Scenario | Re-Executed Queries | Backdated (Early Cutoff) | Downstream Modules Invalidated |
 |---|---|---|---|
-| **1. Comment / whitespace edit in `foo.impl`** | `ParseAst(foo.impl)`, `LowerZir(foo.impl)` | `LowerZir(foo.impl)` (semantic `Zir` hash excludes comments/spans) | **0** (`0` `Body`, `0` `Codegen`, `0` Link) |
-| **2. Function body edit (`fn bar` in `foo.impl`)** | `ParseAst(foo.impl)`, `LowerZir(foo.impl)`, `Body(foo::bar)`, `Codegen(foo::bar)`, component relink | All sibling `Zir` decl ranges in `foo.impl`; `ModuleApiHash(foo)` never touched | **0** (`0` `.api`, `0` sibling `Body`, `0` downstream callers) |
-| **3. Adding `pub fn helper(...)` to `struct S` in `foo.api`** | `ParseAst(foo.api)`, `LowerZir(foo.api)`, `Type(S::helper)`, `ModuleApiHash(foo)` | `Layout(S)` unchanged; downstream `Body`s that resolve `S` methods re-verify name lookup and backdate if no name collision | **0** `Layout` invalidations; **0** downstream `Codegen` |
-| **4. Changing field `x: i32` -> `x: i64` in `pub struct S` (`foo.api`)** | `Layout(S)`, `Type(S.x)`, `ModuleApiHash(foo)`, plus **only** downstream `Layout(T)` embedding `S` by value & `Body`/`Codegen` reading `s.x` or passing `S` by value | `Layout(Handle[S])` (always 8 B) & `Layout(Arena[S])` (always pointer-sized SoA header) **backdate**! Unrelated modules untouched. | Strictly $O(\text{direct value-consumers of } S)$; **0** for `Handle[S]` consumers & unrelated modules |
+| **1. Comment / whitespace edit in `foo.arvel.impl`** | `ParseAst(foo.arvel.impl)`, `LowerZir(foo.arvel.impl)` | `LowerZir(foo.arvel.impl)` (semantic `Zir` hash excludes comments/spans) | **0** (`0` `Body`, `0` `Codegen`, `0` Link) |
+| **2. Function body edit (`fn bar` in `foo.arvel.impl`)** | `ParseAst(foo.arvel.impl)`, `LowerZir(foo.arvel.impl)`, `Body(foo::bar)`, `Codegen(foo::bar)`, component relink | All sibling `Zir` decl ranges in `foo.arvel.impl`; `ModuleApiHash(foo)` never touched | **0** in both Debug & Release (`0` `.arvel.api`, `0` sibling `Body`, `0` downstream callers) |
+| **3. Adding `pub fn helper(...)` to `struct S` in `foo.arvel.api`** | `ParseAst(foo.arvel.api)`, `LowerZir(foo.arvel.api)`, `Type(S::helper)`, `ModuleApiHash(foo)` | `Layout(S)` unchanged; downstream `Body`s that resolve `S` methods re-verify name lookup and backdate if no name collision | **0** `Layout` invalidations; **0** downstream `Codegen` |
+| **4. Changing field `x: i32` -> `x: i64` in `pub struct S` (`foo.arvel.api`)** | `Layout(S)`, `Type(S.x)`, `ModuleApiHash(foo)`, plus **only** downstream `Layout(T)` embedding `S` by value & `Body`/`Codegen` reading `s.x` or passing `S` by value | `Layout(Handle[S])` (always 8 B) & `Layout(Arena[S])` (always pointer-sized SoA header) **backdate**! Unrelated modules untouched. | Strictly `O(direct value-consumers of S)`; **0** for `Handle[S]` consumers & unrelated modules |
 
 ---
 
@@ -325,7 +328,7 @@ struct ValueWitness {               // 40 bytes static rodata per concrete TypeI
 struct InterfaceWitness_<Iface> {
     vwt:         *const ValueWitness,
     super_iwts:  [*const u8; N_SUPER],
-    methods:     [*const u8; N_METHODS], // Canonical .api declaration order
+    methods:     [*const u8; N_METHODS], // Canonical .arvel.api declaration order
 }
 ```
 
@@ -351,6 +354,9 @@ fn sort__poly(
 Release builds default to `fn__poly` and specialize **ONLY**:
 1. Functions/call sites annotated `@specialize` (V0), OR
 2. PGO-identified hot `(FnId, ConcreteTypeArgs)` edges (V1).
+
+**Cross-Module `.arvel.api` Firewall (`INV-05`, `INV-09`):**
+Cross-module specialization reads generic bodies **exclusively** from opt-in `@specialize` kernels declared inside `.arvel.api` (keyed by isolated `SpecBodyHash(FnId)`). Downstream modules **NEVER** read `.arvel.impl` files even in Release builds; `@specialize` generics whose bodies remain in `.arvel.impl` specialize only for same-module call sites.
 
 #### Lightweight Specialization Overlay (`SpecificEntry` — 120 Bytes)
 Instead of cloning the generic function's AST/SemIR/AIR per instantiation, Arvel allocates a **120-byte `SpecificEntry`** referencing the single shared `AirBody`:
