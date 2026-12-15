@@ -418,8 +418,8 @@ pub fn lower_ast_to_zir(ast: &Ast, kind: FileKind, src: &str) -> Zir {
                 let start_i = if pos == 0 { 0 } else { items[pos - 1] as usize + 1 };
                 let end_i = (nid_raw as usize + 1).min(ast.node_count());
                 let mut min_tok = ast.main_tokens[nid_raw as usize].index();
-                for k in start_i..end_i {
-                    min_tok = min_tok.min(ast.main_tokens[k].index());
+                for mt in &ast.main_tokens[start_i.min(end_i)..end_i] {
+                    min_tok = min_tok.min(mt.index());
                 }
                 first_toks.push(min_tok);
             }
