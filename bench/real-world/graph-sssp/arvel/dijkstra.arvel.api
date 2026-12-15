@@ -1,0 +1,21 @@
+api module graph_sssp::dijkstra;
+
+// Weighted Directed Graph SSSP (Dijkstra) across TWO Generational Arenas:
+//   nodes: Arena[Node] (word 0 = node_id, word 1 = first_edge_handle, word 2 = 0, word 3 = 0)
+//   edges: Arena[Edge] (word 0 = to_node_id, word 1 = weight, word 2 = next_edge_handle, word 3 = 0)
+// Uses multi-arena `freeze (nodes as ro_n, edges as ro_e)` with branded `PinnedHandle`s
+// and `@specialize` binary min-heap comparator (`INV-09`).
+
+pub const NUM_NODES: i64 = 16384;
+pub const EDGES_PER_NODE: i64 = 8;
+pub const INF_DIST: i64 = 1000000000000;
+
+@specialize
+pub fn cmp_key_lt[T](let a: i64, let b: i64) -> i64 {
+    if a < b { 1 } else { 0 }
+}
+
+pub fn heap_push(let h_dist: i64, let h_node: i64, let dist: i64, let node: i64) -> i64;
+pub fn heap_pop_node(let h_dist: i64, let h_node: i64, let out_dist: i64) -> i64;
+pub fn run_dijkstra_frozen(let nodes: i64, let edges: i64, let node_handles: i64, let n: i64) -> i64;
+pub fn main() -> i64;

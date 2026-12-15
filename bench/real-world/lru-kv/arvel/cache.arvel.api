@@ -1,0 +1,15 @@
+api module lru_kv::cache;
+
+// High-Throughput O(1) LRU Key-Value Engine in Generational Arena[Entry]
+// Entry layout (32 bytes = 4 x i64):
+//   word 0: key (1..N)
+//   word 1: value
+//   word 2: prev Handle[Entry] (0 = head)
+//   word 3: next Handle[Entry] (0 = tail)
+// Meta buffer `meta` (4 words): [head_h, tail_h, size, cap]
+
+pub fn lru_unlink(let arena: i64, let meta: i64, let h: i64) -> i64;
+pub fn lru_push_front(let arena: i64, let meta: i64, let h: i64) -> i64;
+pub fn lru_get(let arena: i64, let ht_keys: i64, let ht_vals: i64, let mask: i64, let meta: i64, let key: i64) -> i64;
+pub fn lru_put(let arena: i64, let ht_keys: i64, let ht_vals: i64, let mask: i64, let meta: i64, let key: i64, let val: i64) -> i64;
+pub fn main() -> i64;

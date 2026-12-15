@@ -28,6 +28,8 @@ pub struct BraunBuilder {
     /// Named local variable table
     var_names: FxHashMap<String, VarId>,
     next_var: VarId,
+    /// Loop context stack for `break` / `continue`: `(header_block, exit_block)`
+    loop_stack: Vec<(BlockId, BlockId)>,
 }
 
 impl BraunBuilder {
@@ -41,6 +43,7 @@ impl BraunBuilder {
             replaced_by: FxHashMap::default(),
             var_names: FxHashMap::default(),
             next_var: 0,
+            loop_stack: Vec::new(),
         }
     }
 
@@ -124,6 +127,12 @@ impl BraunBuilder {
         }
         self.body.lhs[phi.index()] = start;
         self.body.rhs[phi.index()] = ops.len() as u32;
+        if let Some(&(_, first_v)) = ops.first() {
+            let fv = self.resolve(first_v);
+            if self.body.types[fv.index()] == prim::BOOL {
+                self.body.types[phi.index()] = prim::BOOL;
+            }
+        }
         self.phi_operands.insert(phi, ops);
         self.try_remove_trivial_phi(phi)
     }
@@ -382,6 +391,21 @@ pub fn lower_fn_body_to_air(
             b.emit_ret(last);
         }
     }
+    // Guarantee every CFG block (e.g. post-break/post-return merge blocks) has a deterministic terminator (zero undef)
+    let nblocks = b.body.cfg_blocks.len();
+    for bi in 0..nblocks {
+        if !b.body.cfg_blocks[bi].terminated {
+            b.body.push_inst(
+                AirOp::UnreachableTrap,
+                0,
+                prim::UNIT,
+                0,
+                0,
+                BlockId(bi as u16),
+            );
+            b.body.cfg_blocks[bi].terminated = true;
+        }
+    }
     b.finalize_replacements();
     b.body
 }
@@ -469,7 +493,9 @@ fn lower_stmt(b: &mut BraunBuilder, ast: &Ast, src: &str, stmt: NodeId) -> InstI
 
             b.seal_block(loop_body);
             b.cur_block = loop_body;
+            b.loop_stack.push((header, exit));
             let _ = lower_block(b, ast, src, body_node);
+            b.loop_stack.pop();
             b.emit_br(header);
 
             // Now all predecessors of `header` and `exit` are known -> seal both!
@@ -477,6 +503,33 @@ fn lower_stmt(b: &mut BraunBuilder, ast: &Ast, src: &str, stmt: NodeId) -> InstI
             b.seal_block(exit);
             b.cur_block = exit;
             b.body.push_int_const(0, prim::UNIT, exit)
+        }
+        NodeTag::LoopStmt => {
+            let body_node = NodeId::new(ast.lhs[idx]);
+            let header = b.body.new_block();
+            let exit = b.body.new_block();
+            b.emit_br(header);
+            b.cur_block = header;
+            b.loop_stack.push((header, exit));
+            let _ = lower_block(b, ast, src, body_node);
+            b.loop_stack.pop();
+            b.emit_br(header);
+            b.seal_block(header);
+            b.seal_block(exit);
+            b.cur_block = exit;
+            b.body.push_int_const(0, prim::UNIT, exit)
+        }
+        NodeTag::BreakStmt => {
+            if let Some(&(_, exit)) = b.loop_stack.last() {
+                b.emit_br(exit);
+            }
+            InstId::new(0)
+        }
+        NodeTag::ContinueStmt => {
+            if let Some(&(header, _)) = b.loop_stack.last() {
+                b.emit_br(header);
+            }
+            InstId::new(0)
         }
         NodeTag::BlockExprStmt | NodeTag::ExprStmt => {
             lower_expr(b, ast, src, NodeId::new(ast.lhs[idx]))
@@ -521,34 +574,148 @@ fn lower_expr(b: &mut BraunBuilder, ast: &Ast, src: &str, expr: NodeId) -> InstI
             if tok == TokenTag::Minus {
                 let zero = b.body.push_int_const(0, prim::I64, b.cur_block);
                 b.emit_binop(AirOp::Sub, air_flags::ARITH_TRAP, zero, inner)
+            } else if tok == TokenTag::Bang {
+                let f = b.body.push_bool_const(false, b.cur_block);
+                b.emit_binop(AirOp::CmpEq, 0, inner, f)
             } else {
                 inner
             }
         }
         NodeTag::BinaryExpr => {
+            let tok = ast.tokens.tags[ast.main_tokens[idx].index()];
+            if tok == TokenTag::AmpAmp || tok == TokenTag::PipePipe {
+                // Short-circuit logical && / ||
+                let l = lower_expr(b, ast, src, NodeId::new(ast.lhs[idx]));
+                let rhs_blk = b.body.new_block();
+                let merge_blk = b.body.new_block();
+                let res_var = b.intern_var("__log_res");
+                b.write_variable(res_var, b.cur_block, l);
+                if tok == TokenTag::AmpAmp {
+                    b.emit_cond_br(l, rhs_blk, merge_blk);
+                } else {
+                    b.emit_cond_br(l, merge_blk, rhs_blk);
+                }
+                b.seal_block(rhs_blk);
+                b.cur_block = rhs_blk;
+                let r = lower_expr(b, ast, src, NodeId::new(ast.rhs[idx]));
+                b.write_variable(res_var, b.cur_block, r);
+                b.emit_br(merge_blk);
+                b.seal_block(merge_blk);
+                b.cur_block = merge_blk;
+                return b.read_variable(res_var, merge_blk);
+            }
             let l = lower_expr(b, ast, src, NodeId::new(ast.lhs[idx]));
             let r = lower_expr(b, ast, src, NodeId::new(ast.rhs[idx]));
-            let tok = ast.tokens.tags[ast.main_tokens[idx].index()];
-            let op = match tok {
-                TokenTag::Plus => AirOp::Add,
-                TokenTag::Minus => AirOp::Sub,
-                TokenTag::Star => AirOp::Mul,
-                TokenTag::Slash => AirOp::Div,
-                TokenTag::Percent => AirOp::Rem,
-                TokenTag::Amp => AirOp::BitAnd,
-                TokenTag::Pipe => AirOp::BitOr,
-                TokenTag::Caret => AirOp::BitXor,
-                TokenTag::Shl => AirOp::Shl,
-                TokenTag::Shr => AirOp::Shr,
-                TokenTag::EqEq => AirOp::CmpEq,
-                TokenTag::BangEq => AirOp::CmpNe,
-                TokenTag::Lt => AirOp::CmpLt,
-                TokenTag::LtEq => AirOp::CmpLe,
-                TokenTag::Gt => AirOp::CmpGt,
-                TokenTag::GtEq => AirOp::CmpGe,
-                _ => AirOp::Add,
+            let (op, fl) = match tok {
+                TokenTag::Plus => (AirOp::Add, air_flags::ARITH_TRAP),
+                TokenTag::Minus => (AirOp::Sub, air_flags::ARITH_TRAP),
+                TokenTag::Star => (AirOp::Mul, air_flags::ARITH_TRAP),
+                TokenTag::PlusPct => (AirOp::Add, air_flags::ARITH_WRAP),
+                TokenTag::MinusPct => (AirOp::Sub, air_flags::ARITH_WRAP),
+                TokenTag::StarPct => (AirOp::Mul, air_flags::ARITH_WRAP),
+                TokenTag::PlusPipe => (AirOp::Add, air_flags::ARITH_SAT),
+                TokenTag::MinusPipe => (AirOp::Sub, air_flags::ARITH_SAT),
+                TokenTag::StarPipe => (AirOp::Mul, air_flags::ARITH_SAT),
+                TokenTag::Slash => (AirOp::Div, air_flags::ARITH_TRAP),
+                TokenTag::Percent => (AirOp::Rem, air_flags::ARITH_TRAP),
+                TokenTag::Amp => (AirOp::BitAnd, 0),
+                TokenTag::Pipe => (AirOp::BitOr, 0),
+                TokenTag::Caret => (AirOp::BitXor, 0),
+                TokenTag::Shl => (AirOp::Shl, 0),
+                TokenTag::Shr => (AirOp::Shr, 0),
+                TokenTag::EqEq => (AirOp::CmpEq, 0),
+                TokenTag::BangEq => (AirOp::CmpNe, 0),
+                TokenTag::Lt => (AirOp::CmpLt, 0),
+                TokenTag::LtEq => (AirOp::CmpLe, 0),
+                TokenTag::Gt => (AirOp::CmpGt, 0),
+                TokenTag::GtEq => (AirOp::CmpGe, 0),
+                _ => (AirOp::Add, air_flags::ARITH_TRAP),
             };
-            b.emit_binop(op, air_flags::ARITH_TRAP, l, r)
+            b.emit_binop(op, fl, l, r)
+        }
+        NodeTag::CastExpr => lower_expr(b, ast, src, NodeId::new(ast.lhs[idx])),
+        NodeTag::FreezeExpr => {
+            let ms = ast.lhs[idx] as usize;
+            let binds: Vec<u32> = ast
+                .extra_slice(ast.extra_data[ms], ast.extra_data[ms + 1])
+                .to_vec();
+            let body_n = NodeId::new(ast.extra_data[ms + 2]);
+            for braw in binds {
+                let bn = NodeId::new(braw);
+                let place_node = NodeId::new(ast.lhs[bn.index()]);
+                let alias_tok = arvel_base::TokenId::new(ast.rhs[bn.index()]);
+                let seg_toks = ast.extra_slice(ast.lhs[place_node.index()], ast.rhs[place_node.index()]);
+                if !seg_toks.is_empty() {
+                    let root_name = ast.token_slice(src, arvel_base::TokenId::new(seg_toks[0]));
+                    let root_var = b.intern_var(root_name);
+                    let root_val = b.read_variable(root_var, b.cur_block);
+                    let alias_name = if alias_tok.is_valid() {
+                        ast.token_slice(src, alias_tok)
+                    } else {
+                        root_name
+                    };
+                    let alias_var = b.intern_var(alias_name);
+                    b.write_variable(alias_var, b.cur_block, root_val);
+                }
+            }
+            lower_block(b, ast, src, body_n)
+        }
+        NodeTag::MatchExpr => {
+            let ms = ast.lhs[idx] as usize;
+            let scrut = lower_expr(b, ast, src, NodeId::new(ast.extra_data[ms]));
+            let arms: Vec<u32> = ast
+                .extra_slice(ast.extra_data[ms + 1], ast.extra_data[ms + 2])
+                .to_vec();
+            if arms.is_empty() {
+                return b.body.push_int_const(0, prim::I64, b.cur_block);
+            }
+            let merge_blk = b.body.new_block();
+            let res_var = b.intern_var("__match_res");
+            for (ai, araw) in arms.iter().enumerate() {
+                let an = NodeId::new(*araw);
+                let ams = ast.lhs[an.index()] as usize;
+                let pat = NodeId::new(ast.extra_data[ams]);
+                let arm_body = NodeId::new(ast.extra_data[ams + 2]);
+                let is_last = ai + 1 == arms.len();
+                let is_wild = matches!(
+                    ast.tags[pat.index()],
+                    NodeTag::PatWildcard | NodeTag::PatIdent
+                );
+                if is_wild || is_last {
+                    if ast.tags[pat.index()] == NodeTag::PatIdent {
+                        let pname = ast.token_slice(src, ast.main_tokens[pat.index()]);
+                        let pv = b.intern_var(pname);
+                        b.write_variable(pv, b.cur_block, scrut);
+                    }
+                    let v = lower_expr(b, ast, src, arm_body);
+                    b.write_variable(res_var, b.cur_block, v);
+                    b.emit_br(merge_blk);
+                    break;
+                } else if ast.tags[pat.index()] == NodeTag::PatLit {
+                    let txt = ast.token_slice(src, ast.main_tokens[pat.index()]).replace('_', "");
+                    let pv_int = txt.parse::<i64>().unwrap_or(0);
+                    let c = b.body.push_int_const(pv_int, prim::I64, b.cur_block);
+                    let cmp = b.emit_binop(AirOp::CmpEq, 0, scrut, c);
+                    let hit_blk = b.body.new_block();
+                    let next_blk = b.body.new_block();
+                    b.emit_cond_br(cmp, hit_blk, next_blk);
+                    b.seal_block(hit_blk);
+                    b.cur_block = hit_blk;
+                    let v = lower_expr(b, ast, src, arm_body);
+                    b.write_variable(res_var, b.cur_block, v);
+                    b.emit_br(merge_blk);
+                    b.seal_block(next_blk);
+                    b.cur_block = next_blk;
+                } else {
+                    let v = lower_expr(b, ast, src, arm_body);
+                    b.write_variable(res_var, b.cur_block, v);
+                    b.emit_br(merge_blk);
+                    break;
+                }
+            }
+            b.seal_block(merge_blk);
+            b.cur_block = merge_blk;
+            b.read_variable(res_var, merge_blk)
         }
         NodeTag::IfExpr => {
             let ms = ast.lhs[idx] as usize;

@@ -11,6 +11,7 @@ members = [
     "crates/arvel-llvm-bridge",
     "crates/arvel-link",
     "crates/arvel-cli",
+    "crates/arvel-fuzz",
     "bench/synth-100k",
 ]
 

@@ -187,7 +187,100 @@ const void* arvel_arena_get_pinned(const ArvelArena* arena, ArvelPinnedHandle ph
     return arena->values + (size_t)ph * (size_t)arena->elem_size;
 }
 
-/* ---- Minimal Native Verification I/O ---- */
+ArvelHandle arvel_arena_insert_words(ArvelArena* arena, int64_t w0, int64_t w1, int64_t w2, int64_t w3) {
+    int64_t tmp[4] = { w0, w1, w2, w3 };
+    return arvel_arena_insert(arena, tmp);
+}
+
+int64_t arvel_arena_get_word(ArvelArena* arena, ArvelHandle h, uint32_t word_idx) {
+    const int64_t* p = (const int64_t*)arvel_arena_get_checked(arena, h);
+    return p[word_idx];
+}
+
+void arvel_arena_set_word(ArvelArena* arena, ArvelHandle h, uint32_t word_idx, int64_t val) {
+    int64_t* p = (int64_t*)arvel_arena_get_checked(arena, h);
+    p[word_idx] = val;
+}
+
+int64_t arvel_arena_get_pinned_word(const ArvelArena* arena, ArvelPinnedHandle ph, uint32_t word_idx) {
+    const int64_t* p = (const int64_t*)arvel_arena_get_pinned(arena, ph);
+    return p[word_idx];
+}
+
+bool arvel_arena_swap_words_2(ArvelArena* arena, ArvelHandle h1, ArvelHandle h2,
+                              uint32_t w1_idx, int64_t new_w1,
+                              uint32_t w2_idx, int64_t new_w2) {
+    void* p1 = NULL;
+    void* p2 = NULL;
+    if (!arvel_arena_try_get2(arena, h1, h2, &p1, &p2)) {
+        return false;
+    }
+    ((int64_t*)p1)[w1_idx] = new_w1;
+    ((int64_t*)p2)[w2_idx] = new_w2;
+    return true;
+}
+
+/* ---- Minimal Bounds-Checked Dynamic Buffer (ArvelBuf) ---- */
+
+static void buf_grow(ArvelBuf* buf, uint64_t min_cap) {
+    uint64_t new_cap = buf->cap ? buf->cap * 2ULL : 16ULL;
+    while (new_cap < min_cap) new_cap *= 2ULL;
+    int64_t* nd = (int64_t*)realloc(buf->data, (size_t)new_cap * sizeof(int64_t));
+    if (!nd) {
+        fputs("ARVEL_TRAP:OOM\n", stderr);
+        exit(105);
+    }
+    buf->data = nd;
+    buf->cap = new_cap;
+}
+
+ArvelBuf* arvel_buf_new(uint64_t initial_cap) {
+    ArvelBuf* b = (ArvelBuf*)calloc(1, sizeof(ArvelBuf));
+    if (!b) { fputs("ARVEL_TRAP:OOM\n", stderr); exit(105); }
+    if (initial_cap > 0) buf_grow(b, initial_cap);
+    return b;
+}
+
+ArvelBuf* arvel_buf_zeros(uint64_t count) {
+    ArvelBuf* b = arvel_buf_new(count > 0 ? count : 1);
+    if (count > 0) {
+        memset(b->data, 0, (size_t)count * sizeof(int64_t));
+        b->len = count;
+    }
+    return b;
+}
+
+void arvel_buf_drop(ArvelBuf* buf) {
+    if (!buf) return;
+    free(buf->data);
+    free(buf);
+}
+
+uint64_t arvel_buf_len(const ArvelBuf* buf) {
+    return buf ? buf->len : 0ULL;
+}
+
+void arvel_buf_push(ArvelBuf* buf, int64_t val) {
+    if (buf->len == buf->cap) buf_grow(buf, buf->len + 1ULL);
+    buf->data[buf->len++] = val;
+}
+
+int64_t arvel_buf_pop(ArvelBuf* buf) {
+    if (!buf || buf->len == 0) arvel_trap_unreachable();
+    return buf->data[--buf->len];
+}
+
+int64_t arvel_buf_get(const ArvelBuf* buf, uint64_t idx) {
+    if (!buf || idx >= buf->len) arvel_trap_unreachable();
+    return buf->data[idx];
+}
+
+void arvel_buf_set(ArvelBuf* buf, uint64_t idx, int64_t val) {
+    if (!buf || idx >= buf->len) arvel_trap_unreachable();
+    buf->data[idx] = val;
+}
+
+/* ---- Minimal Native Verification I/O & IEEE-754 Bit Helpers ---- */
 
 void arvel_print_i64(int64_t v) {
     printf("%lld\n", (long long)v);
@@ -199,4 +292,103 @@ void arvel_print_u64_hex(uint64_t v) {
 
 void arvel_print_f64(double v) {
     printf("%.17g\n", v);
+}
+
+int64_t arvel_f64_to_bits(double v) {
+    int64_t bits = 0;
+    memcpy(&bits, &v, sizeof(bits));
+    return bits;
+}
+
+double arvel_bits_to_f64(int64_t bits) {
+    double v = 0.0;
+    memcpy(&v, &bits, sizeof(v));
+    return v;
+}
+
+/* ---- Source-Level Uniform 64-Bit ABI Runtime Shims (V0.5) ---- */
+
+int64_t rt_arena_new(int64_t elem_size, int64_t cap, int64_t tag) {
+    return (int64_t)(uintptr_t)arvel_arena_new((uint32_t)elem_size, (uint32_t)cap, (uint8_t)tag);
+}
+int64_t rt_arena_drop(int64_t a) {
+    arvel_arena_drop((ArvelArena*)(uintptr_t)a);
+    return 0;
+}
+int64_t rt_arena_insert4(int64_t a, int64_t w0, int64_t w1, int64_t w2, int64_t w3) {
+    return (int64_t)arvel_arena_insert_words((ArvelArena*)(uintptr_t)a, w0, w1, w2, w3);
+}
+int64_t rt_arena_remove(int64_t a, int64_t h) {
+    return arvel_arena_remove((ArvelArena*)(uintptr_t)a, (ArvelHandle)h, NULL) ? 1 : 0;
+}
+int64_t rt_arena_contains(int64_t a, int64_t h) {
+    return arvel_arena_contains((const ArvelArena*)(uintptr_t)a, (ArvelHandle)h) ? 1 : 0;
+}
+int64_t rt_arena_get(int64_t a, int64_t h, int64_t word) {
+    return arvel_arena_get_word((ArvelArena*)(uintptr_t)a, (ArvelHandle)h, (uint32_t)word);
+}
+int64_t rt_arena_set(int64_t a, int64_t h, int64_t word, int64_t val) {
+    arvel_arena_set_word((ArvelArena*)(uintptr_t)a, (ArvelHandle)h, (uint32_t)word, val);
+    return 0;
+}
+int64_t rt_arena_pin(int64_t a, int64_t h) {
+    ArvelPinnedHandle ph = arvel_arena_pin((const ArvelArena*)(uintptr_t)a, (ArvelHandle)h);
+    return (ph == ARVEL_PINNED_INVALID) ? -1 : (int64_t)ph;
+}
+int64_t rt_arena_get_pinned(int64_t a, int64_t ph, int64_t word) {
+    return arvel_arena_get_pinned_word((const ArvelArena*)(uintptr_t)a, (ArvelPinnedHandle)ph, (uint32_t)word);
+}
+int64_t rt_arena_with2_swap(int64_t a, int64_t h1, int64_t h2,
+                            int64_t w1, int64_t v1, int64_t w2, int64_t v2) {
+    return arvel_arena_swap_words_2((ArvelArena*)(uintptr_t)a, (ArvelHandle)h1, (ArvelHandle)h2,
+                                    (uint32_t)w1, v1, (uint32_t)w2, v2) ? 1 : 0;
+}
+
+int64_t rt_buf_new(int64_t cap) {
+    return (int64_t)(uintptr_t)arvel_buf_new((uint64_t)(cap > 0 ? cap : 0));
+}
+int64_t rt_buf_zeros(int64_t count) {
+    return (int64_t)(uintptr_t)arvel_buf_zeros((uint64_t)(count > 0 ? count : 0));
+}
+int64_t rt_buf_drop(int64_t b) {
+    arvel_buf_drop((ArvelBuf*)(uintptr_t)b);
+    return 0;
+}
+int64_t rt_buf_len(int64_t b) {
+    return (int64_t)arvel_buf_len((const ArvelBuf*)(uintptr_t)b);
+}
+int64_t rt_buf_push(int64_t b, int64_t val) {
+    arvel_buf_push((ArvelBuf*)(uintptr_t)b, val);
+    return 0;
+}
+int64_t rt_buf_pop(int64_t b) {
+    return arvel_buf_pop((ArvelBuf*)(uintptr_t)b);
+}
+int64_t rt_buf_get(int64_t b, int64_t idx) {
+    return arvel_buf_get((const ArvelBuf*)(uintptr_t)b, (uint64_t)idx);
+}
+int64_t rt_buf_set(int64_t b, int64_t idx, int64_t val) {
+    arvel_buf_set((ArvelBuf*)(uintptr_t)b, (uint64_t)idx, val);
+    return 0;
+}
+
+/* Strict IEEE-754 FMA & Canonical NaN helpers (bit-exact across Tier-1 & Tier-2) */
+#include <math.h>
+int64_t rt_fma_bits(int64_t a_bits, int64_t b_bits, int64_t c_bits) {
+    double a = arvel_bits_to_f64(a_bits);
+    double b = arvel_bits_to_f64(b_bits);
+    double c = arvel_bits_to_f64(c_bits);
+    double r = fma(a, b, c);
+    if (isnan(r)) return 0x7ff8000000000000LL;
+    return arvel_f64_to_bits(r);
+}
+int64_t rt_fadd_bits(int64_t a_bits, int64_t b_bits) {
+    double r = arvel_bits_to_f64(a_bits) + arvel_bits_to_f64(b_bits);
+    if (isnan(r)) return 0x7ff8000000000000LL;
+    return arvel_f64_to_bits(r);
+}
+int64_t rt_fdiv_bits(int64_t a_bits, int64_t b_bits) {
+    double r = arvel_bits_to_f64(a_bits) / arvel_bits_to_f64(b_bits);
+    if (isnan(r)) return 0x7ff8000000000000LL;
+    return arvel_f64_to_bits(r);
 }

@@ -1,0 +1,21 @@
+api module json_arena::dom;
+
+// Streaming JSON Parser + Generational Arena DOM + Frozen PinnedHandle Query Pass
+// Node layout in Arena (32 bytes = 4 x i64):
+//   word 0: tag (0=Null, 1=Bool, 2=Num, 3=Str, 4=Array, 5=Object)
+//   word 1: payload (bool 0/1, integer value, string hash, or child count)
+//   word 2: first_child Handle[JsonNode] (0 if leaf/empty)
+//   word 3: next_sibling Handle[JsonNode] (0 if end)
+
+pub const TAG_NULL: i64 = 0;
+pub const TAG_BOOL: i64 = 1;
+pub const TAG_NUM: i64 = 2;
+pub const TAG_STR: i64 = 3;
+pub const TAG_ARRAY: i64 = 4;
+pub const TAG_OBJ: i64 = 5;
+
+pub fn build_json_payload(let records: i64) -> i64;
+pub fn skip_ws(let buf: i64, let len: i64, let pos: i64) -> i64;
+pub fn parse_value(let dom: i64, let buf: i64, let len: i64, let state: i64) -> i64;
+pub fn query_frozen_dom(let dom: i64, let root_h: i64) -> i64;
+pub fn main() -> i64;

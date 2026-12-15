@@ -1,0 +1,244 @@
+impl module json_arena::dom;
+
+// Push ASCII bytes for an integer into buf
+priv fn push_int(let buf: i64, let v: i64) -> i64 {
+    var x: i64 = v;
+    if x == 0 {
+        rt_buf_push(let buf, let 48);
+        return 0;
+    }
+    var rev: i64 = 0;
+    var digits: i64 = 0;
+    while x > 0 {
+        let d = x % 10;
+        rev = rev * 10 + d;
+        x = x / 10;
+        digits = digits + 1;
+    }
+    var i: i64 = 0;
+    while i < digits {
+        let d = rev % 10;
+        rt_buf_push(let buf, let 48 + d);
+        rev = rev / 10;
+        i = i + 1;
+    }
+    0
+}
+
+// Deterministically generate a ~2.2 MB nested JSON array of objects:
+// [{"id":0,"v":[1,2,3],"s":"k0\n"}, ...]
+fn build_json_payload(let records: i64) -> i64 {
+    let buf = rt_buf_new(let records * 48 + 16);
+    rt_buf_push(let buf, let 91); // '['
+    var i: i64 = 0;
+    while i < records {
+        if i > 0 {
+            rt_buf_push(let buf, let 44); // ','
+        }
+        // {"a":<i>,"b":[<i+1>,<i+2>],"s":"x\n"}
+        rt_buf_push(let buf, let 123); // '{'
+        rt_buf_push(let buf, let 34);  // '"'
+        rt_buf_push(let buf, let 97);  // 'a'
+        rt_buf_push(let buf, let 34);  // '"'
+        rt_buf_push(let buf, let 58);  // ':'
+        push_int(let buf, let i);
+        rt_buf_push(let buf, let 44);  // ','
+        rt_buf_push(let buf, let 34);  // '"'
+        rt_buf_push(let buf, let 98);  // 'b'
+        rt_buf_push(let buf, let 34);  // '"'
+        rt_buf_push(let buf, let 58);  // ':'
+        rt_buf_push(let buf, let 91);  // '['
+        push_int(let buf, let i + 1);
+        rt_buf_push(let buf, let 44);  // ','
+        push_int(let buf, let i * 3 + 7);
+        rt_buf_push(let buf, let 93);  // ']'
+        rt_buf_push(let buf, let 44);  // ','
+        rt_buf_push(let buf, let 34);  // '"'
+        rt_buf_push(let buf, let 115); // 's'
+        rt_buf_push(let buf, let 34);  // '"'
+        rt_buf_push(let buf, let 58);  // ':'
+        rt_buf_push(let buf, let 34);  // '"'
+        rt_buf_push(let buf, let 120); // 'x'
+        rt_buf_push(let buf, let 92);  // '\'
+        rt_buf_push(let buf, let 110); // 'n'
+        rt_buf_push(let buf, let 34);  // '"'
+        rt_buf_push(let buf, let 125); // '}'
+        i = i + 1;
+    }
+    rt_buf_push(let buf, let 93); // ']'
+    buf
+}
+
+fn skip_ws(let buf: i64, let len: i64, let pos: i64) -> i64 {
+    var p: i64 = pos;
+    while p < len {
+        let ch = rt_buf_get(let buf, let p);
+        if ch == 32 || ch == 10 || ch == 13 || ch == 9 {
+            p = p + 1;
+        } else {
+            break;
+        }
+    }
+    p
+}
+
+// Parse JSON value starting at state[0] (cursor), updating state[0], returning Handle[JsonNode].
+fn parse_value(let dom: i64, let buf: i64, let len: i64, let state: i64) -> i64 {
+    var p: i64 = skip_ws(let buf, let len, let rt_buf_get(let state, let 0));
+    rt_buf_set(let state, let 0, let p);
+    if p >= len {
+        return 0;
+    }
+    let ch = rt_buf_get(let buf, let p);
+    match ch {
+        91 => {
+            // Array '['
+            p = p + 1;
+            rt_buf_set(let state, let 0, let p);
+            var first: i64 = 0;
+            var last: i64 = 0;
+            var count: i64 = 0;
+            loop {
+                p = skip_ws(let buf, let len, let rt_buf_get(let state, let 0));
+                if p >= len || rt_buf_get(let buf, let p) == 93 {
+                    rt_buf_set(let state, let 0, let p + 1);
+                    break;
+                }
+                rt_buf_set(let state, let 0, let p);
+                let child = parse_value(let dom, let buf, let len, let state);
+                if first == 0 {
+                    first = child;
+                } else {
+                    rt_arena_set(let dom, let last, let 3, let child);
+                }
+                last = child;
+                count = count + 1;
+                p = skip_ws(let buf, let len, let rt_buf_get(let state, let 0));
+                if p < len && rt_buf_get(let buf, let p) == 44 {
+                    rt_buf_set(let state, let 0, let p + 1);
+                } else {
+                    rt_buf_set(let state, let 0, let p);
+                }
+            }
+            rt_arena_insert4(let dom, let 4, let count, let first, let 0)
+        },
+        123 => {
+            // Object '{'
+            p = p + 1;
+            rt_buf_set(let state, let 0, let p);
+            var first: i64 = 0;
+            var last: i64 = 0;
+            var count: i64 = 0;
+            loop {
+                p = skip_ws(let buf, let len, let rt_buf_get(let state, let 0));
+                if p >= len || rt_buf_get(let buf, let p) == 125 {
+                    rt_buf_set(let state, let 0, let p + 1);
+                    break;
+                }
+                rt_buf_set(let state, let 0, let p);
+                let key_h = parse_value(let dom, let buf, let len, let state);
+                p = skip_ws(let buf, let len, let rt_buf_get(let state, let 0));
+                if p < len && rt_buf_get(let buf, let p) == 58 {
+                    p = p + 1;
+                }
+                rt_buf_set(let state, let 0, let p);
+                let val_h = parse_value(let dom, let buf, let len, let state);
+                // Attach key -> val pair in sibling chain
+                rt_arena_set(let dom, let key_h, let 2, let val_h);
+                if first == 0 {
+                    first = key_h;
+                } else {
+                    rt_arena_set(let dom, let last, let 3, let key_h);
+                }
+                last = key_h;
+                count = count + 1;
+                p = skip_ws(let buf, let len, let rt_buf_get(let state, let 0));
+                if p < len && rt_buf_get(let buf, let p) == 44 {
+                    rt_buf_set(let state, let 0, let p + 1);
+                } else {
+                    rt_buf_set(let state, let 0, let p);
+                }
+            }
+            rt_arena_insert4(let dom, let 5, let count, let first, let 0)
+        },
+        34 => {
+            // Escaped String '"'
+            p = p + 1;
+            var h: i64 = 1469598103;
+            while p < len {
+                let c = rt_buf_get(let buf, let p);
+                if c == 34 {
+                    p = p + 1;
+                    break;
+                }
+                if c == 92 && p + 1 < len {
+                    p = p + 1;
+                    let esc = rt_buf_get(let buf, let p);
+                    h = ((h ^ esc) *% 16777619) & 281474976710655;
+                } else {
+                    h = ((h ^ c) *% 16777619) & 281474976710655;
+                }
+                p = p + 1;
+            }
+            rt_buf_set(let state, let 0, let p);
+            rt_arena_insert4(let dom, let 3, let h, let 0, let 0)
+        },
+        _ => {
+            // Integer literal
+            var val: i64 = 0;
+            while p < len {
+                let c = rt_buf_get(let buf, let p);
+                if c >= 48 && c <= 57 {
+                    val = val * 10 + (c - 48);
+                    p = p + 1;
+                } else {
+                    break;
+                }
+            }
+            rt_buf_set(let state, let 0, let p);
+            rt_arena_insert4(let dom, let 2, let val, let 0, let 0)
+        },
+    }
+}
+
+// Frozen read-only DOM traversal using branded `freeze` + `PinnedHandle` (0% check overhead)
+fn query_frozen_dom(let dom: i64, let root_h: i64) -> i64 {
+    freeze (dom as ro_dom) {
+        let stack = rt_buf_new(let 1024);
+        rt_buf_push(let stack, let root_h);
+        var checksum: i64 = 0;
+        while rt_buf_len(let stack) > 0 {
+            let h = rt_buf_pop(let stack);
+            let ph = rt_arena_pin(let ro_dom, let h);
+            if ph >= 0 {
+                let tag = rt_arena_get_pinned(let ro_dom, let ph, let 0);
+                let val = rt_arena_get_pinned(let ro_dom, let ph, let 1);
+                let child = rt_arena_get_pinned(let ro_dom, let ph, let 2);
+                let next = rt_arena_get_pinned(let ro_dom, let ph, let 3);
+                checksum = ((checksum *% 31 +% tag *% 7 +% val) ^ (checksum >> 5)) & 281474976710655;
+                if next != 0 {
+                    rt_buf_push(let stack, let next);
+                }
+                if child != 0 {
+                    rt_buf_push(let stack, let child);
+                }
+            }
+        }
+        rt_buf_drop(let stack);
+        checksum
+    }
+}
+
+fn main() -> i64 {
+    let records: i64 = 50000;
+    let buf = build_json_payload(let records);
+    let len = rt_buf_len(let buf);
+    let dom = rt_arena_new(let 32, let records * 10, let 1);
+    let state = rt_buf_zeros(let 1);
+    let root = parse_value(let dom, let buf, let len, let state);
+    let chk = query_frozen_dom(let dom, let root);
+    rt_buf_drop(let state);
+    rt_buf_drop(let buf);
+    rt_arena_drop(let dom);
+    chk
+}

@@ -1,0 +1,177 @@
+impl module lru_kv::cache;
+
+priv fn hash_key(let k: i64, let mask: i64) -> i64 {
+    let x = ((k ^ (k >> 16)) *% 73244475) ^ (k >> 7);
+    x & mask
+}
+
+// Open-addressed hash table lookup returning slot index (or -1 if not found)
+priv fn ht_find(let ht_keys: i64, let mask: i64, let key: i64) -> i64 {
+    var slot: i64 = hash_key(let key, let mask);
+    loop {
+        let k = rt_buf_get(let ht_keys, let slot);
+        if k == key {
+            return slot;
+        }
+        if k == 0 {
+            return -1;
+        }
+        slot = (slot + 1) & mask;
+    }
+    -1
+}
+
+priv fn ht_insert(let ht_keys: i64, let ht_vals: i64, let mask: i64, let key: i64, let h: i64) -> i64 {
+    var slot: i64 = hash_key(let key, let mask);
+    var first_tomb: i64 = -1;
+    loop {
+        let k = rt_buf_get(let ht_keys, let slot);
+        if k == key {
+            rt_buf_set(let ht_vals, let slot, let h);
+            return slot;
+        }
+        if k == -1 && first_tomb == -1 {
+            first_tomb = slot;
+        }
+        if k == 0 {
+            let dst = if first_tomb != -1 { first_tomb } else { slot };
+            rt_buf_set(let ht_keys, let dst, let key);
+            rt_buf_set(let ht_vals, let dst, let h);
+            return dst;
+        }
+        slot = (slot + 1) & mask;
+    }
+    0
+}
+
+priv fn ht_delete(let ht_keys: i64, let ht_vals: i64, let mask: i64, let key: i64) -> i64 {
+    let slot = ht_find(let ht_keys, let mask, let key);
+    if slot >= 0 {
+        rt_buf_set(let ht_keys, let slot, let -1); // tombstone
+        rt_buf_set(let ht_vals, let slot, let 0);
+    }
+    0
+}
+
+fn lru_unlink(let arena: i64, let meta: i64, let h: i64) -> i64 {
+    let prev = rt_arena_get(let arena, let h, let 2);
+    let next = rt_arena_get(let arena, let h, let 3);
+    if prev != 0 && next != 0 {
+        // Simultaneous disjoint mutation of both neighbors via with2_mut runtime primitive!
+        rt_arena_with2_swap(let arena, let prev, let next, let 3, let next, let 2, let prev);
+    } else {
+        if prev != 0 {
+            rt_arena_set(let arena, let prev, let 3, let next);
+        } else {
+            rt_buf_set(let meta, let 0, let next); // new head
+        }
+        if next != 0 {
+            rt_arena_set(let arena, let next, let 2, let prev);
+        } else {
+            rt_buf_set(let meta, let 1, let prev); // new tail
+        }
+    }
+    rt_arena_set(let arena, let h, let 2, let 0);
+    rt_arena_set(let arena, let h, let 3, let 0);
+    0
+}
+
+fn lru_push_front(let arena: i64, let meta: i64, let h: i64) -> i64 {
+    let head = rt_buf_get(let meta, let 0);
+    rt_arena_set(let arena, let h, let 2, let 0);
+    rt_arena_set(let arena, let h, let 3, let head);
+    if head != 0 {
+        rt_arena_set(let arena, let head, let 2, let h);
+    } else {
+        rt_buf_set(let meta, let 1, let h); // tail = h
+    }
+    rt_buf_set(let meta, let 0, let h); // head = h
+    0
+}
+
+fn lru_get(let arena: i64, let ht_keys: i64, let ht_vals: i64, let mask: i64, let meta: i64, let key: i64) -> i64 {
+    let slot = ht_find(let ht_keys, let mask, let key);
+    if slot < 0 {
+        return -1;
+    }
+    let h = rt_buf_get(let ht_vals, let slot);
+    let val = rt_arena_get(let arena, let h, let 1);
+    let head = rt_buf_get(let meta, let 0);
+    if h != head {
+        lru_unlink(let arena, let meta, let h);
+        lru_push_front(let arena, let meta, let h);
+    }
+    val
+}
+
+fn lru_put(let arena: i64, let ht_keys: i64, let ht_vals: i64, let mask: i64, let meta: i64, let key: i64, let val: i64) -> i64 {
+    let slot = ht_find(let ht_keys, let mask, let key);
+    if slot >= 0 {
+        let h = rt_buf_get(let ht_vals, let slot);
+        rt_arena_set(let arena, let h, let 1, let val);
+        let head = rt_buf_get(let meta, let 0);
+        if h != head {
+            lru_unlink(let arena, let meta, let h);
+            lru_push_front(let arena, let meta, let h);
+        }
+        return 0;
+    }
+    var sz: i64 = rt_buf_get(let meta, let 2);
+    let cap = rt_buf_get(let meta, let 3);
+    var evicted_check: i64 = 0;
+    if sz >= cap {
+        let tail = rt_buf_get(let meta, let 1);
+        let old_key = rt_arena_get(let arena, let tail, let 0);
+        lru_unlink(let arena, let meta, let tail);
+        ht_delete(let ht_keys, let ht_vals, let mask, let old_key);
+        rt_arena_remove(let arena, let tail);
+        // Verify ABA generational safety: removed handle MUST NOT be live!
+        if rt_arena_contains(let arena, let tail) == 0 {
+            evicted_check = 1;
+        }
+        sz = sz - 1;
+    }
+    let nh = rt_arena_insert4(let arena, let key, let val, let 0, let 0);
+    lru_push_front(let arena, let meta, let nh);
+    ht_insert(let ht_keys, let ht_vals, let mask, let key, let nh);
+    rt_buf_set(let meta, let 2, let sz + 1);
+    evicted_check
+}
+
+fn main() -> i64 {
+    let cap: i64 = 4096;
+    let ht_size: i64 = 65536;
+    let mask: i64 = ht_size - 1;
+    let arena = rt_arena_new(let 32, let cap + 16, let 2);
+    let ht_keys = rt_buf_zeros(let ht_size);
+    let ht_vals = rt_buf_zeros(let ht_size);
+    let meta = rt_buf_zeros(let 4);
+    rt_buf_set(let meta, let 3, let cap);
+
+    var rng: i64 = 987654321;
+    var checksum: i64 = 0;
+    var op: i64 = 0;
+    while op < 1000000 {
+        rng = ((rng *% 6364136223846793005 +% 1442695040888963407) >> 1) & 281474976710655;
+        // Hot/cold key mix: 70% hot (1..2048), 30% cold (1..16384)
+        let key = if (op & 7) < 5 {
+            (rng & 2047) + 1
+        } else {
+            (rng & 16383) + 1
+        };
+        if (op & 3) == 0 {
+            let ev = lru_put(let arena, let ht_keys, let ht_vals, let mask, let meta, let key, let op * 7 + key);
+            checksum = ((checksum *% 31 +% ev +% key) ^ (checksum >> 5)) & 281474976710655;
+        } else {
+            let v = lru_get(let arena, let ht_keys, let ht_vals, let mask, let meta, let key);
+            checksum = ((checksum *% 31 +% (v + 2)) ^ (checksum >> 5)) & 281474976710655;
+        }
+        op = op + 1;
+    }
+
+    rt_buf_drop(let meta);
+    rt_buf_drop(let ht_vals);
+    rt_buf_drop(let ht_keys);
+    rt_arena_drop(let arena);
+    checksum
+}

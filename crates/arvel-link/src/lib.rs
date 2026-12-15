@@ -61,6 +61,7 @@ impl LinkerDriver for MoldDriver {
         for dyn_lib in &req.dynamic_components {
             cmd.arg(dyn_lib);
         }
+        cmd.arg("-lm");
         cmd.arg("-o").arg(&req.output_exe);
         let out = cmd
             .output()
@@ -144,6 +145,7 @@ impl LinkerDriver for LdPrimeDriver {
         for obj in &req.objects {
             cmd.arg(obj);
         }
+        cmd.arg("-lm");
         cmd.arg("-o").arg(&req.output_exe);
         let out = cmd
             .output()

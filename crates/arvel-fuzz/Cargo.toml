@@ -1,0 +1,20 @@
+[package]
+name = "arvel-fuzz"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "arvel-fuzz"
+path = "src/main.rs"
+
+[dependencies]
+arvel-base.workspace = true
+arvel-syntax.workspace = true
+arvel-query.workspace = true
+arvel-sema.workspace = true
+arvel-air.workspace = true
+arvel-abi.workspace = true
+arvel-llvm-bridge.workspace = true
+arvel-link.workspace = true
+rayon.workspace = true

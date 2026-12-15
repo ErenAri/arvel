@@ -82,10 +82,37 @@ bool        arvel_arena_try_get2(ArvelArena* arena, ArvelHandle h1, ArvelHandle 
 ArvelPinnedHandle arvel_arena_pin(const ArvelArena* arena, ArvelHandle h);
 const void*       arvel_arena_get_pinned(const ArvelArena* arena, ArvelPinnedHandle ph);
 
-/* Minimal I/O helpers for native verification & benchmarks */
-void arvel_print_i64(int64_t v);
-void arvel_print_u64_hex(uint64_t v);
-void arvel_print_f64(double v);
+/* Convenience typed 64-bit / multi-word Arena slot helpers for source-compiled code */
+ArvelHandle arvel_arena_insert_words(ArvelArena* arena, int64_t w0, int64_t w1, int64_t w2, int64_t w3);
+int64_t     arvel_arena_get_word(ArvelArena* arena, ArvelHandle h, uint32_t word_idx);
+void        arvel_arena_set_word(ArvelArena* arena, ArvelHandle h, uint32_t word_idx, int64_t val);
+int64_t     arvel_arena_get_pinned_word(const ArvelArena* arena, ArvelPinnedHandle ph, uint32_t word_idx);
+bool        arvel_arena_swap_words_2(ArvelArena* arena, ArvelHandle h1, ArvelHandle h2,
+                                     uint32_t w1_idx, int64_t new_w1,
+                                     uint32_t w2_idx, int64_t new_w2);
+
+/* Minimal bounds-checked dynamic i64/u8 buffer backing V0 real-world programs */
+typedef struct ArvelBuf {
+    int64_t* data;
+    uint64_t len;
+    uint64_t cap;
+} ArvelBuf;
+
+ArvelBuf* arvel_buf_new(uint64_t initial_cap);
+ArvelBuf* arvel_buf_zeros(uint64_t count);
+void      arvel_buf_drop(ArvelBuf* buf);
+uint64_t  arvel_buf_len(const ArvelBuf* buf);
+void      arvel_buf_push(ArvelBuf* buf, int64_t val);
+int64_t   arvel_buf_pop(ArvelBuf* buf);
+int64_t   arvel_buf_get(const ArvelBuf* buf, uint64_t idx);
+void      arvel_buf_set(ArvelBuf* buf, uint64_t idx, int64_t val);
+
+/* Minimal I/O & IEEE-754 bit-inspection helpers for native verification & benchmarks */
+void     arvel_print_i64(int64_t v);
+void     arvel_print_u64_hex(uint64_t v);
+void     arvel_print_f64(double v);
+int64_t  arvel_f64_to_bits(double v);
+double   arvel_bits_to_f64(int64_t bits);
 
 #ifdef __cplusplus
 }

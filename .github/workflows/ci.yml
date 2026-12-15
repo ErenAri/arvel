@@ -1,9 +1,10 @@
-name: ARVEL V0 CI & Anti-Divergence Gate
+name: ARVEL V0.5 CI — Linux ELF TPDE-LLVM + mold & Windows FastISel
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   windows-msvc-clang:
@@ -16,26 +17,74 @@ jobs:
           components: clippy
       - name: Clippy (-D warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Full Workspace & Cross-Tier Differential Tests
+      - name: Full Workspace & Native Differential Tests
         run: cargo test --workspace
 
   linux-elf-tpde-mold:
-    name: Linux ELF (x86-64, C++20 TPDE-LLVM Tier-1 + LLVM -O3 Tier-2 + mold + Split DWARF)
+    name: Linux ELF (x86-64, Live C++20 TPDE-LLVM Tier-1 + LLVM -O3 Tier-2 + mold + Split DWARF)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - name: Install LLVM, Clang, CMake, and mold
+      - name: Install LLVM 20, Clang 20, CMake, Ninja, and mold
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang llvm-dev cmake ninja-build mold
-      - name: Build C++20 arvel-llvm-bridge (LLVM In-Memory Bridge)
+          sudo apt-get install -y wget lsb-release software-properties-common gnupg cmake ninja-build mold libzstd-dev
+          wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh
+          chmod +x /tmp/llvm.sh
+          sudo /tmp/llvm.sh 20
+          sudo apt-get install -y llvm-20-dev clang-20 lld-20
+          sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-20 100
+          sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-20 100
+          clang --version
+          mold --version
+          llvm-config-20 --version --cmakedir
+      - name: Clone and Build TPDE-LLVM + C++20 arvel_llvm_bridge (-DARVEL_ENABLE_TPDE=ON)
         run: |
-          cmake -S crates/arvel-llvm-bridge/cpp -B build-bridge -G Ninja
-          cmake --build build-bridge
-      - name: Clippy & Full Workspace Tests
+          git clone --depth 1 --recurse-submodules https://github.com/tpde2/tpde.git /tmp/tpde
+          cmake -S crates/arvel-llvm-bridge/cpp -B build-bridge -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang-20 \
+            -DCMAKE_CXX_COMPILER=clang++-20 \
+            -DLLVM_DIR=/usr/lib/llvm-20/lib/cmake/llvm \
+            -DARVEL_ENABLE_TPDE=ON \
+            -DARVEL_TPDE_SOURCE_DIR=/tmp/tpde
+          cmake --build build-bridge -j$(nproc)
+      - name: Clippy & Full Workspace Tests on Linux ELF (with mold)
         run: |
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace
+      - name: Build Release CLI & Generate 100K LOC ARVEL Workspace
+        run: |
+          cargo build --release --bin arvel --bin synth-100k --bin arvel-fuzz
+          target/release/synth-100k --loc 100000 --out /tmp/arvel_100k --lang arvel
+          target/release/arvel build /tmp/arvel_100k/arvel --tier1 --timings --out /tmp/arvel_100k_dev
+      - name: Live TPDE-LLVM vs LLVM -O0 vs LLVM -O3 Speedup & mold Parity Benchmark
+        run: |
+          clang-20 -std=c11 -O3 -c runtime/arvel_rt.c -o /tmp/arvel_rt.o
+          # 1. 100K LOC (20 CGU .ll modules emitted by `arvel build`)
+          ./build-bridge/arvel_tpde_bench 100K_LOC /tmp/tpde_100k /tmp/arvel_build_dev_tier1/*.ll
+          time clang-20 -fuse-ld=mold /tmp/tpde_100k/tpde/*.o /tmp/arvel_rt.o -lm -o /tmp/100k_tpde
+          time clang-20 -fuse-ld=mold /tmp/tpde_100k/o3/*.o /tmp/arvel_rt.o -lm -o /tmp/100k_o3
+          CHK_TPDE=$(/tmp/100k_tpde)
+          CHK_O3=$(/tmp/100k_o3)
+          echo "100K_LOC PARITY: TPDE=$CHK_TPDE O3=$CHK_O3"
+          test "$CHK_TPDE" = "$CHK_O3"
+
+          # 2. All 3 Real-World Programs (`json-arena`, `lru-kv`, `graph-sssp`)
+          for prog in json-arena lru-kv graph-sssp; do
+            rm -rf /tmp/arvel_build_dev_tier1
+            target/release/arvel build bench/real-world/$prog/arvel --tier1 --out /tmp/rw_${prog}_cli
+            ./build-bridge/arvel_tpde_bench "$prog" "/tmp/tpde_${prog}" /tmp/arvel_build_dev_tier1/*.ll
+            clang-20 -fuse-ld=mold /tmp/tpde_${prog}/tpde/*.o /tmp/arvel_rt.o -lm -o /tmp/rw_${prog}_tpde
+            clang-20 -fuse-ld=mold /tmp/tpde_${prog}/o3/*.o /tmp/arvel_rt.o -lm -o /tmp/rw_${prog}_o3
+            C1=$(/tmp/rw_${prog}_tpde)
+            C2=$(/tmp/rw_${prog}_o3)
+            echo "REALWORLD [$prog] LINUX ELF PARITY: TPDE=$C1 O3=$C2"
+            test "$C1" = "$C2"
+          done
+      - name: Run 1,030-Program Differential Fuzzer on Linux ELF
+        run: |
+          target/release/arvel-fuzz --count 1000 --traps 30 --seed 12163682952494120961

@@ -150,7 +150,10 @@ fn lower_package_to_canon(
     let mut sorted_calls: Vec<String> = called_names.into_iter().collect();
     sorted_calls.sort();
     for callee in sorted_calls {
-        if defined_names.contains(&callee) || callee.starts_with("arvel_") {
+        if defined_names.contains(&callee)
+            || callee.starts_with("arvel_")
+            || callee.starts_with("rt_")
+        {
             continue;
         }
         let arity = all_fn_arities.get(&callee).copied().unwrap_or(1);
@@ -207,7 +210,6 @@ pub fn run_build_pipeline(
                 .entry(pkg.clone())
                 .or_default()
                 .push((fid, txt.clone()));
-            // Quick arity scan for cross-package extern declarations
             let parsed = arvel_syntax::parse_file(fid, &txt);
             for nid in top_level_items(&parsed.ast) {
                 if parsed.ast.tags[nid.index()] == NodeTag::FnDecl {
@@ -219,6 +221,31 @@ pub fn run_build_pipeline(
                     let sig = NodeId::new(parsed.ast.extra_data[ms + 3]);
                     all_fn_arities.insert(fname, count_sig_params(&parsed.ast, sig));
                 }
+            }
+        } else {
+            // Also lower `@specialize` bodies declared in `.arvel.api` (`INV-09`)
+            let parsed = arvel_syntax::parse_file(fid, &txt);
+            let mut has_spec_body = false;
+            for nid in top_level_items(&parsed.ast) {
+                if parsed.ast.tags[nid.index()] == NodeTag::FnDecl {
+                    let ms = parsed.ast.lhs[nid.index()] as usize;
+                    let body = NodeId::new(parsed.ast.extra_data[ms + 4]);
+                    if body.is_valid() {
+                        has_spec_body = true;
+                        let fname = parsed
+                            .ast
+                            .token_slice(&txt, parsed.ast.main_tokens[nid.index()])
+                            .to_owned();
+                        let sig = NodeId::new(parsed.ast.extra_data[ms + 3]);
+                        all_fn_arities.insert(fname, count_sig_params(&parsed.ast, sig));
+                    }
+                }
+            }
+            if has_spec_body {
+                pkg_impl_files
+                    .entry(pkg.clone())
+                    .or_default()
+                    .push((fid, txt.clone()));
             }
         }
         let dur = if kind == FileKind::Api {

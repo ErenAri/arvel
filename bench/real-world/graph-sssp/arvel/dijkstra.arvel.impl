@@ -1,0 +1,160 @@
+impl module graph_sssp::dijkstra;
+
+fn heap_push(let h_dist: i64, let h_node: i64, let dist: i64, let node: i64) -> i64 {
+    var i: i64 = rt_buf_len(let h_dist);
+    rt_buf_push(let h_dist, let dist);
+    rt_buf_push(let h_node, let node);
+    while i > 0 {
+        let p = (i - 1) >> 1;
+        let pd = rt_buf_get(let h_dist, let p);
+        let id = rt_buf_get(let h_dist, let i);
+        if cmp_key_lt(let id, let pd) == 1 {
+            let pn = rt_buf_get(let h_node, let p);
+            let in_ = rt_buf_get(let h_node, let i);
+            rt_buf_set(let h_dist, let p, let id);
+            rt_buf_set(let h_node, let p, let in_);
+            rt_buf_set(let h_dist, let i, let pd);
+            rt_buf_set(let h_node, let i, let pn);
+            i = p;
+        } else {
+            break;
+        }
+    }
+    0
+}
+
+fn heap_pop_node(let h_dist: i64, let h_node: i64, let out_dist: i64) -> i64 {
+    let top_d = rt_buf_get(let h_dist, let 0);
+    let top_n = rt_buf_get(let h_node, let 0);
+    rt_buf_set(let out_dist, let 0, let top_d);
+    let last_d = rt_buf_pop(let h_dist);
+    let last_n = rt_buf_pop(let h_node);
+    let len = rt_buf_len(let h_dist);
+    if len > 0 {
+        rt_buf_set(let h_dist, let 0, let last_d);
+        rt_buf_set(let h_node, let 0, let last_n);
+        var i: i64 = 0;
+        loop {
+            let l = (i << 1) + 1;
+            let r = l + 1;
+            var smallest: i64 = i;
+            if l < len && cmp_key_lt(let rt_buf_get(let h_dist, let l), let rt_buf_get(let h_dist, let smallest)) == 1 {
+                smallest = l;
+            }
+            if r < len && cmp_key_lt(let rt_buf_get(let h_dist, let r), let rt_buf_get(let h_dist, let smallest)) == 1 {
+                smallest = r;
+            }
+            if smallest == i {
+                break;
+            }
+            let ad = rt_buf_get(let h_dist, let i);
+            let an = rt_buf_get(let h_node, let i);
+            let bd = rt_buf_get(let h_dist, let smallest);
+            let bn = rt_buf_get(let h_node, let smallest);
+            rt_buf_set(let h_dist, let i, let bd);
+            rt_buf_set(let h_node, let i, let bn);
+            rt_buf_set(let h_dist, let smallest, let ad);
+            rt_buf_set(let h_node, let smallest, let an);
+            i = smallest;
+        }
+    }
+    top_n
+}
+
+fn run_dijkstra_frozen(let nodes: i64, let edges: i64, let node_handles: i64, let n: i64) -> i64 {
+    freeze (nodes as ro_n, edges as ro_e) {
+        let dists = rt_buf_zeros(let n);
+        var i: i64 = 0;
+        while i < n {
+            rt_buf_set(let dists, let i, let 1000000000000);
+            i = i + 1;
+        }
+        rt_buf_set(let dists, let 0, let 0);
+
+        let h_dist = rt_buf_new(let n * 2);
+        let h_node = rt_buf_new(let n * 2);
+        let out_dist = rt_buf_zeros(let 1);
+        heap_push(let h_dist, let h_node, let 0, let 0);
+
+        while rt_buf_len(let h_dist) > 0 {
+            let u = heap_pop_node(let h_dist, let h_node, let out_dist);
+            let du = rt_buf_get(let out_dist, let 0);
+            if du > rt_buf_get(let dists, let u) {
+                continue;
+            }
+            let uh = rt_buf_get(let node_handles, let u);
+            let u_pin = rt_arena_pin(let ro_n, let uh);
+            if u_pin >= 0 {
+                var eh: i64 = rt_arena_get_pinned(let ro_n, let u_pin, let 1);
+                while eh != 0 {
+                    let e_pin = rt_arena_pin(let ro_e, let eh);
+                    if e_pin < 0 {
+                        break;
+                    }
+                    let v = rt_arena_get_pinned(let ro_e, let e_pin, let 0);
+                    let w = rt_arena_get_pinned(let ro_e, let e_pin, let 1);
+                    let nxt = rt_arena_get_pinned(let ro_e, let e_pin, let 2);
+                    let nd = du + w;
+                    if nd < rt_buf_get(let dists, let v) {
+                        rt_buf_set(let dists, let v, let nd);
+                        heap_push(let h_dist, let h_node, let nd, let v);
+                    }
+                    eh = nxt;
+                }
+            }
+        }
+
+        var checksum: i64 = 0;
+        i = 0;
+        while i < n {
+            let d = rt_buf_get(let dists, let i);
+            checksum = ((checksum *% 31 +% d) ^ (checksum >> 5)) & 281474976710655;
+            i = i + 1;
+        }
+
+        rt_buf_drop(let out_dist);
+        rt_buf_drop(let h_node);
+        rt_buf_drop(let h_dist);
+        rt_buf_drop(let dists);
+        checksum
+    }
+}
+
+fn main() -> i64 {
+    let n: i64 = 16384;
+    let nodes = rt_arena_new(let 32, let n, let 10);
+    let edges = rt_arena_new(let 32, let n * 8, let 11);
+    let node_handles = rt_buf_zeros(let n);
+
+    var i: i64 = 0;
+    while i < n {
+        let h = rt_arena_insert4(let nodes, let i, let 0, let 0, let 0);
+        rt_buf_set(let node_handles, let i, let h);
+        i = i + 1;
+    }
+
+    // Populate 131,072 deterministic weighted directed edges
+    var rng: i64 = 123456789;
+    i = 0;
+    while i < n {
+        let uh = rt_buf_get(let node_handles, let i);
+        var head_e: i64 = 0;
+        var k: i64 = 0;
+        while k < 8 {
+            rng = ((rng *% 6364136223846793005 +% 1442695040888963407) >> 1) & 281474976710655;
+            let dst = if k == 0 { (i + 1) & (n - 1) } else { rng & (n - 1) };
+            let w = (rng & 255) + 1;
+            let eh = rt_arena_insert4(let edges, let dst, let w, let head_e, let 0);
+            head_e = eh;
+            k = k + 1;
+        }
+        rt_arena_set(let nodes, let uh, let 1, let head_e);
+        i = i + 1;
+    }
+
+    let chk = run_dijkstra_frozen(let nodes, let edges, let node_handles, let n);
+    rt_buf_drop(let node_handles);
+    rt_arena_drop(let edges);
+    rt_arena_drop(let nodes);
+    chk
+}

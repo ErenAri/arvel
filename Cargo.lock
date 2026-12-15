@@ -56,6 +56,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "arvel-fuzz"
+version = "0.1.0"
+dependencies = [
+ "arvel-abi",
+ "arvel-air",
+ "arvel-base",
+ "arvel-link",
+ "arvel-llvm-bridge",
+ "arvel-query",
+ "arvel-sema",
+ "arvel-syntax",
+ "rayon",
+]
+
+[[package]]
 name = "arvel-link"
 version = "0.1.0"
 dependencies = [

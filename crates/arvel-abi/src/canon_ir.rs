@@ -661,7 +661,12 @@ pub fn lower_air_to_canon(air: &AirBody, params: Vec<(String, CanonTy)>, ret_ty:
                     let vi = air.extra_u32[start + k * 2 + 1];
                     incoming.push((pb, vi));
                 }
-                (CanonTy::I64, CanonOp::Phi { incoming })
+                let pty = if air.types[i] == arvel_base::prim::BOOL {
+                    CanonTy::Bool
+                } else {
+                    CanonTy::I64
+                };
+                (pty, CanonOp::Phi { incoming })
             }
             AirOp::Call => {
                 let start = air.lhs[i] as usize;
@@ -700,6 +705,16 @@ pub fn lower_air_to_canon(air: &AirBody, params: Vec<(String, CanonTy)>, ret_ty:
             AirOp::UnreachableTrap => (CanonTy::Void, CanonOp::TrapUnreachable),
             _ => (CanonTy::Void, CanonOp::TrapUnreachable),
         };
+        // Never emit dead instructions after a block's terminator
+        let is_phi = matches!(cop, CanonOp::Phi { .. });
+        if !is_phi
+            && blocks[blk]
+                .insts
+                .last()
+                .is_some_and(|last| last.op.is_terminator())
+        {
+            continue;
+        }
         blocks[blk].insts.push(CanonInst { id, ty, op: cop });
     }
 
