@@ -67,7 +67,7 @@ forall i != j:
 ```
 - Violation produces **`E-MEM-003`** (*Exclusivity violation: overlapping mutable access*).
 - **Disjoint Field Splitting:** Because `Field(a) != Field(b)` returns `false`, `swap(inout s.a, inout s.b)` is statically valid with zero runtime checks.
-- **Dynamic Indexing:** `swap(inout arr[i], inout arr[j])` abstracts both paths to `arr[*]`, which overlaps (`true`) and is rejected with `E-MEM-003`. Users perform disjoint multi-element mutation via `slice.split_at_mut(mid)` or `Arena::get2_mut(inout arena, h1, h2)` (which executes a single runtime `h1 != h2` check).
+- **Dynamic Indexing:** `swap(inout arr[i], inout arr[j])` abstracts both paths to `arr[*]`, which overlaps (`true`) and is rejected with `E-MEM-003`. Users perform disjoint multi-element mutation via `slice.split_at_mut(mid)` or `arena.with2_mut(let h1, let h2, fn(inout a: T, inout b: T) { ... })` (which executes a single runtime `h1 != h2` check).
 
 ### 1.4 Non-Escape Rules for `yield` Projections
 Second-class projections cannot exist as first-class types (`INV-01`, `P-01`). Every projection `p` introduced at lexical depth `d` carries a region tag `R_p = d`. The function-local checker enforces five hard rules:
@@ -133,10 +133,13 @@ Arena[T] {
 |---|---|---|
 | `insert(inout self, sink v: T) -> Handle[T]` | `O(1)` amortized | Never fails on handle (OOM traps). |
 | `remove(inout self, let h: Handle[T]) -> Option[T]` | `O(1)` | Returns `Option::None` (no UB, no mutation). |
-| `get(let self, let h: Handle[T]) -> Option[let T]` *(yield)* | `O(1)` | Returns `Option::None`. |
-| `get_mut(inout self, let h: Handle[T]) -> Option[inout T]` *(yield)* | `O(1)` | Returns `Option::None`. |
+| `contains(let self, let h: Handle[T]) -> bool` | `O(1)` | Returns `false`. |
+| `with_ref[R](let self, let h: Handle[T], let f: fn(let T) -> R) -> Option[R]` | `O(1)` | Returns `Option::None` without invoking `f`. |
+| `with_mut[R](inout self, let h: Handle[T], let f: fn(inout T) -> R) -> Option[R]` | `O(1)` | Returns `Option::None` without invoking `f`. |
+| `with2_mut[R](inout self, let h1: Handle[T], let h2: Handle[T], let f: fn(inout T, inout T) -> R) -> Option[R]` | `O(1)` | Returns `Option::None` if `h1 == h2` or either handle is stale. |
 | `arena[h]` *(yield index / index_mut)* | `O(1)` | **Deterministic trap** (`E-RT-ARENA-STALE`); never UB. |
-| `get2_mut(inout self, let h1: Handle[T], let h2: Handle[T]) -> Option[(inout T, inout T)]` *(yield)* | `O(1)` | Returns `Option::None` if `h1 == h2` or either handle is stale. |
+
+*(Note: In strict compliance with `INV-01` and `E-MEM-004`, fallible and multi-element arena accessors NEVER return `Option[let T]`, `Option[inout T]`, or tuples of projections; they use scoped projection callbacks `with_ref`/`with_mut`/`with2_mut`.)*
 
 *Access Check Cost:* A single `arena[h]` executes: `idx = h as u32; if idx >= bump || meta[idx] != (h >> 32) { trap(); } &values[idx]` — 1 bounds check + 1 32-bit load + 1 compare (~3–6% overhead per `INV-02`).
 
@@ -154,12 +157,12 @@ freeze (self.nodes as ro_nodes, self.edges as ro_edges) {
 **Static Soundness Rules (`INV-02`):**
 1. **Exclusive Freeze Lock:** Entering `freeze (p_1 as a_1, ...) { B }` requires each place `p_i` to be `Owned` or `Borrowed(_, Read|Frozen)` (no active `Write` borrow on any path overlapping `p_i`, else `E-MEM-003`). For the entire lexical scope of `B` (depth `d`), each `p_i` enters state `Borrowed(R_d, Frozen)`.
 2. **Mutation Prohibition (`E-MEM-008`):** Inside `B`, any `inout`, `sink`, or mutating method call on any path overlapping `p_i` is rejected statically with **`E-MEM-008`** (*Cannot mutate arena while frozen*).
-3. **Rigid Region Branding:** Each `FrozenArena[T]` binding is stamped with rigid skolem region level `ℓ = d`. It cannot be returned from `B`, assigned to an outer `var`, or stored in any struct/container (`E-TYP-001` / `E-MEM-005`).
+3. **Rigid Per-Binding Region Branding (`Skolem(ℓ_r, brand_id)`):** Each `FreezeBind` inside `freeze (p_1 as a_1, p_2 as a_2, ...)` allocates a fresh, unique monotonic `brand_id` (`#0`, `#1`, ...) and stamps its `FrozenArena[T]` view with **`Skolem(ℓ_r, brand_id)`** (e.g., `ro_a` gets `Skolem(2, #0)`, `ro_b` gets `Skolem(2, #1)`). Neither `FrozenArena[T]` nor `PinnedHandle[T]` can escape `B` (`ℓ_r > lvl(?α)` => `E-TYP-001`), and a `PinnedHandle[T]@Skolem(2, #0)` validated against `ro_a` **cannot** index `ro_b` (`Skolem(2, #0) != Skolem(2, #1)` => `E-TYP-003`), preventing cross-arena unchecked-load soundness bugs.
 4. **Generation-Check Soundness & Zero-Cost Concurrent Reads:**
    - **0% Synchronization Overhead:** Because no `insert` or `remove` can occur on `p_i` during `B`, `bump`, `meta`, and `values` are immutable for all of `B`. `FrozenArena[T]` implements `SyncRead` (0 mutexes, 0 atomics, 0 refcounts across concurrent readers in V1 `task.scope`).
    - **Pre-Freeze `Handle[T]` Validation Preserved (Soundness Guarantee):** Indexing `ro_arena[h]` with an **unvalidated pre-freeze `Handle[T]`** STILL performs generation validation (`meta[idx] == (h >> 32)`), preventing silent use-after-free on handles invalidated *prior* to `freeze` (`INV-02`). The `meta[idx]` load is tagged LLVM `!invariant.load` so Tier-2 LLVM hoists repeated checks out of inner loops.
-   - **0% Check Overhead via Frozen-Epoch Validation or Live-Slot Iteration:**
-     - `ro_arena.pin(let h: Handle[T]) -> Option[PinnedHandle[T]]` validates `h` once and produces a region-bound `PinnedHandle[T]` (skolem level `ℓ = d`). Indexing `ro_arena[pinned_h]` compiles to a direct unchecked load `values[pinned_h.idx]` (**0% check overhead**).
+   - **0% Check Overhead via Branded Frozen-Epoch Validation or Live-Slot Iteration:**
+     - `ro_arena.pin(let h: Handle[T]) -> Option[PinnedHandle[T]]` validates `h` once and produces a region- and arena-branded `PinnedHandle[T]@Skolem(ℓ_r, brand_id)`. Indexing `ro_arena[pinned_h]` requires identical `(ℓ_r, brand_id)` and compiles to a direct unchecked load `values[pinned_h.idx]` (**0% check overhead**).
      - Direct live-slot iteration (`for elem in ro_arena.values()`) skips vacant slots via dense `meta` scanning and yields live elements with **0% per-handle validation overhead**.
 
 ---
@@ -231,7 +234,7 @@ In accordance with `INV-06`, all top-level items carry explicit type signatures.
 ### 4.1 Levels & Unification Variables
 - Every lexical scope (`Block`, `MatchArm`, `FreezeExpr`, `TaskScopeExpr`) increments the current level `ℓ ∈ N` (function parameters: `ℓ = 0`; function body: `ℓ = 1`).
 - Fresh metavariables `?α` created at scope `ℓ` record `lvl(?α) = ℓ`.
-- Region-bound types (`FrozenArena[T]`, `PinnedHandle[T]`) are stamped as **rigid skolem types** `Skolem(ℓ_r)` at the level `ℓ_r` of their introducing `freeze` block.
+- Region-bound types (`FrozenArena[T]`, `PinnedHandle[T]`) are stamped as **rigid branded skolem types** `Skolem(ℓ_r, brand_id)` at the level `ℓ_r` and unique per-binding `brand_id` of their introducing `FreezeBind`. Unification requires BOTH `ℓ_r` AND `brand_id` to be equal (`E-TYP-003` on brand mismatch), while scope-escape checking rejects any `ℓ_r > lvl(?α)` (`E-TYP-001`).
 
 ### 4.2 Bidirectional Judgments
 Two mutually recursive, linear-time judgments operate over the SemIR of a single `Body`:
@@ -258,12 +261,15 @@ unify(t1, t2):
   if t1 is App(C, args1) && t2 is App(C, args2):
       for (a1, a2) in zip(args1, args2): unify(a1, a2)?
       return Ok
+  if t1 is Skolem(ℓ1, b1) && t2 is Skolem(ℓ2, b2):
+      if ℓ1 == ℓ2 && b1 == b2: return Ok
+      return Err(E-TYP-003) // Brand or region mismatch (e.g. cross-arena PinnedHandle)
   return Err(E-TYP-003) // Type mismatch
 
 bind(?α, τ):
   if ?α occurs in τ: return Err(E-TYP-004) // Infinite type
   for each node u in τ:
-      if u is Skolem(ℓ_r) && ℓ_r > lvl(?α):
+      if u is Skolem(ℓ_r, _brand) && ℓ_r > lvl(?α):
           return Err(E-TYP-001)           // Local region-bound type escapes scope!
       if u is Meta(?β) && lvl(?β) > lvl(?α):
           lvl(?β) = lvl(?α)               // Level promotion (O(1) amortized)
@@ -277,24 +283,20 @@ bind(?α, τ):
 
 ---
 
-## 5. Adversarial Accept / Reject Verification Suite (15 Cases)
+## 5. Adversarial Accept / Reject Verification Suite (16 Cases)
 
 ### Valid Complex Patterns (`V-01` – `V-05`)
 
-#### `V-01`: Doubly-Linked List Splice in `Arena[Node]` — **ACCEPT**
+#### `V-01`: Doubly-Linked List Splice in `Arena[Node]` (`with2_mut`) — **ACCEPT**
 ```arvel
 pub fn link_after(inout arena: Arena[Node], let a: Handle[Node], let b: Handle[Node]) -> Option[()] {
-    match arena.get2_mut(inout arena, let a, let b) {
-        Option::Some((na, nb)) => {
-            na.next = Option::Some(b);
-            nb.prev = Option::Some(a);
-            Option::Some(())
-        },
-        Option::None => Option::None,
-    }
+    arena.with2_mut(let a, let b, fn(inout na: Node, inout nb: Node) {
+        na.next = Option::Some(b);
+        nb.prev = Option::Some(a);
+    })
 }
 ```
-- **Checker Trace:** `arena` is `Owned(Var)` (`inout` param). `get2_mut` takes single `inout arena`, validates `a != b` and both generations at runtime, and yields disjoint `(inout Node, inout Node)` bound to the `MatchArm` region `R_2`. `na.next` and `nb.prev` mutate disjoint roots (`na` vs `nb`). `a` and `b` are `Handle[Node]: Copy`. Projections end cleanly at arm exit; `arena` remains `Owned(Var)`. **PASS.**
+- **Checker Trace:** `arena` is `Owned(Var)` (`inout` param). `with2_mut` validates `a != b` and both generations at runtime, invoking the scoped projection closure with disjoint `(inout na, inout nb)` without storing projections in `Option`. `na.next` and `nb.prev` mutate disjoint roots (`na` vs `nb`). `a` and `b` are `Handle[Node]: Copy`. Closure returns `()`; `with2_mut` returns `Option[()]`. **PASS.**
 
 #### `V-02`: LRU Cache (`Arena[Entry]` + `HashMap` + `?`) — **ACCEPT**
 ```arvel
@@ -349,7 +351,7 @@ pub fn sum_edge_weights(let self: Graph, let root: Handle[Node]) -> Option[i64] 
 
 ---
 
-### Invalid Memory-Safety & Type Violations (`R-01` – `R-10`)
+### Invalid Memory-Safety & Type Violations (`R-01` – `R-11`)
 
 #### `R-01`: Aliasing `inout` + `inout` on Same Variable — **REJECT (`E-MEM-003`)**
 ```arvel
@@ -401,11 +403,11 @@ pub yield fn dangling_yield() -> let Node {
 ```arvel
 pub fn bad_mutate_frozen(inout arena: Arena[Node], sink n: Node) {
     freeze (arena as ro) {
-        let _ = arena.insert(inout arena, sink n);
+        let _ = arena.insert(sink n);
     }
 }
 ```
-- **Checker Trace:** Entering `freeze` transitions `arena` to `Borrowed(R_2, Frozen)`. Call `insert(inout arena, ...)` requests `(Write, arena)` while `Frozen` lock is active in `R_2`.
+- **Checker Trace:** Entering `freeze` transitions `arena` to `Borrowed(R_2, Frozen)`. Method call `arena.insert(sink n)` requests `(Write, arena)` while `Frozen` lock is active in `R_2`.
 - **Expected Diagnostic:** `E-MEM-008: Cannot mutably borrow 'arena' as 'inout' while frozen in enclosing 'freeze' region.`
 
 #### `R-07`: Escaping `FrozenArena[T]` Binding Past Its `freeze` Block — **REJECT (`E-TYP-001`)**
@@ -450,3 +452,15 @@ pub fn bad_spawn_inout(inout state: State) {
 ```
 - **Checker Trace:** First `s.spawn` attempts to capture `(Write, state)` into a concurrent child task (violating `E-MEM-006` / data-race freedom; second `s.spawn` also conflicts on `(Write, state)`).
 - **Expected Diagnostic:** `E-MEM-006: Cannot capture 'inout' place 'state' across concurrent 'task.scope' spawn boundary; transfer ownership via 'sink', split disjoint fields, or freeze read-only data.`
+
+#### `R-11`: Cross-Arena `PinnedHandle[T]` Brand Confusion Inside Multi-Arena `freeze` — **REJECT (`E-TYP-003`)**
+```arvel
+pub fn bad_cross_arena_pin(let self: DualGraph, let h: Handle[Node]) -> Option[i64] {
+    freeze (self.a as ro_a, self.b as ro_b) {
+        let p = ro_a.pin(let h)?; // PinnedHandle[Node]@Skolem(2, #0)
+        Option::Some(ro_b[p].id)  // ro_b expects PinnedHandle[Node]@Skolem(2, #1)!
+    }
+}
+```
+- **Checker Trace:** `ro_a` has type `FrozenArena[Node]@Skolem(2, #0)` and `ro_b` has type `FrozenArena[Node]@Skolem(2, #1)`. `ro_a.pin(let h)?` yields `p: PinnedHandle[Node]@Skolem(2, #0)`. Indexing `ro_b[p]` unifies `Skolem(2, #0)` with `Skolem(2, #1)` -> brand mismatch (`#0 != #1`).
+- **Expected Diagnostic:** `E-TYP-003: Type mismatch: 'PinnedHandle[Node]' pinned to frozen arena 'ro_a' cannot index distinct frozen arena 'ro_b'.`

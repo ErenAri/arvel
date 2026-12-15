@@ -16,7 +16,7 @@ Before LLVM IR emission, every `AirBody` lowers to a verified **Canonical IR (`C
 |---|---|---|---|
 | `add.wrap` / `sub.wrap` / `mul.wrap` | `+%`, `-%`, `*%` | Two's-complement modulo `2^W` | `add`/`sub`/`mul` (**NEVER** `nsw`/`nuw`) |
 | `add.trap` / `sub.trap` / `mul.trap` | `+`, `-`, `*` | Deterministic trap on overflow | `@llvm.{s,u}{add,sub,mul}.with.overflow.iN` + cold branch to `@arvel_trap_overflow` |
-| `add.sat` / `sub.sat` / `mul.sat` | `+|`, `-|`, `*|`, | Clamp to `[MIN, MAX]` | `@llvm.{s,u}{add,sub}.sat.iN`; `mul.sat` via widened overflow check + `select` clamp |
+| `add.sat` / `sub.sat` / `mul.sat` | `+\|`, `-\|`, `*\|` | Clamp to `[MIN, MAX]` | `@llvm.{s,u}{add,sub}.sat.iN`; `mul.sat` via widened overflow check + `select` clamp |
 | `div.trap` / `rem.trap` | `/`, `%` | Trap on `rhs == 0` or signed `INT_MIN / -1` | Explicit guard branches to `@arvel_trap_div_zero` / `@arvel_trap_overflow`, then `{s,u}{div,rem}` |
 | `shl.mask` / `shr.mask` | `<<`, `>>` | Shift count masked by `rhs & (W - 1)` | `and rhs, (W-1)` then `shl`/`lshr`/`ashr` (zero poison-on-overshift) |
 
@@ -60,7 +60,7 @@ Large aggregates are **never** passed or returned as raw LLVM struct values (pre
 |---|---|---|---|
 | **SysV AMD64** *(Linux / macOS x86-64)* | `<= 16 B`: eightbyte classification (`INTEGER` -> `i64`/`{i64,i64}`, `SSE` -> `<2 x float>`/`double`, mixed -> `{i64, double}`) in `rdi`..`r9` / `xmm0`..`xmm7`. | `> 16 B` or unaligned: explicit `ptr sret(T) align(A)` hidden arg 0 (returns); `ptr byval(T)` or caller-stack pointer (params). | `inout T` -> `ptr noalias nonnull dereferenceable(S)`. `let T` -> reg if `Copy && <=16 B`, else `ptr readonly noalias`. `sink T` -> reg or caller-stack `ptr`. |
 | **Win64** *(Windows x86-64)* | Exact sizes `{1, 2, 4, 8}` B -> `i8`/`i16`/`i32`/`i64` in `rcx`/`rdx`/`r8`/`r9` (`rax` return). | Sizes `{3, 5, 6, 7}` or `> 8 B`: caller-allocated stack `ptr` (params); explicit `ptr sret(T)` in `rcx` (returns, echoed in `rax`). | Same `noalias`/`readonly` pointer guarantees; `let T` by reg only for `Copy && size in {1,2,4,8}`. |
-| **AAPCS64** *(Linux / macOS / Win ARM64)* | HFA (up to 4 `f32`/`f64`) -> `v0`–`v3`; other `<= 16 B` -> `i64` / `[2 x i64]` in `x0`–`x7`. | `> 16 B`: indirect `ptr` (params); explicit `ptr sret(T)` in `x8` (returns). | `let T` by reg if `Copy && (HFA || <=16 B)`, else `ptr readonly noalias`. |
+| **AAPCS64** *(Linux / macOS / Win ARM64)* | HFA (up to 4 `f32`/`f64`) -> `v0`–`v3`; other `<= 16 B` -> `i64` / `[2 x i64]` in `x0`–`x7`. | `> 16 B`: indirect `ptr` (params); explicit `ptr sret(T)` in `x8` (returns). | `let T` by reg if `Copy && (HFA \|\| <=16 B)`, else `ptr readonly noalias`. |
 
 ### 2.3 Pre-LLVM SIMD Vector Legalization (TPDE Illegal-Vector Constraint)
 `TPDE-LLVM` only lowers target-native vector types (e.g., 128-bit SSE/NEON, 256-bit AVX2) and rejects arbitrary LLVM vector widths (`<3 x f32>`, `<7 x i16>`, `<16 x i64>`).
