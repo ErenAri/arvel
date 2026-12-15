@@ -18,7 +18,9 @@ jobs:
       - name: Clippy (-D warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Full Workspace & Native Differential Tests
-        run: cargo test --workspace
+        run: |
+          cargo build --workspace --bins
+          cargo test --workspace
 
   linux-elf-tpde-mold:
     name: Linux ELF (x86-64, Live C++20 TPDE-LLVM Tier-1 + LLVM -O3 Tier-2 + mold + Split DWARF)
@@ -55,6 +57,7 @@ jobs:
       - name: Clippy & Full Workspace Tests on Linux ELF (with mold)
         run: |
           cargo clippy --workspace --all-targets -- -D warnings
+          cargo build --workspace --bins
           cargo test --workspace
       - name: Build Release CLI & Generate 100K LOC ARVEL Workspace
         run: |
