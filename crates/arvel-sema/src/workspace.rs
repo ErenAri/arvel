@@ -49,6 +49,7 @@ struct ParsedUnit {
 struct StructInfo {
     fields: Vec<(String, Ty)>,
     stable_abi: bool,
+    deny_shared_cycles: bool,
     derives: Vec<String>,
     span: Span,
 }
@@ -269,6 +270,7 @@ impl Workspace {
                             let item_flags = ast.extra_data[ms];
                             let attrs = ast.extra_slice(ast.extra_data[ms + 1], ast.extra_data[ms + 2]);
                             let derives = extract_derives(ast, src, attrs, &mut api_diags);
+                            let deny_shared_cycles = has_deny_shared_cycles(ast, src, attrs);
                             if derives.iter().any(|d| d == "Copy") {
                                 global_copy_types.insert(name.clone());
                             }
@@ -286,6 +288,7 @@ impl Workspace {
                                 StructInfo {
                                     fields,
                                     stable_abi: (item_flags & flags::HAS_STABLE_ABI) != 0,
+                                    deny_shared_cycles,
                                     derives,
                                     span,
                                 },
@@ -424,8 +427,13 @@ impl Workspace {
 
                         for (fname, fty) in &sinfo.fields {
                             if fty.contains_shared() && type_mentions_name(fty, &sname) {
+                                let code = if sinfo.deny_shared_cycles {
+                                    DiagCode::EMem010
+                                } else {
+                                    DiagCode::WMem001
+                                };
                                 api_diags.push(
-                                    DiagCode::WMem001,
+                                    code,
                                     sinfo.span,
                                     format!("potential strong Shared[T] reference cycle in '{sname}.{fname}'; use Arena[T]/Handle[T] or Weak[T]"),
                                 );
@@ -931,6 +939,23 @@ fn node_span(ast: &Ast, node: NodeId) -> Span {
     let tok = ast.main_tokens[node.index()];
     let s = ast.tokens.starts[tok.index()];
     Span::new(ast.file, s, s + 1)
+}
+
+fn has_deny_shared_cycles(ast: &Ast, src: &str, attrs: &[u32]) -> bool {
+    for &araw in attrs {
+        let an = NodeId::new(araw);
+        if ast.token_slice(src, ast.main_tokens[an.index()]) == "deny" {
+            let args = ast.extra_slice(ast.lhs[an.index()], ast.rhs[an.index()]);
+            for &arg_raw in args {
+                let arg_n = NodeId::new(arg_raw);
+                let lhs = NodeId::new(ast.lhs[arg_n.index()]);
+                if ast.token_slice(src, ast.main_tokens[lhs.index()]) == "shared_cycles" {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 fn extract_derives(ast: &Ast, src: &str, attrs: &[u32], diags: &mut DiagBag) -> Vec<String> {

@@ -57,6 +57,17 @@ pub fn emit_llvm_ir(module: &CanonModule) -> Result<String, String> {
     writeln!(ir, "declare i64 @rt_fma_bits(i64, i64, i64)").unwrap();
     writeln!(ir, "declare i64 @rt_fadd_bits(i64, i64)").unwrap();
     writeln!(ir, "declare i64 @rt_fdiv_bits(i64, i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_shared_new(i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_shared_clone(i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_shared_drop(i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_shared_get(i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_shared_downgrade(i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_weak_upgrade(i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_weak_drop(i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_cancel_new()").unwrap();
+    writeln!(ir, "declare i64 @rt_cancel_drop(i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_cancel_trigger(i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_cancel_is_cancelled(i64)").unwrap();
     writeln!(ir).unwrap();
 
     // ---- Step 0: Inline LLVM GEP Hot-Path Intrinsics for Arena[T] & Buf (alwaysinline + !invariant.load) ----

@@ -78,6 +78,7 @@ pub enum DiagCode {
     EMem007, // Rebinding projection to outer-scope variable
     EMem008, // Mutating frozen arena inside 'freeze' region
     EMem009, // Use of Shared[T] inside @no_rc module/function
+    EMem010, // Denied strong Shared[T] reference cycle under @deny(shared_cycles)
 
     // Warnings (Spec 02)
     WMem001, // Potential strong Shared[T] reference cycle
@@ -117,6 +118,7 @@ impl DiagCode {
             Self::EMem007 => "E-MEM-007",
             Self::EMem008 => "E-MEM-008",
             Self::EMem009 => "E-MEM-009",
+            Self::EMem010 => "E-MEM-010",
             Self::WMem001 => "W-MEM-001",
         }
     }

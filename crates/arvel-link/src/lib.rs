@@ -62,6 +62,7 @@ impl LinkerDriver for MoldDriver {
             cmd.arg(dyn_lib);
         }
         cmd.arg("-lm");
+        cmd.arg("-pthread");
         cmd.arg("-o").arg(&req.output_exe);
         let out = cmd
             .output()
@@ -146,6 +147,7 @@ impl LinkerDriver for LdPrimeDriver {
             cmd.arg(obj);
         }
         cmd.arg("-lm");
+        cmd.arg("-pthread");
         cmd.arg("-o").arg(&req.output_exe);
         let out = cmd
             .output()

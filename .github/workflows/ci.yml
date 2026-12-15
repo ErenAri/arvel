@@ -1,4 +1,4 @@
-name: ARVEL V0.5 CI — Linux ELF TPDE-LLVM + mold & Windows FastISel
+name: ARVEL V1 CI — Linux ELF TPDE-LLVM + mold + TSan & Windows FastISel
 
 on:
   push:
@@ -66,8 +66,8 @@ jobs:
           clang-22 -std=c11 -O3 -c runtime/arvel_rt.c -o /tmp/arvel_rt.o
           # 1. 100K LOC (20 CGU .ll modules emitted by `arvel build`)
           ./build-bridge/arvel_tpde_bench 100K_LOC /tmp/tpde_100k /tmp/arvel_build_dev_tier1/*.ll
-          time clang-22 -fuse-ld=mold /tmp/tpde_100k/tpde/*.o /tmp/arvel_rt.o -lm -o /tmp/100k_tpde
-          time clang-22 -fuse-ld=mold /tmp/tpde_100k/o3/*.o /tmp/arvel_rt.o -lm -o /tmp/100k_o3
+          time clang-22 -fuse-ld=mold /tmp/tpde_100k/tpde/*.o /tmp/arvel_rt.o -pthread -lm -o /tmp/100k_tpde
+          time clang-22 -fuse-ld=mold /tmp/tpde_100k/o3/*.o /tmp/arvel_rt.o -pthread -lm -o /tmp/100k_o3
           CHK_TPDE=$(/tmp/100k_tpde)
           CHK_O3=$(/tmp/100k_o3)
           echo "100K_LOC PARITY: TPDE=$CHK_TPDE O3=$CHK_O3"
@@ -78,8 +78,8 @@ jobs:
             rm -rf /tmp/arvel_build_dev_tier1
             target/release/arvel build bench/real-world/$prog/arvel --tier1 --out /tmp/rw_${prog}_cli
             ./build-bridge/arvel_tpde_bench "$prog" "/tmp/tpde_${prog}" /tmp/arvel_build_dev_tier1/*.ll
-            clang-22 -fuse-ld=mold /tmp/tpde_${prog}/tpde/*.o /tmp/arvel_rt.o -lm -o /tmp/rw_${prog}_tpde
-            clang-22 -fuse-ld=mold /tmp/tpde_${prog}/o3/*.o /tmp/arvel_rt.o -lm -o /tmp/rw_${prog}_o3
+            clang-22 -fuse-ld=mold /tmp/tpde_${prog}/tpde/*.o /tmp/arvel_rt.o -pthread -lm -o /tmp/rw_${prog}_tpde
+            clang-22 -fuse-ld=mold /tmp/tpde_${prog}/o3/*.o /tmp/arvel_rt.o -pthread -lm -o /tmp/rw_${prog}_o3
             C1=$(/tmp/rw_${prog}_tpde)
             C2=$(/tmp/rw_${prog}_o3)
             echo "REALWORLD [$prog] LINUX ELF PARITY: TPDE=$C1 O3=$C2"
@@ -88,3 +88,13 @@ jobs:
       - name: Run 1,030-Program Differential Fuzzer on Linux ELF
         run: |
           target/release/arvel-fuzz --count 1000 --traps 30 --seed 12163682952494120961
+      - name: V1 ThreadSanitizer (TSan) Stress Gate — BRC + task.scope + Oxide RFD 400 + DataFusion + freeze
+        run: |
+          clang-22 -std=c11 -O2 -fsanitize=thread -g -I runtime runtime/arvel_v1_tsan_stress.c runtime/arvel_rt.c -pthread -lm -o /tmp/arvel_v1_tsan
+          /tmp/arvel_v1_tsan
+      - name: V1 Multi-Core & BRC Benchmarks (Linux ELF)
+        run: |
+          clang-22 -std=c11 -O3 -I runtime bench/real-world/parallel-graph-query/parallel_graph_query.c runtime/arvel_rt.c -pthread -lm -o /tmp/parallel_graph_query
+          /tmp/parallel_graph_query
+          clang-22 -std=c11 -O3 -I runtime bench/real-world/brc-microbench/brc_microbench.c runtime/arvel_rt.c -pthread -lm -o /tmp/brc_microbench
+          /tmp/brc_microbench

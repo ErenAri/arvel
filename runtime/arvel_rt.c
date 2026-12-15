@@ -392,3 +392,6 @@ int64_t rt_fdiv_bits(int64_t a_bits, int64_t b_bits) {
     if (isnan(r)) return 0x7ff8000000000000LL;
     return arvel_f64_to_bits(r);
 }
+
+/* V1 Runtime (Biased RC Shared[T]/Weak[T] + Colorless Structured Concurrency) */
+#include "arvel_v1.c"
