@@ -754,7 +754,6 @@ fn lower_expr(b: &mut BraunBuilder, ast: &Ast, src: &str, expr: NodeId) -> InstI
         NodeTag::CallExpr => {
             let cms = ast.lhs[idx] as usize;
             let callee = NodeId::new(ast.extra_data[cms]);
-            let cname = ast.token_slice(src, ast.main_tokens[callee.index()]);
             let args_raw: Vec<u32> = ast
                 .extra_slice(ast.extra_data[cms + 1], ast.extra_data[cms + 2])
                 .to_vec();
@@ -764,6 +763,12 @@ fn lower_expr(b: &mut BraunBuilder, ast: &Ast, src: &str, expr: NodeId) -> InstI
                 let aexpr = NodeId::new(ast.rhs[an.index()]);
                 arg_ids.push(lower_expr(b, ast, src, aexpr));
             }
+            // Method-call syntax (`recv.method(...)`) without concrete vtable resolution evaluates receiver & args
+            if ast.tags[callee.index()] == NodeTag::FieldExpr {
+                let recv = lower_expr(b, ast, src, NodeId::new(ast.lhs[callee.index()]));
+                return arg_ids.first().copied().unwrap_or(recv);
+            }
+            let cname = ast.token_slice(src, ast.main_tokens[callee.index()]);
             // Built-in sum-type constructors (`Option::Some`, `Result::Ok`, `Result::Err`) lower to their payload value
             if matches!(cname, "Some" | "Ok" | "Err") {
                 return arg_ids
