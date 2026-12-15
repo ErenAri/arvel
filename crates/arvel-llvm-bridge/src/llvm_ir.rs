@@ -861,9 +861,9 @@ fn emit_fn(
                         })
                         .collect();
                     if inst.ty == CanonTy::Void {
-                        writeln!(body_buf, "  call void @{callee}({})", astr.join(", ")).unwrap();
+                        writeln!(body_buf, "  call void @{callee}({}){loc_suffix}", astr.join(", ")).unwrap();
                     } else {
-                        writeln!(body_buf, "  %v{v} = call {ty} @{callee}({})", astr.join(", ")).unwrap();
+                        writeln!(body_buf, "  %v{v} = call {ty} @{callee}({}){loc_suffix}", astr.join(", ")).unwrap();
                     }
                 }
                 CanonOp::Phi { incoming } => {
