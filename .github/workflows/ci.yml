@@ -98,3 +98,24 @@ jobs:
           /tmp/parallel_graph_query
           clang-22 -std=c11 -O3 -I runtime bench/real-world/brc-microbench/brc_microbench.c runtime/arvel_rt.c -pthread -lm -o /tmp/brc_microbench
           /tmp/brc_microbench
+
+  bootstrap-01-linux-elf:
+    name: Linux ELF 0/1 Bootstrap (Stage 0 hex0 -> Stage 1 arvel-asm -> Stage 2 arvel-min + V1 Oracle Diff)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stage 0 -> Stage 1 -> Stage 2 Pure 0/1 Bootstrap (Zero External Compiler/Linker/libc)
+        run: |
+          # Build Stage 0 (hex0, 256B fixed-point), Stage 1 (arvel-asm + 12 unit tests), Stage 2 (arvel-min)
+          # using ONLY POSIX shell + our own hex0/arvel-asm binaries (zero gcc/clang/rustc/ld/mold/libc!)
+          sh bootstrap/build_bootstrap.sh /tmp/arvel_bootstrap_out
+      - name: Install Rust + Clang + mold for V1 Reference Oracle Differential Comparison
+        uses: dtolnay/rust-toolchain@stable
+      - name: Build V1 Reference Oracle (arvel CLI) & Install mold/clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang mold
+          cargo build --release --bin arvel
+      - name: Run 28-Program Differential Matrix (0/1 Bootstrap Chain vs V1 Reference Oracle)
+        run: |
+          sh bootstrap/tests/diff_oracle.sh /tmp/arvel_bootstrap_out "$PWD/target/release/arvel" /tmp/arvel_diff_oracle

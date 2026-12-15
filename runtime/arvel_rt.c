@@ -393,5 +393,48 @@ int64_t rt_fdiv_bits(int64_t a_bits, int64_t b_bits) {
     return arvel_f64_to_bits(r);
 }
 
+/* ---- V2-BOOTSTRAP-01 Minimal I/O & Bump-Memory Parity Shims ---- */
+int64_t rt_print_i64(int64_t v) {
+    printf("%lld\n", (long long)v);
+    fflush(stdout);
+    return 0;
+}
+int64_t rt_print_u64_hex(int64_t v) {
+    printf("0x%016llx\n", (unsigned long long)(uint64_t)v);
+    fflush(stdout);
+    return 0;
+}
+int64_t rt_read_byte(void) {
+    int c = fgetc(stdin);
+    return (c == EOF) ? -1 : (int64_t)(uint8_t)c;
+}
+int64_t rt_write_byte(int64_t b) {
+    fputc((int)(b & 0xFF), stdout);
+    return 0;
+}
+int64_t rt_alloc(int64_t bytes) {
+    size_t n = (bytes > 0) ? (size_t)bytes : 8;
+    void* p = calloc(1, n);
+    if (!p) {
+        fputs("ARVEL_TRAP:OOM\n", stderr);
+        exit(105);
+    }
+    return (int64_t)(uintptr_t)p;
+}
+int64_t rt_load_u8(int64_t addr) {
+    return (int64_t)(*(const uint8_t*)(uintptr_t)addr);
+}
+int64_t rt_store_u8(int64_t addr, int64_t val) {
+    *(uint8_t*)(uintptr_t)addr = (uint8_t)(val & 0xFF);
+    return 0;
+}
+int64_t rt_load_i64(int64_t addr) {
+    return *(const int64_t*)(uintptr_t)addr;
+}
+int64_t rt_store_i64(int64_t addr, int64_t val) {
+    *(int64_t*)(uintptr_t)addr = val;
+    return 0;
+}
+
 /* V1 Runtime (Biased RC Shared[T]/Weak[T] + Colorless Structured Concurrency) */
 #include "arvel_v1.c"

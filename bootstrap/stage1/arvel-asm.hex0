@@ -1,0 +1,2172 @@
+# =============================================================================
+# ARVEL Stage 1 Macro-Assembler: arvel-asm (Linux x86-64 ELF64, 11422 bytes)
+# Assembled purely by Stage 0 `hex0_gen2` -- zero external compiler/linker/libc.
+# Two-pass symbolic x86-64 assembler emitting standalone Linux ELF64 binaries.
+# =============================================================================
+
+# --- ELF64 Header (64 bytes: 0x00..0x3F) ---
+7F 45 4C 46 02 01 01 00                    # 0x400000: Ehdr[0x0..0x7]
+00 00 00 00 00 00 00 00                    # 0x400008: Ehdr[0x8..0xf]
+02 00 3E 00 01 00 00 00                    # 0x400010: Ehdr[0x10..0x17]
+78 00 40 00 00 00 00 00                    # 0x400018: Ehdr[0x18..0x1f]
+40 00 00 00 00 00 00 00                    # 0x400020: Ehdr[0x20..0x27]
+00 00 00 00 00 00 00 00                    # 0x400028: Ehdr[0x28..0x2f]
+00 00 00 00 40 00 38 00                    # 0x400030: Ehdr[0x30..0x37]
+01 00 00 00 00 00 00 00                    # 0x400038: Ehdr[0x38..0x3f]
+
+# --- ELF64 Program Header PT_LOAD (56 bytes: 0x40..0x77) ---
+01 00 00 00 07 00 00 00                    # 0x400040: Phdr[0x0..0x7]
+00 00 00 00 00 00 00 00                    # 0x400048: Phdr[0x8..0xf]
+00 00 40 00 00 00 00 00                    # 0x400050: Phdr[0x10..0x17]
+00 00 40 00 00 00 00 00                    # 0x400058: Phdr[0x18..0x1f]
+9E 2C 00 00 00 00 00 00                    # 0x400060: Phdr[0x20..0x27]
+00 00 80 00 00 00 00 00                    # 0x400068: Phdr[0x28..0x2f]
+00 10 00 00 00 00 00 00                    # 0x400070: Phdr[0x30..0x37]
+
+# --- x86-64 Machine Code ---
+
+# :_start (0x400078)
+49 BC 00 00 41 00 00 00 00 00              # 0x400078: mov r12, 0x410000
+49 BD 00 00 00 00 00 00 00 00              # 0x400082: mov r13, 0x0
+
+# :read_loop (0x40008c)
+48 B8 00 00 00 00 00 00 00 00              # 0x40008c: mov rax, 0x0
+48 BF 00 00 00 00 00 00 00 00              # 0x400096: mov rdi, 0x0
+4C 89 E6                                   # 0x4000a0: mov rsi, r12
+48 BA 00 00 01 00 00 00 00 00              # 0x4000a3: mov rdx, 0x10000
+0F 05                                      # 0x4000ad: syscall
+48 81 F8 00 00 00 00                       # 0x4000af: cmp rax, 0
+0F 8E 0B 00 00 00                          # 0x4000b6: jle read_done (0x4000c7)
+49 01 C4                                   # 0x4000bc: add r12, rax
+49 01 C5                                   # 0x4000bf: add r13, rax
+E9 C5 FF FF FF                             # 0x4000c2: jmp read_loop (0x40008c)
+
+# :read_done (0x4000c7)
+49 BB 00 F0 40 00 00 00 00 00              # 0x4000c7: mov r11, 0x40f000
+4D 89 AB 00 00 00 00                       # 0x4000d1: mov [r11+0], r13
+48 B8 00 00 41 00 00 00 00 00              # 0x4000d8: mov rax, 0x410000
+4C 01 E8                                   # 0x4000e2: add rax, r13
+49 BB 28 F0 40 00 00 00 00 00              # 0x4000e5: mov r11, 0x40f028
+49 89 83 00 00 00 00                       # 0x4000ef: mov [r11+0], rax
+48 B8 00 00 00 00 00 00 00 00              # 0x4000f6: mov rax, 0x0
+49 BB 10 F0 40 00 00 00 00 00              # 0x400100: mov r11, 0x40f010
+49 89 83 00 00 00 00                       # 0x40010a: mov [r11+0], rax
+48 B8 00 00 00 00 00 00 00 00              # 0x400111: mov rax, 0x0
+49 BB 18 F0 40 00 00 00 00 00              # 0x40011b: mov r11, 0x40f018
+49 89 83 00 00 00 00                       # 0x400125: mov [r11+0], rax
+E8 10 0F 00 00                             # 0x40012c: call run_pass (0x401041)
+48 B8 01 00 00 00 00 00 00 00              # 0x400131: mov rax, 0x1
+49 BB 18 F0 40 00 00 00 00 00              # 0x40013b: mov r11, 0x40f018
+49 89 83 00 00 00 00                       # 0x400145: mov [r11+0], rax
+E8 F0 0E 00 00                             # 0x40014c: call run_pass (0x401041)
+48 BE 26 2C 40 00 00 00 00 00              # 0x400151: lea rsi, elf_hdr_tmpl (0x402c26)
+48 BF 00 00 51 00 00 00 00 00              # 0x40015b: mov rdi, 0x510000
+48 B9 78 00 00 00 00 00 00 00              # 0x400165: mov rcx, 0x78
+
+# :copy_hdr (0x40016f)
+48 0F B6 86 00 00 00 00                    # 0x40016f: movzx rax, byte [rsi+0]
+40 88 87 00 00 00 00                       # 0x400177: mov byte [rdi+0], raxb
+48 81 C6 01 00 00 00                       # 0x40017e: add rsi, 1
+48 81 C7 01 00 00 00                       # 0x400185: add rdi, 1
+48 81 E9 01 00 00 00                       # 0x40018c: sub rcx, 1
+48 81 F9 00 00 00 00                       # 0x400193: cmp rcx, 0
+0F 85 CF FF FF FF                          # 0x40019a: jne copy_hdr (0x40016f)
+48 B8 08 F0 40 00 00 00 00 00              # 0x4001a0: mov rax, 0x40f008
+48 8B 80 00 00 00 00                       # 0x4001aa: mov rax, [rax+0]
+48 BF 00 00 51 00 00 00 00 00              # 0x4001b1: mov rdi, 0x510000
+48 89 87 60 00 00 00                       # 0x4001bb: mov [rdi+96], rax
+48 89 C3                                   # 0x4001c2: mov rbx, rax
+48 81 C3 00 00 40 00                       # 0x4001c5: add rbx, 4194304
+48 89 9F 68 00 00 00                       # 0x4001cc: mov [rdi+104], rbx
+49 BC 00 00 51 00 00 00 00 00              # 0x4001d3: mov r12, 0x510000
+49 89 C5                                   # 0x4001dd: mov r13, rax
+
+# :write_loop (0x4001e0)
+49 81 FD 00 00 00 00                       # 0x4001e0: cmp r13, 0
+0F 8E 34 00 00 00                          # 0x4001e7: jle exit_ok (0x400221)
+48 B8 01 00 00 00 00 00 00 00              # 0x4001ed: mov rax, 0x1
+48 BF 01 00 00 00 00 00 00 00              # 0x4001f7: mov rdi, 0x1
+4C 89 E6                                   # 0x400201: mov rsi, r12
+4C 89 EA                                   # 0x400204: mov rdx, r13
+0F 05                                      # 0x400207: syscall
+48 81 F8 00 00 00 00                       # 0x400209: cmp rax, 0
+0F 8E 21 00 00 00                          # 0x400210: jle exit_err (0x400237)
+49 01 C4                                   # 0x400216: add r12, rax
+49 29 C5                                   # 0x400219: sub r13, rax
+E9 BF FF FF FF                             # 0x40021c: jmp write_loop (0x4001e0)
+
+# :exit_ok (0x400221)
+48 B8 3C 00 00 00 00 00 00 00              # 0x400221: mov rax, 0x3c
+48 BF 00 00 00 00 00 00 00 00              # 0x40022b: mov rdi, 0x0
+0F 05                                      # 0x400235: syscall
+
+# :exit_err (0x400237)
+48 B8 3C 00 00 00 00 00 00 00              # 0x400237: mov rax, 0x3c
+48 BF 01 00 00 00 00 00 00 00              # 0x400241: mov rdi, 0x1
+0F 05                                      # 0x40024b: syscall
+
+# :emit_b (0x40024d)
+53                                         # 0x40024d: push rbx
+51                                         # 0x40024e: push rcx
+48 BB 08 F0 40 00 00 00 00 00              # 0x40024f: mov rbx, 0x40f008
+48 8B 9B 00 00 00 00                       # 0x400259: mov rbx, [rbx+0]
+48 B9 18 F0 40 00 00 00 00 00              # 0x400260: mov rcx, 0x40f018
+48 8B 89 00 00 00 00                       # 0x40026a: mov rcx, [rcx+0]
+48 81 F9 00 00 00 00                       # 0x400271: cmp rcx, 0
+0F 84 14 00 00 00                          # 0x400278: je emit_b_done (0x400292)
+48 B9 00 00 51 00 00 00 00 00              # 0x40027e: mov rcx, 0x510000
+48 01 D9                                   # 0x400288: add rcx, rbx
+40 88 81 00 00 00 00                       # 0x40028b: mov byte [rcx+0], raxb
+
+# :emit_b_done (0x400292)
+48 81 C3 01 00 00 00                       # 0x400292: add rbx, 1
+49 BB 08 F0 40 00 00 00 00 00              # 0x400299: mov r11, 0x40f008
+49 89 9B 00 00 00 00                       # 0x4002a3: mov [r11+0], rbx
+59                                         # 0x4002aa: pop rcx
+5B                                         # 0x4002ab: pop rbx
+C3                                         # 0x4002ac: ret
+
+# :emit_u32 (0x4002ad)
+41 54                                      # 0x4002ad: push r12
+49 89 C4                                   # 0x4002af: mov r12, rax
+E8 96 FF FF FF                             # 0x4002b2: call emit_b (0x40024d)
+4C 89 E0                                   # 0x4002b7: mov rax, r12
+48 C1 E8 08                                # 0x4002ba: shr rax, 8
+E8 8A FF FF FF                             # 0x4002be: call emit_b (0x40024d)
+4C 89 E0                                   # 0x4002c3: mov rax, r12
+48 C1 E8 10                                # 0x4002c6: shr rax, 16
+E8 7E FF FF FF                             # 0x4002ca: call emit_b (0x40024d)
+4C 89 E0                                   # 0x4002cf: mov rax, r12
+48 C1 E8 18                                # 0x4002d2: shr rax, 24
+E8 72 FF FF FF                             # 0x4002d6: call emit_b (0x40024d)
+41 5C                                      # 0x4002db: pop r12
+C3                                         # 0x4002dd: ret
+
+# :emit_u64 (0x4002de)
+41 54                                      # 0x4002de: push r12
+49 89 C4                                   # 0x4002e0: mov r12, rax
+E8 C5 FF FF FF                             # 0x4002e3: call emit_u32 (0x4002ad)
+4C 89 E0                                   # 0x4002e8: mov rax, r12
+48 C1 E8 20                                # 0x4002eb: shr rax, 32
+E8 B9 FF FF FF                             # 0x4002ef: call emit_u32 (0x4002ad)
+41 5C                                      # 0x4002f4: pop r12
+C3                                         # 0x4002f6: ret
+
+# :skip_ws (0x4002f7)
+48 BE 20 F0 40 00 00 00 00 00              # 0x4002f7: mov rsi, 0x40f020
+48 8B B6 00 00 00 00                       # 0x400301: mov rsi, [rsi+0]
+48 BF 28 F0 40 00 00 00 00 00              # 0x400308: mov rdi, 0x40f028
+48 8B BF 00 00 00 00                       # 0x400312: mov rdi, [rdi+0]
+
+# :sw_loop (0x400319)
+48 39 FE                                   # 0x400319: cmp rsi, rdi
+0F 83 7E 00 00 00                          # 0x40031c: jae sw_done (0x4003a0)
+48 0F B6 86 00 00 00 00                    # 0x400322: movzx rax, byte [rsi+0]
+48 81 F8 20 00 00 00                       # 0x40032a: cmp rax, 32
+0F 86 2C 00 00 00                          # 0x400331: jbe sw_adv (0x400363)
+48 81 F8 2C 00 00 00                       # 0x400337: cmp rax, 44
+0F 84 1F 00 00 00                          # 0x40033e: je sw_adv (0x400363)
+48 81 F8 23 00 00 00                       # 0x400344: cmp rax, 35
+0F 84 1E 00 00 00                          # 0x40034b: je sw_cmt (0x40036f)
+48 81 F8 3B 00 00 00                       # 0x400351: cmp rax, 59
+0F 84 11 00 00 00                          # 0x400358: je sw_cmt (0x40036f)
+E9 3D 00 00 00                             # 0x40035e: jmp sw_done (0x4003a0)
+
+# :sw_adv (0x400363)
+48 81 C6 01 00 00 00                       # 0x400363: add rsi, 1
+E9 AA FF FF FF                             # 0x40036a: jmp sw_loop (0x400319)
+
+# :sw_cmt (0x40036f)
+48 81 C6 01 00 00 00                       # 0x40036f: add rsi, 1
+48 39 FE                                   # 0x400376: cmp rsi, rdi
+0F 83 21 00 00 00                          # 0x400379: jae sw_done (0x4003a0)
+48 0F B6 86 00 00 00 00                    # 0x40037f: movzx rax, byte [rsi+0]
+48 81 F8 0A 00 00 00                       # 0x400387: cmp rax, 10
+0F 85 DB FF FF FF                          # 0x40038e: jne sw_cmt (0x40036f)
+48 81 C6 01 00 00 00                       # 0x400394: add rsi, 1
+E9 79 FF FF FF                             # 0x40039b: jmp sw_loop (0x400319)
+
+# :sw_done (0x4003a0)
+49 BB 20 F0 40 00 00 00 00 00              # 0x4003a0: mov r11, 0x40f020
+49 89 B3 00 00 00 00                       # 0x4003aa: mov [r11+0], rsi
+C3                                         # 0x4003b1: ret
+
+# :read_tok (0x4003b2)
+41 54                                      # 0x4003b2: push r12
+49 89 FC                                   # 0x4003b4: mov r12, rdi
+E8 3B FF FF FF                             # 0x4003b7: call skip_ws (0x4002f7)
+48 BE 20 F0 40 00 00 00 00 00              # 0x4003bc: mov rsi, 0x40f020
+48 8B B6 00 00 00 00                       # 0x4003c6: mov rsi, [rsi+0]
+48 BA 28 F0 40 00 00 00 00 00              # 0x4003cd: mov rdx, 0x40f028
+48 8B 92 00 00 00 00                       # 0x4003d7: mov rdx, [rdx+0]
+48 B9 00 00 00 00 00 00 00 00              # 0x4003de: mov rcx, 0x0
+
+# :rt_loop (0x4003e8)
+48 39 D6                                   # 0x4003e8: cmp rsi, rdx
+0F 83 69 00 00 00                          # 0x4003eb: jae rt_done (0x40045a)
+48 0F B6 86 00 00 00 00                    # 0x4003f1: movzx rax, byte [rsi+0]
+48 81 F8 20 00 00 00                       # 0x4003f9: cmp rax, 32
+0F 86 54 00 00 00                          # 0x400400: jbe rt_done (0x40045a)
+48 81 F8 2C 00 00 00                       # 0x400406: cmp rax, 44
+0F 84 47 00 00 00                          # 0x40040d: je rt_done (0x40045a)
+48 81 F8 23 00 00 00                       # 0x400413: cmp rax, 35
+0F 84 3A 00 00 00                          # 0x40041a: je rt_done (0x40045a)
+48 81 F8 3B 00 00 00                       # 0x400420: cmp rax, 59
+0F 84 2D 00 00 00                          # 0x400427: je rt_done (0x40045a)
+48 81 F9 3C 00 00 00                       # 0x40042d: cmp rcx, 60
+0F 83 14 00 00 00                          # 0x400434: jae rt_skip (0x40044e)
+4C 89 E3                                   # 0x40043a: mov rbx, r12
+48 01 CB                                   # 0x40043d: add rbx, rcx
+40 88 83 00 00 00 00                       # 0x400440: mov byte [rbx+0], raxb
+48 81 C1 01 00 00 00                       # 0x400447: add rcx, 1
+
+# :rt_skip (0x40044e)
+48 81 C6 01 00 00 00                       # 0x40044e: add rsi, 1
+E9 8E FF FF FF                             # 0x400455: jmp rt_loop (0x4003e8)
+
+# :rt_done (0x40045a)
+4C 89 E3                                   # 0x40045a: mov rbx, r12
+48 01 CB                                   # 0x40045d: add rbx, rcx
+48 B8 00 00 00 00 00 00 00 00              # 0x400460: mov rax, 0x0
+40 88 83 00 00 00 00                       # 0x40046a: mov byte [rbx+0], raxb
+49 BB 20 F0 40 00 00 00 00 00              # 0x400471: mov r11, 0x40f020
+49 89 B3 00 00 00 00                       # 0x40047b: mov [r11+0], rsi
+48 89 C8                                   # 0x400482: mov rax, rcx
+41 5C                                      # 0x400485: pop r12
+C3                                         # 0x400487: ret
+
+# :streq (0x400488)
+
+# :sq_loop (0x400488)
+48 0F B6 86 00 00 00 00                    # 0x400488: movzx rax, byte [rsi+0]
+48 0F B6 8F 00 00 00 00                    # 0x400490: movzx rcx, byte [rdi+0]
+48 39 C8                                   # 0x400498: cmp rax, rcx
+0F 85 2B 00 00 00                          # 0x40049b: jne sq_no (0x4004cc)
+48 81 F8 00 00 00 00                       # 0x4004a1: cmp rax, 0
+0F 84 13 00 00 00                          # 0x4004a8: je sq_yes (0x4004c1)
+48 81 C6 01 00 00 00                       # 0x4004ae: add rsi, 1
+48 81 C7 01 00 00 00                       # 0x4004b5: add rdi, 1
+E9 C7 FF FF FF                             # 0x4004bc: jmp sq_loop (0x400488)
+
+# :sq_yes (0x4004c1)
+48 B8 01 00 00 00 00 00 00 00              # 0x4004c1: mov rax, 0x1
+C3                                         # 0x4004cb: ret
+
+# :sq_no (0x4004cc)
+48 B8 00 00 00 00 00 00 00 00              # 0x4004cc: mov rax, 0x0
+C3                                         # 0x4004d6: ret
+
+# :sym_add (0x4004d7)
+41 54                                      # 0x4004d7: push r12
+41 55                                      # 0x4004d9: push r13
+49 BC 10 F0 40 00 00 00 00 00              # 0x4004db: mov r12, 0x40f010
+4D 8B A4 24 00 00 00 00                    # 0x4004e5: mov r12, [r12+0]
+4D 89 E5                                   # 0x4004ed: mov r13, r12
+49 C1 E5 05                                # 0x4004f0: shl r13, 5
+49 81 C5 00 00 61 00                       # 0x4004f4: add r13, 6356992
+48 B9 00 00 00 00 00 00 00 00              # 0x4004fb: mov rcx, 0x0
+
+# :sa_z (0x400505)
+4C 89 E8                                   # 0x400505: mov rax, r13
+48 01 C8                                   # 0x400508: add rax, rcx
+48 BB 00 00 00 00 00 00 00 00              # 0x40050b: mov rbx, 0x0
+40 88 98 00 00 00 00                       # 0x400515: mov byte [rax+0], rbxb
+48 81 C1 01 00 00 00                       # 0x40051c: add rcx, 1
+48 81 F9 18 00 00 00                       # 0x400523: cmp rcx, 24
+0F 82 D5 FF FF FF                          # 0x40052a: jb sa_z (0x400505)
+48 B9 00 00 00 00 00 00 00 00              # 0x400530: mov rcx, 0x0
+
+# :sa_cp (0x40053a)
+48 81 F9 17 00 00 00                       # 0x40053a: cmp rcx, 23
+0F 83 35 00 00 00                          # 0x400541: jae sa_cp_done (0x40057c)
+48 0F B6 86 00 00 00 00                    # 0x400547: movzx rax, byte [rsi+0]
+48 81 F8 00 00 00 00                       # 0x40054f: cmp rax, 0
+0F 84 20 00 00 00                          # 0x400556: je sa_cp_done (0x40057c)
+4C 89 EB                                   # 0x40055c: mov rbx, r13
+48 01 CB                                   # 0x40055f: add rbx, rcx
+40 88 83 00 00 00 00                       # 0x400562: mov byte [rbx+0], raxb
+48 81 C6 01 00 00 00                       # 0x400569: add rsi, 1
+48 81 C1 01 00 00 00                       # 0x400570: add rcx, 1
+E9 BE FF FF FF                             # 0x400577: jmp sa_cp (0x40053a)
+
+# :sa_cp_done (0x40057c)
+49 89 95 18 00 00 00                       # 0x40057c: mov [r13+24], rdx
+49 81 C4 01 00 00 00                       # 0x400583: add r12, 1
+49 BB 10 F0 40 00 00 00 00 00              # 0x40058a: mov r11, 0x40f010
+4D 89 A3 00 00 00 00                       # 0x400594: mov [r11+0], r12
+41 5D                                      # 0x40059b: pop r13
+41 5C                                      # 0x40059d: pop r12
+C3                                         # 0x40059f: ret
+
+# :sym_find (0x4005a0)
+48 B8 18 F0 40 00 00 00 00 00              # 0x4005a0: mov rax, 0x40f018
+48 8B 80 00 00 00 00                       # 0x4005aa: mov rax, [rax+0]
+48 81 F8 00 00 00 00                       # 0x4005b1: cmp rax, 0
+0F 85 0B 00 00 00                          # 0x4005b8: jne sf_search (0x4005c9)
+48 B8 78 00 40 00 00 00 00 00              # 0x4005be: mov rax, 0x400078
+C3                                         # 0x4005c8: ret
+
+# :sf_search (0x4005c9)
+41 54                                      # 0x4005c9: push r12
+41 55                                      # 0x4005cb: push r13
+41 56                                      # 0x4005cd: push r14
+49 89 F6                                   # 0x4005cf: mov r14, rsi
+49 BC 10 F0 40 00 00 00 00 00              # 0x4005d2: mov r12, 0x40f010
+4D 8B A4 24 00 00 00 00                    # 0x4005dc: mov r12, [r12+0]
+49 BD 00 00 61 00 00 00 00 00              # 0x4005e4: mov r13, 0x610000
+
+# :sf_loop (0x4005ee)
+49 81 FC 00 00 00 00                       # 0x4005ee: cmp r12, 0
+0F 8E 3C FC FF FF                          # 0x4005f5: jle exit_err (0x400237)
+4C 89 F6                                   # 0x4005fb: mov rsi, r14
+4C 89 EF                                   # 0x4005fe: mov rdi, r13
+E8 82 FE FF FF                             # 0x400601: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x400606: cmp rax, 1
+0F 84 13 00 00 00                          # 0x40060d: je sf_found (0x400626)
+49 81 C5 20 00 00 00                       # 0x400613: add r13, 32
+49 81 EC 01 00 00 00                       # 0x40061a: sub r12, 1
+E9 C8 FF FF FF                             # 0x400621: jmp sf_loop (0x4005ee)
+
+# :sf_found (0x400626)
+49 8B 85 18 00 00 00                       # 0x400626: mov rax, [r13+24]
+41 5E                                      # 0x40062d: pop r14
+41 5D                                      # 0x40062f: pop r13
+41 5C                                      # 0x400631: pop r12
+C3                                         # 0x400633: ret
+
+# :parse_int (0x400634)
+41 54                                      # 0x400634: push r12
+41 55                                      # 0x400636: push r13
+49 BC 00 00 00 00 00 00 00 00              # 0x400638: mov r12, 0x0
+49 BD 00 00 00 00 00 00 00 00              # 0x400642: mov r13, 0x0
+48 0F B6 86 00 00 00 00                    # 0x40064c: movzx rax, byte [rsi+0]
+48 81 F8 2D 00 00 00                       # 0x400654: cmp rax, 45
+0F 85 11 00 00 00                          # 0x40065b: jne pi_chk_hex (0x400672)
+49 BC 01 00 00 00 00 00 00 00              # 0x400661: mov r12, 0x1
+48 81 C6 01 00 00 00                       # 0x40066b: add rsi, 1
+
+# :pi_chk_hex (0x400672)
+48 0F B6 86 00 00 00 00                    # 0x400672: movzx rax, byte [rsi+0]
+48 81 F8 30 00 00 00                       # 0x40067a: cmp rax, 48
+0F 85 BE 00 00 00                          # 0x400681: jne pi_dec (0x400745)
+48 0F B6 86 01 00 00 00                    # 0x400687: movzx rax, byte [rsi+1]
+48 81 F8 78 00 00 00                       # 0x40068f: cmp rax, 120
+0F 84 0D 00 00 00                          # 0x400696: je pi_hex (0x4006a9)
+48 81 F8 58 00 00 00                       # 0x40069c: cmp rax, 88
+0F 85 9C 00 00 00                          # 0x4006a3: jne pi_dec (0x400745)
+
+# :pi_hex (0x4006a9)
+48 81 C6 02 00 00 00                       # 0x4006a9: add rsi, 2
+
+# :pi_hex_loop (0x4006b0)
+48 0F B6 86 00 00 00 00                    # 0x4006b0: movzx rax, byte [rsi+0]
+48 81 F8 00 00 00 00                       # 0x4006b8: cmp rax, 0
+0F 84 C6 00 00 00                          # 0x4006bf: je pi_done (0x40078b)
+48 81 F8 30 00 00 00                       # 0x4006c5: cmp rax, 48
+0F 82 B9 00 00 00                          # 0x4006cc: jb pi_done (0x40078b)
+48 81 F8 39 00 00 00                       # 0x4006d2: cmp rax, 57
+0F 86 40 00 00 00                          # 0x4006d9: jbe pi_h09 (0x40071f)
+48 81 F8 41 00 00 00                       # 0x4006df: cmp rax, 65
+0F 82 9F 00 00 00                          # 0x4006e6: jb pi_done (0x40078b)
+48 81 F8 46 00 00 00                       # 0x4006ec: cmp rax, 70
+0F 86 32 00 00 00                          # 0x4006f3: jbe pi_hAF (0x40072b)
+48 81 F8 61 00 00 00                       # 0x4006f9: cmp rax, 97
+0F 82 85 00 00 00                          # 0x400700: jb pi_done (0x40078b)
+48 81 F8 66 00 00 00                       # 0x400706: cmp rax, 102
+0F 87 78 00 00 00                          # 0x40070d: ja pi_done (0x40078b)
+48 81 E8 57 00 00 00                       # 0x400713: sub rax, 87
+E9 13 00 00 00                             # 0x40071a: jmp pi_hacc (0x400732)
+
+# :pi_h09 (0x40071f)
+48 81 E8 30 00 00 00                       # 0x40071f: sub rax, 48
+E9 07 00 00 00                             # 0x400726: jmp pi_hacc (0x400732)
+
+# :pi_hAF (0x40072b)
+48 81 E8 37 00 00 00                       # 0x40072b: sub rax, 55
+
+# :pi_hacc (0x400732)
+49 C1 E5 04                                # 0x400732: shl r13, 4
+49 09 C5                                   # 0x400736: or r13, rax
+48 81 C6 01 00 00 00                       # 0x400739: add rsi, 1
+E9 6B FF FF FF                             # 0x400740: jmp pi_hex_loop (0x4006b0)
+
+# :pi_dec (0x400745)
+48 0F B6 86 00 00 00 00                    # 0x400745: movzx rax, byte [rsi+0]
+48 81 F8 30 00 00 00                       # 0x40074d: cmp rax, 48
+0F 82 31 00 00 00                          # 0x400754: jb pi_done (0x40078b)
+48 81 F8 39 00 00 00                       # 0x40075a: cmp rax, 57
+0F 87 24 00 00 00                          # 0x400761: ja pi_done (0x40078b)
+48 81 E8 30 00 00 00                       # 0x400767: sub rax, 48
+48 B9 0A 00 00 00 00 00 00 00              # 0x40076e: mov rcx, 0xa
+4C 0F AF E9                                # 0x400778: imul r13, rcx
+49 01 C5                                   # 0x40077c: add r13, rax
+48 81 C6 01 00 00 00                       # 0x40077f: add rsi, 1
+E9 BA FF FF FF                             # 0x400786: jmp pi_dec (0x400745)
+
+# :pi_done (0x40078b)
+4C 89 E8                                   # 0x40078b: mov rax, r13
+49 81 FC 00 00 00 00                       # 0x40078e: cmp r12, 0
+0F 84 03 00 00 00                          # 0x400795: je pi_ret (0x40079e)
+48 F7 D8                                   # 0x40079b: neg rax
+
+# :pi_ret (0x40079e)
+41 5D                                      # 0x40079e: pop r13
+41 5C                                      # 0x4007a0: pop r12
+C3                                         # 0x4007a2: ret
+
+# :parse_reg (0x4007a3)
+41 54                                      # 0x4007a3: push r12
+49 89 F4                                   # 0x4007a5: mov r12, rsi
+4C 89 E6                                   # 0x4007a8: mov rsi, r12
+48 BF BA 2A 40 00 00 00 00 00              # 0x4007ab: lea rdi, s_reg_rax (0x402aba)
+E8 CE FC FF FF                             # 0x4007b5: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4007ba: cmp rax, 1
+0F 85 0D 00 00 00                          # 0x4007c1: jne pr_next_0 (0x4007d4)
+48 B8 00 00 00 00 00 00 00 00              # 0x4007c7: mov rax, 0x0
+41 5C                                      # 0x4007d1: pop r12
+C3                                         # 0x4007d3: ret
+
+# :pr_next_0 (0x4007d4)
+4C 89 E6                                   # 0x4007d4: mov rsi, r12
+48 BF BE 2A 40 00 00 00 00 00              # 0x4007d7: lea rdi, s_reg_rcx (0x402abe)
+E8 A2 FC FF FF                             # 0x4007e1: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4007e6: cmp rax, 1
+0F 85 0D 00 00 00                          # 0x4007ed: jne pr_next_1 (0x400800)
+48 B8 01 00 00 00 00 00 00 00              # 0x4007f3: mov rax, 0x1
+41 5C                                      # 0x4007fd: pop r12
+C3                                         # 0x4007ff: ret
+
+# :pr_next_1 (0x400800)
+4C 89 E6                                   # 0x400800: mov rsi, r12
+48 BF C2 2A 40 00 00 00 00 00              # 0x400803: lea rdi, s_reg_rdx (0x402ac2)
+E8 76 FC FF FF                             # 0x40080d: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x400812: cmp rax, 1
+0F 85 0D 00 00 00                          # 0x400819: jne pr_next_2 (0x40082c)
+48 B8 02 00 00 00 00 00 00 00              # 0x40081f: mov rax, 0x2
+41 5C                                      # 0x400829: pop r12
+C3                                         # 0x40082b: ret
+
+# :pr_next_2 (0x40082c)
+4C 89 E6                                   # 0x40082c: mov rsi, r12
+48 BF C6 2A 40 00 00 00 00 00              # 0x40082f: lea rdi, s_reg_rbx (0x402ac6)
+E8 4A FC FF FF                             # 0x400839: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x40083e: cmp rax, 1
+0F 85 0D 00 00 00                          # 0x400845: jne pr_next_3 (0x400858)
+48 B8 03 00 00 00 00 00 00 00              # 0x40084b: mov rax, 0x3
+41 5C                                      # 0x400855: pop r12
+C3                                         # 0x400857: ret
+
+# :pr_next_3 (0x400858)
+4C 89 E6                                   # 0x400858: mov rsi, r12
+48 BF CA 2A 40 00 00 00 00 00              # 0x40085b: lea rdi, s_reg_rsp (0x402aca)
+E8 1E FC FF FF                             # 0x400865: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x40086a: cmp rax, 1
+0F 85 0D 00 00 00                          # 0x400871: jne pr_next_4 (0x400884)
+48 B8 04 00 00 00 00 00 00 00              # 0x400877: mov rax, 0x4
+41 5C                                      # 0x400881: pop r12
+C3                                         # 0x400883: ret
+
+# :pr_next_4 (0x400884)
+4C 89 E6                                   # 0x400884: mov rsi, r12
+48 BF CE 2A 40 00 00 00 00 00              # 0x400887: lea rdi, s_reg_rbp (0x402ace)
+E8 F2 FB FF FF                             # 0x400891: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x400896: cmp rax, 1
+0F 85 0D 00 00 00                          # 0x40089d: jne pr_next_5 (0x4008b0)
+48 B8 05 00 00 00 00 00 00 00              # 0x4008a3: mov rax, 0x5
+41 5C                                      # 0x4008ad: pop r12
+C3                                         # 0x4008af: ret
+
+# :pr_next_5 (0x4008b0)
+4C 89 E6                                   # 0x4008b0: mov rsi, r12
+48 BF D2 2A 40 00 00 00 00 00              # 0x4008b3: lea rdi, s_reg_rsi (0x402ad2)
+E8 C6 FB FF FF                             # 0x4008bd: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4008c2: cmp rax, 1
+0F 85 0D 00 00 00                          # 0x4008c9: jne pr_next_6 (0x4008dc)
+48 B8 06 00 00 00 00 00 00 00              # 0x4008cf: mov rax, 0x6
+41 5C                                      # 0x4008d9: pop r12
+C3                                         # 0x4008db: ret
+
+# :pr_next_6 (0x4008dc)
+4C 89 E6                                   # 0x4008dc: mov rsi, r12
+48 BF D6 2A 40 00 00 00 00 00              # 0x4008df: lea rdi, s_reg_rdi (0x402ad6)
+E8 9A FB FF FF                             # 0x4008e9: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4008ee: cmp rax, 1
+0F 85 0D 00 00 00                          # 0x4008f5: jne pr_next_7 (0x400908)
+48 B8 07 00 00 00 00 00 00 00              # 0x4008fb: mov rax, 0x7
+41 5C                                      # 0x400905: pop r12
+C3                                         # 0x400907: ret
+
+# :pr_next_7 (0x400908)
+4C 89 E6                                   # 0x400908: mov rsi, r12
+48 BF DA 2A 40 00 00 00 00 00              # 0x40090b: lea rdi, s_reg_r8 (0x402ada)
+E8 6E FB FF FF                             # 0x400915: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x40091a: cmp rax, 1
+0F 85 0D 00 00 00                          # 0x400921: jne pr_next_8 (0x400934)
+48 B8 08 00 00 00 00 00 00 00              # 0x400927: mov rax, 0x8
+41 5C                                      # 0x400931: pop r12
+C3                                         # 0x400933: ret
+
+# :pr_next_8 (0x400934)
+4C 89 E6                                   # 0x400934: mov rsi, r12
+48 BF DD 2A 40 00 00 00 00 00              # 0x400937: lea rdi, s_reg_r9 (0x402add)
+E8 42 FB FF FF                             # 0x400941: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x400946: cmp rax, 1
+0F 85 0D 00 00 00                          # 0x40094d: jne pr_next_9 (0x400960)
+48 B8 09 00 00 00 00 00 00 00              # 0x400953: mov rax, 0x9
+41 5C                                      # 0x40095d: pop r12
+C3                                         # 0x40095f: ret
+
+# :pr_next_9 (0x400960)
+4C 89 E6                                   # 0x400960: mov rsi, r12
+48 BF E0 2A 40 00 00 00 00 00              # 0x400963: lea rdi, s_reg_r10 (0x402ae0)
+E8 16 FB FF FF                             # 0x40096d: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x400972: cmp rax, 1
+0F 85 0D 00 00 00                          # 0x400979: jne pr_next_10 (0x40098c)
+48 B8 0A 00 00 00 00 00 00 00              # 0x40097f: mov rax, 0xa
+41 5C                                      # 0x400989: pop r12
+C3                                         # 0x40098b: ret
+
+# :pr_next_10 (0x40098c)
+4C 89 E6                                   # 0x40098c: mov rsi, r12
+48 BF E4 2A 40 00 00 00 00 00              # 0x40098f: lea rdi, s_reg_r11 (0x402ae4)
+E8 EA FA FF FF                             # 0x400999: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x40099e: cmp rax, 1
+0F 85 0D 00 00 00                          # 0x4009a5: jne pr_next_11 (0x4009b8)
+48 B8 0B 00 00 00 00 00 00 00              # 0x4009ab: mov rax, 0xb
+41 5C                                      # 0x4009b5: pop r12
+C3                                         # 0x4009b7: ret
+
+# :pr_next_11 (0x4009b8)
+4C 89 E6                                   # 0x4009b8: mov rsi, r12
+48 BF E8 2A 40 00 00 00 00 00              # 0x4009bb: lea rdi, s_reg_r12 (0x402ae8)
+E8 BE FA FF FF                             # 0x4009c5: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4009ca: cmp rax, 1
+0F 85 0D 00 00 00                          # 0x4009d1: jne pr_next_12 (0x4009e4)
+48 B8 0C 00 00 00 00 00 00 00              # 0x4009d7: mov rax, 0xc
+41 5C                                      # 0x4009e1: pop r12
+C3                                         # 0x4009e3: ret
+
+# :pr_next_12 (0x4009e4)
+4C 89 E6                                   # 0x4009e4: mov rsi, r12
+48 BF EC 2A 40 00 00 00 00 00              # 0x4009e7: lea rdi, s_reg_r13 (0x402aec)
+E8 92 FA FF FF                             # 0x4009f1: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4009f6: cmp rax, 1
+0F 85 0D 00 00 00                          # 0x4009fd: jne pr_next_13 (0x400a10)
+48 B8 0D 00 00 00 00 00 00 00              # 0x400a03: mov rax, 0xd
+41 5C                                      # 0x400a0d: pop r12
+C3                                         # 0x400a0f: ret
+
+# :pr_next_13 (0x400a10)
+4C 89 E6                                   # 0x400a10: mov rsi, r12
+48 BF F0 2A 40 00 00 00 00 00              # 0x400a13: lea rdi, s_reg_r14 (0x402af0)
+E8 66 FA FF FF                             # 0x400a1d: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x400a22: cmp rax, 1
+0F 85 0D 00 00 00                          # 0x400a29: jne pr_next_14 (0x400a3c)
+48 B8 0E 00 00 00 00 00 00 00              # 0x400a2f: mov rax, 0xe
+41 5C                                      # 0x400a39: pop r12
+C3                                         # 0x400a3b: ret
+
+# :pr_next_14 (0x400a3c)
+4C 89 E6                                   # 0x400a3c: mov rsi, r12
+48 BF F4 2A 40 00 00 00 00 00              # 0x400a3f: lea rdi, s_reg_r15 (0x402af4)
+E8 3A FA FF FF                             # 0x400a49: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x400a4e: cmp rax, 1
+0F 85 0D 00 00 00                          # 0x400a55: jne pr_next_15 (0x400a68)
+48 B8 0F 00 00 00 00 00 00 00              # 0x400a5b: mov rax, 0xf
+41 5C                                      # 0x400a65: pop r12
+C3                                         # 0x400a67: ret
+
+# :pr_next_15 (0x400a68)
+E9 CA F7 FF FF                             # 0x400a68: jmp exit_err (0x400237)
+
+# :read_reg (0x400a6d)
+48 BF 40 F1 40 00 00 00 00 00              # 0x400a6d: mov rdi, 0x40f140
+E8 36 F9 FF FF                             # 0x400a77: call read_tok (0x4003b2)
+48 BE 40 F1 40 00 00 00 00 00              # 0x400a7c: mov rsi, 0x40f140
+E8 18 FD FF FF                             # 0x400a86: call parse_reg (0x4007a3)
+C3                                         # 0x400a8b: ret
+
+# :parse_mem (0x400a8c)
+41 54                                      # 0x400a8c: push r12
+41 55                                      # 0x400a8e: push r13
+48 BF 40 F1 40 00 00 00 00 00              # 0x400a90: mov rdi, 0x40f140
+E8 13 F9 FF FF                             # 0x400a9a: call read_tok (0x4003b2)
+49 BC 41 F1 40 00 00 00 00 00              # 0x400a9f: mov r12, 0x40f141
+4D 89 E5                                   # 0x400aa9: mov r13, r12
+
+# :pm_scan (0x400aac)
+49 0F B6 85 00 00 00 00                    # 0x400aac: movzx rax, byte [r13+0]
+48 81 F8 00 00 00 00                       # 0x400ab4: cmp rax, 0
+0F 84 76 F7 FF FF                          # 0x400abb: je exit_err (0x400237)
+48 81 F8 5D 00 00 00                       # 0x400ac1: cmp rax, 93
+0F 84 26 00 00 00                          # 0x400ac8: je pm_no_disp (0x400af4)
+48 81 F8 2B 00 00 00                       # 0x400ace: cmp rax, 43
+0F 84 41 00 00 00                          # 0x400ad5: je pm_plus (0x400b1c)
+48 81 F8 2D 00 00 00                       # 0x400adb: cmp rax, 45
+0F 84 66 00 00 00                          # 0x400ae2: je pm_minus (0x400b4e)
+49 81 C5 01 00 00 00                       # 0x400ae8: add r13, 1
+E9 B8 FF FF FF                             # 0x400aef: jmp pm_scan (0x400aac)
+
+# :pm_no_disp (0x400af4)
+48 B8 00 00 00 00 00 00 00 00              # 0x400af4: mov rax, 0x0
+41 88 85 00 00 00 00                       # 0x400afe: mov byte [r13+0], raxb
+4C 89 E6                                   # 0x400b05: mov rsi, r12
+E8 96 FC FF FF                             # 0x400b08: call parse_reg (0x4007a3)
+48 BA 00 00 00 00 00 00 00 00              # 0x400b0d: mov rdx, 0x0
+41 5D                                      # 0x400b17: pop r13
+41 5C                                      # 0x400b19: pop r12
+C3                                         # 0x400b1b: ret
+
+# :pm_plus (0x400b1c)
+48 B8 00 00 00 00 00 00 00 00              # 0x400b1c: mov rax, 0x0
+41 88 85 00 00 00 00                       # 0x400b26: mov byte [r13+0], raxb
+4C 89 E6                                   # 0x400b2d: mov rsi, r12
+E8 6E FC FF FF                             # 0x400b30: call parse_reg (0x4007a3)
+50                                         # 0x400b35: push rax
+4C 89 EE                                   # 0x400b36: mov rsi, r13
+48 81 C6 01 00 00 00                       # 0x400b39: add rsi, 1
+E8 EF FA FF FF                             # 0x400b40: call parse_int (0x400634)
+48 89 C2                                   # 0x400b45: mov rdx, rax
+58                                         # 0x400b48: pop rax
+41 5D                                      # 0x400b49: pop r13
+41 5C                                      # 0x400b4b: pop r12
+C3                                         # 0x400b4d: ret
+
+# :pm_minus (0x400b4e)
+48 B8 00 00 00 00 00 00 00 00              # 0x400b4e: mov rax, 0x0
+41 88 85 00 00 00 00                       # 0x400b58: mov byte [r13+0], raxb
+4C 89 E6                                   # 0x400b5f: mov rsi, r12
+E8 3C FC FF FF                             # 0x400b62: call parse_reg (0x4007a3)
+50                                         # 0x400b67: push rax
+4C 89 EE                                   # 0x400b68: mov rsi, r13
+48 81 C6 01 00 00 00                       # 0x400b6b: add rsi, 1
+E8 BD FA FF FF                             # 0x400b72: call parse_int (0x400634)
+48 F7 D8                                   # 0x400b77: neg rax
+48 89 C2                                   # 0x400b7a: mov rdx, rax
+58                                         # 0x400b7d: pop rax
+41 5D                                      # 0x400b7e: pop r13
+41 5C                                      # 0x400b80: pop r12
+C3                                         # 0x400b82: ret
+
+# :emit_rex (0x400b83)
+48 B8 40 00 00 00 00 00 00 00              # 0x400b83: mov rax, 0x40
+48 81 FF 00 00 00 00                       # 0x400b8d: cmp rdi, 0
+0F 84 07 00 00 00                          # 0x400b94: je er_no_w (0x400ba1)
+48 81 C8 08 00 00 00                       # 0x400b9a: or rax, 8
+
+# :er_no_w (0x400ba1)
+49 89 F0                                   # 0x400ba1: mov r8, rsi
+49 81 E0 08 00 00 00                       # 0x400ba4: and r8, 8
+49 81 F8 00 00 00 00                       # 0x400bab: cmp r8, 0
+0F 84 07 00 00 00                          # 0x400bb2: je er_no_r (0x400bbf)
+48 81 C8 04 00 00 00                       # 0x400bb8: or rax, 4
+
+# :er_no_r (0x400bbf)
+49 89 D0                                   # 0x400bbf: mov r8, rdx
+49 81 E0 08 00 00 00                       # 0x400bc2: and r8, 8
+49 81 F8 00 00 00 00                       # 0x400bc9: cmp r8, 0
+0F 84 07 00 00 00                          # 0x400bd0: je er_no_b (0x400bdd)
+48 81 C8 01 00 00 00                       # 0x400bd6: or rax, 1
+
+# :er_no_b (0x400bdd)
+E8 6B F6 FF FF                             # 0x400bdd: call emit_b (0x40024d)
+C3                                         # 0x400be2: ret
+
+# :emit_modrm_rr (0x400be3)
+48 89 F0                                   # 0x400be3: mov rax, rsi
+48 81 E0 07 00 00 00                       # 0x400be6: and rax, 7
+48 C1 E0 03                                # 0x400bed: shl rax, 3
+49 89 D0                                   # 0x400bf1: mov r8, rdx
+49 81 E0 07 00 00 00                       # 0x400bf4: and r8, 7
+4C 09 C0                                   # 0x400bfb: or rax, r8
+48 81 C8 C0 00 00 00                       # 0x400bfe: or rax, 192
+E8 43 F6 FF FF                             # 0x400c05: call emit_b (0x40024d)
+C3                                         # 0x400c0a: ret
+
+# :emit_modrm_mem (0x400c0b)
+51                                         # 0x400c0b: push rcx
+52                                         # 0x400c0c: push rdx
+48 89 F0                                   # 0x400c0d: mov rax, rsi
+48 81 E0 07 00 00 00                       # 0x400c10: and rax, 7
+48 C1 E0 03                                # 0x400c17: shl rax, 3
+49 89 D0                                   # 0x400c1b: mov r8, rdx
+49 81 E0 07 00 00 00                       # 0x400c1e: and r8, 7
+4C 09 C0                                   # 0x400c25: or rax, r8
+48 81 C8 80 00 00 00                       # 0x400c28: or rax, 128
+E8 19 F6 FF FF                             # 0x400c2f: call emit_b (0x40024d)
+5A                                         # 0x400c34: pop rdx
+49 89 D0                                   # 0x400c35: mov r8, rdx
+49 81 E0 07 00 00 00                       # 0x400c38: and r8, 7
+49 81 F8 04 00 00 00                       # 0x400c3f: cmp r8, 4
+0F 85 0F 00 00 00                          # 0x400c46: jne emm_no_sib (0x400c5b)
+48 B8 24 00 00 00 00 00 00 00              # 0x400c4c: mov rax, 0x24
+E8 F2 F5 FF FF                             # 0x400c56: call emit_b (0x40024d)
+
+# :emm_no_sib (0x400c5b)
+58                                         # 0x400c5b: pop rax
+E8 4C F6 FF FF                             # 0x400c5c: call emit_u32 (0x4002ad)
+C3                                         # 0x400c61: ret
+
+# :do_alu_rr (0x400c62)
+E8 06 FE FF FF                             # 0x400c62: call read_reg (0x400a6d)
+49 BB 30 F0 40 00 00 00 00 00              # 0x400c67: mov r11, 0x40f030
+49 89 83 00 00 00 00                       # 0x400c71: mov [r11+0], rax
+E8 F0 FD FF FF                             # 0x400c78: call read_reg (0x400a6d)
+49 BB 38 F0 40 00 00 00 00 00              # 0x400c7d: mov r11, 0x40f038
+49 89 83 00 00 00 00                       # 0x400c87: mov [r11+0], rax
+48 BF 01 00 00 00 00 00 00 00              # 0x400c8e: mov rdi, 0x1
+48 BE 38 F0 40 00 00 00 00 00              # 0x400c98: mov rsi, 0x40f038
+48 8B B6 00 00 00 00                       # 0x400ca2: mov rsi, [rsi+0]
+48 BA 30 F0 40 00 00 00 00 00              # 0x400ca9: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x400cb3: mov rdx, [rdx+0]
+E8 C4 FE FF FF                             # 0x400cba: call emit_rex (0x400b83)
+4C 89 E0                                   # 0x400cbf: mov rax, r12
+E8 86 F5 FF FF                             # 0x400cc2: call emit_b (0x40024d)
+48 BE 38 F0 40 00 00 00 00 00              # 0x400cc7: mov rsi, 0x40f038
+48 8B B6 00 00 00 00                       # 0x400cd1: mov rsi, [rsi+0]
+48 BA 30 F0 40 00 00 00 00 00              # 0x400cd8: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x400ce2: mov rdx, [rdx+0]
+E8 F5 FE FF FF                             # 0x400ce9: call emit_modrm_rr (0x400be3)
+E9 84 03 00 00                             # 0x400cee: jmp pass_loop (0x401077)
+
+# :do_alu_ri (0x400cf3)
+E8 75 FD FF FF                             # 0x400cf3: call read_reg (0x400a6d)
+49 BB 30 F0 40 00 00 00 00 00              # 0x400cf8: mov r11, 0x40f030
+49 89 83 00 00 00 00                       # 0x400d02: mov [r11+0], rax
+48 BF 40 F1 40 00 00 00 00 00              # 0x400d09: mov rdi, 0x40f140
+E8 9A F6 FF FF                             # 0x400d13: call read_tok (0x4003b2)
+48 BE 40 F1 40 00 00 00 00 00              # 0x400d18: mov rsi, 0x40f140
+E8 0D F9 FF FF                             # 0x400d22: call parse_int (0x400634)
+49 BB 38 F0 40 00 00 00 00 00              # 0x400d27: mov r11, 0x40f038
+49 89 83 00 00 00 00                       # 0x400d31: mov [r11+0], rax
+48 BF 01 00 00 00 00 00 00 00              # 0x400d38: mov rdi, 0x1
+48 BE 00 00 00 00 00 00 00 00              # 0x400d42: mov rsi, 0x0
+48 BA 30 F0 40 00 00 00 00 00              # 0x400d4c: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x400d56: mov rdx, [rdx+0]
+E8 21 FE FF FF                             # 0x400d5d: call emit_rex (0x400b83)
+48 B8 81 00 00 00 00 00 00 00              # 0x400d62: mov rax, 0x81
+E8 DC F4 FF FF                             # 0x400d6c: call emit_b (0x40024d)
+4C 89 E6                                   # 0x400d71: mov rsi, r12
+48 BA 30 F0 40 00 00 00 00 00              # 0x400d74: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x400d7e: mov rdx, [rdx+0]
+E8 59 FE FF FF                             # 0x400d85: call emit_modrm_rr (0x400be3)
+48 B8 38 F0 40 00 00 00 00 00              # 0x400d8a: mov rax, 0x40f038
+48 8B 80 00 00 00 00                       # 0x400d94: mov rax, [rax+0]
+E8 0D F5 FF FF                             # 0x400d9b: call emit_u32 (0x4002ad)
+E9 D2 02 00 00                             # 0x400da0: jmp pass_loop (0x401077)
+
+# :do_shift_cl (0x400da5)
+E8 C3 FC FF FF                             # 0x400da5: call read_reg (0x400a6d)
+49 BB 30 F0 40 00 00 00 00 00              # 0x400daa: mov r11, 0x40f030
+49 89 83 00 00 00 00                       # 0x400db4: mov [r11+0], rax
+48 BF 40 F1 40 00 00 00 00 00              # 0x400dbb: mov rdi, 0x40f140
+E8 E8 F5 FF FF                             # 0x400dc5: call read_tok (0x4003b2)
+48 BF 01 00 00 00 00 00 00 00              # 0x400dca: mov rdi, 0x1
+48 BE 00 00 00 00 00 00 00 00              # 0x400dd4: mov rsi, 0x0
+48 BA 30 F0 40 00 00 00 00 00              # 0x400dde: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x400de8: mov rdx, [rdx+0]
+E8 8F FD FF FF                             # 0x400def: call emit_rex (0x400b83)
+48 B8 D3 00 00 00 00 00 00 00              # 0x400df4: mov rax, 0xd3
+E8 4A F4 FF FF                             # 0x400dfe: call emit_b (0x40024d)
+4C 89 E6                                   # 0x400e03: mov rsi, r12
+48 BA 30 F0 40 00 00 00 00 00              # 0x400e06: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x400e10: mov rdx, [rdx+0]
+E8 C7 FD FF FF                             # 0x400e17: call emit_modrm_rr (0x400be3)
+E9 56 02 00 00                             # 0x400e1c: jmp pass_loop (0x401077)
+
+# :do_shift_imm (0x400e21)
+E8 47 FC FF FF                             # 0x400e21: call read_reg (0x400a6d)
+49 BB 30 F0 40 00 00 00 00 00              # 0x400e26: mov r11, 0x40f030
+49 89 83 00 00 00 00                       # 0x400e30: mov [r11+0], rax
+48 BF 40 F1 40 00 00 00 00 00              # 0x400e37: mov rdi, 0x40f140
+E8 6C F5 FF FF                             # 0x400e41: call read_tok (0x4003b2)
+48 BE 40 F1 40 00 00 00 00 00              # 0x400e46: mov rsi, 0x40f140
+E8 DF F7 FF FF                             # 0x400e50: call parse_int (0x400634)
+49 BB 38 F0 40 00 00 00 00 00              # 0x400e55: mov r11, 0x40f038
+49 89 83 00 00 00 00                       # 0x400e5f: mov [r11+0], rax
+48 BF 01 00 00 00 00 00 00 00              # 0x400e66: mov rdi, 0x1
+48 BE 00 00 00 00 00 00 00 00              # 0x400e70: mov rsi, 0x0
+48 BA 30 F0 40 00 00 00 00 00              # 0x400e7a: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x400e84: mov rdx, [rdx+0]
+E8 F3 FC FF FF                             # 0x400e8b: call emit_rex (0x400b83)
+48 B8 C1 00 00 00 00 00 00 00              # 0x400e90: mov rax, 0xc1
+E8 AE F3 FF FF                             # 0x400e9a: call emit_b (0x40024d)
+4C 89 E6                                   # 0x400e9f: mov rsi, r12
+48 BA 30 F0 40 00 00 00 00 00              # 0x400ea2: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x400eac: mov rdx, [rdx+0]
+E8 2B FD FF FF                             # 0x400eb3: call emit_modrm_rr (0x400be3)
+48 B8 38 F0 40 00 00 00 00 00              # 0x400eb8: mov rax, 0x40f038
+48 8B 80 00 00 00 00                       # 0x400ec2: mov rax, [rax+0]
+E8 7F F3 FF FF                             # 0x400ec9: call emit_b (0x40024d)
+E9 A4 01 00 00                             # 0x400ece: jmp pass_loop (0x401077)
+
+# :do_jcc (0x400ed3)
+48 BF 40 F1 40 00 00 00 00 00              # 0x400ed3: mov rdi, 0x40f140
+E8 D0 F4 FF FF                             # 0x400edd: call read_tok (0x4003b2)
+48 BE 40 F1 40 00 00 00 00 00              # 0x400ee2: mov rsi, 0x40f140
+E8 AF F6 FF FF                             # 0x400eec: call sym_find (0x4005a0)
+49 BB 30 F0 40 00 00 00 00 00              # 0x400ef1: mov r11, 0x40f030
+49 89 83 00 00 00 00                       # 0x400efb: mov [r11+0], rax
+48 B8 0F 00 00 00 00 00 00 00              # 0x400f02: mov rax, 0xf
+E8 3C F3 FF FF                             # 0x400f0c: call emit_b (0x40024d)
+4C 89 E0                                   # 0x400f11: mov rax, r12
+E8 34 F3 FF FF                             # 0x400f14: call emit_b (0x40024d)
+48 B8 30 F0 40 00 00 00 00 00              # 0x400f19: mov rax, 0x40f030
+48 8B 80 00 00 00 00                       # 0x400f23: mov rax, [rax+0]
+48 BB 08 F0 40 00 00 00 00 00              # 0x400f2a: mov rbx, 0x40f008
+48 8B 9B 00 00 00 00                       # 0x400f34: mov rbx, [rbx+0]
+48 81 C3 04 00 40 00                       # 0x400f3b: add rbx, 4194308
+48 29 D8                                   # 0x400f42: sub rax, rbx
+E8 63 F3 FF FF                             # 0x400f45: call emit_u32 (0x4002ad)
+E9 28 01 00 00                             # 0x400f4a: jmp pass_loop (0x401077)
+
+# :do_setcc (0x400f4f)
+E8 19 FB FF FF                             # 0x400f4f: call read_reg (0x400a6d)
+49 BB 30 F0 40 00 00 00 00 00              # 0x400f54: mov r11, 0x40f030
+49 89 83 00 00 00 00                       # 0x400f5e: mov [r11+0], rax
+48 BF 00 00 00 00 00 00 00 00              # 0x400f65: mov rdi, 0x0
+48 BE 00 00 00 00 00 00 00 00              # 0x400f6f: mov rsi, 0x0
+48 BA 30 F0 40 00 00 00 00 00              # 0x400f79: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x400f83: mov rdx, [rdx+0]
+E8 F4 FB FF FF                             # 0x400f8a: call emit_rex (0x400b83)
+48 B8 0F 00 00 00 00 00 00 00              # 0x400f8f: mov rax, 0xf
+E8 AF F2 FF FF                             # 0x400f99: call emit_b (0x40024d)
+4C 89 E0                                   # 0x400f9e: mov rax, r12
+E8 A7 F2 FF FF                             # 0x400fa1: call emit_b (0x40024d)
+48 BE 00 00 00 00 00 00 00 00              # 0x400fa6: mov rsi, 0x0
+48 BA 30 F0 40 00 00 00 00 00              # 0x400fb0: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x400fba: mov rdx, [rdx+0]
+E8 1D FC FF FF                             # 0x400fc1: call emit_modrm_rr (0x400be3)
+48 BF 01 00 00 00 00 00 00 00              # 0x400fc6: mov rdi, 0x1
+48 BE 30 F0 40 00 00 00 00 00              # 0x400fd0: mov rsi, 0x40f030
+48 8B B6 00 00 00 00                       # 0x400fda: mov rsi, [rsi+0]
+48 BA 30 F0 40 00 00 00 00 00              # 0x400fe1: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x400feb: mov rdx, [rdx+0]
+E8 8C FB FF FF                             # 0x400ff2: call emit_rex (0x400b83)
+48 B8 0F 00 00 00 00 00 00 00              # 0x400ff7: mov rax, 0xf
+E8 47 F2 FF FF                             # 0x401001: call emit_b (0x40024d)
+48 B8 B6 00 00 00 00 00 00 00              # 0x401006: mov rax, 0xb6
+E8 38 F2 FF FF                             # 0x401010: call emit_b (0x40024d)
+48 BE 30 F0 40 00 00 00 00 00              # 0x401015: mov rsi, 0x40f030
+48 8B B6 00 00 00 00                       # 0x40101f: mov rsi, [rsi+0]
+48 BA 30 F0 40 00 00 00 00 00              # 0x401026: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x401030: mov rdx, [rdx+0]
+E8 A7 FB FF FF                             # 0x401037: call emit_modrm_rr (0x400be3)
+E9 36 00 00 00                             # 0x40103c: jmp pass_loop (0x401077)
+
+# :run_pass (0x401041)
+48 B8 00 00 41 00 00 00 00 00              # 0x401041: mov rax, 0x410000
+49 BB 20 F0 40 00 00 00 00 00              # 0x40104b: mov r11, 0x40f020
+49 89 83 00 00 00 00                       # 0x401055: mov [r11+0], rax
+48 B8 78 00 00 00 00 00 00 00              # 0x40105c: mov rax, 0x78
+49 BB 08 F0 40 00 00 00 00 00              # 0x401066: mov r11, 0x40f008
+49 89 83 00 00 00 00                       # 0x401070: mov [r11+0], rax
+
+# :pass_loop (0x401077)
+48 BF 00 F1 40 00 00 00 00 00              # 0x401077: mov rdi, 0x40f100
+E8 2C F3 FF FF                             # 0x401081: call read_tok (0x4003b2)
+48 81 F8 00 00 00 00                       # 0x401086: cmp rax, 0
+0F 84 26 1A 00 00                          # 0x40108d: je pass_done (0x402ab9)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401093: mov rsi, 0x40f100
+48 0F B6 86 00 00 00 00                    # 0x40109d: movzx rax, byte [rsi+0]
+48 81 F8 3A 00 00 00                       # 0x4010a5: cmp rax, 58
+0F 85 4A 00 00 00                          # 0x4010ac: jne not_label (0x4010fc)
+48 B8 18 F0 40 00 00 00 00 00              # 0x4010b2: mov rax, 0x40f018
+48 8B 80 00 00 00 00                       # 0x4010bc: mov rax, [rax+0]
+48 81 F8 00 00 00 00                       # 0x4010c3: cmp rax, 0
+0F 85 A7 FF FF FF                          # 0x4010ca: jne pass_loop (0x401077)
+48 BE 01 F1 40 00 00 00 00 00              # 0x4010d0: mov rsi, 0x40f101
+48 BA 08 F0 40 00 00 00 00 00              # 0x4010da: mov rdx, 0x40f008
+48 8B 92 00 00 00 00                       # 0x4010e4: mov rdx, [rdx+0]
+48 81 C2 00 00 40 00                       # 0x4010eb: add rdx, 4194304
+E8 E0 F3 FF FF                             # 0x4010f2: call sym_add (0x4004d7)
+E9 7B FF FF FF                             # 0x4010f7: jmp pass_loop (0x401077)
+
+# :not_label (0x4010fc)
+48 BE 00 F1 40 00 00 00 00 00              # 0x4010fc: mov rsi, 0x40f100
+48 BF F8 2A 40 00 00 00 00 00              # 0x401106: lea rdi, s_op_dot_byte (0x402af8)
+E8 73 F3 FF FF                             # 0x401110: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401115: cmp rax, 1
+0F 84 AB 09 00 00                          # 0x40111c: je op_dot_byte (0x401acd)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401122: mov rsi, 0x40f100
+48 BF FE 2A 40 00 00 00 00 00              # 0x40112c: lea rdi, s_op_dot_quad (0x402afe)
+E8 4D F3 FF FF                             # 0x401136: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x40113b: cmp rax, 1
+0F 84 AD 09 00 00                          # 0x401142: je op_dot_quad (0x401af5)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401148: mov rsi, 0x40f100
+48 BF 04 2B 40 00 00 00 00 00              # 0x401152: lea rdi, s_op_dot_zero (0x402b04)
+E8 27 F3 FF FF                             # 0x40115c: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401161: cmp rax, 1
+0F 84 AF 09 00 00                          # 0x401168: je op_dot_zero (0x401b1d)
+48 BE 00 F1 40 00 00 00 00 00              # 0x40116e: mov rsi, 0x40f100
+48 BF 0A 2B 40 00 00 00 00 00              # 0x401178: lea rdi, s_op_dot_ascii (0x402b0a)
+E8 01 F3 FF FF                             # 0x401182: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401187: cmp rax, 1
+0F 84 D2 09 00 00                          # 0x40118e: je op_dot_ascii (0x401b66)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401194: mov rsi, 0x40f100
+48 BF 11 2B 40 00 00 00 00 00              # 0x40119e: lea rdi, s_op_ret (0x402b11)
+E8 DB F2 FF FF                             # 0x4011a8: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4011ad: cmp rax, 1
+0F 84 AA 0A 00 00                          # 0x4011b4: je op_ret (0x401c64)
+48 BE 00 F1 40 00 00 00 00 00              # 0x4011ba: mov rsi, 0x40f100
+48 BF 15 2B 40 00 00 00 00 00              # 0x4011c4: lea rdi, s_op_syscall (0x402b15)
+E8 B5 F2 FF FF                             # 0x4011ce: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4011d3: cmp rax, 1
+0F 84 AC 0A 00 00                          # 0x4011da: je op_syscall (0x401c8c)
+48 BE 00 F1 40 00 00 00 00 00              # 0x4011e0: mov rsi, 0x40f100
+48 BF 1D 2B 40 00 00 00 00 00              # 0x4011ea: lea rdi, s_op_cqo (0x402b1d)
+E8 8F F2 FF FF                             # 0x4011f4: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4011f9: cmp rax, 1
+0F 84 CC 0A 00 00                          # 0x401200: je op_cqo (0x401cd2)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401206: mov rsi, 0x40f100
+48 BF 21 2B 40 00 00 00 00 00              # 0x401210: lea rdi, s_op_ud2 (0x402b21)
+E8 69 F2 FF FF                             # 0x40121a: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x40121f: cmp rax, 1
+0F 84 83 0A 00 00                          # 0x401226: je op_ud2 (0x401caf)
+48 BE 00 F1 40 00 00 00 00 00              # 0x40122c: mov rsi, 0x40f100
+48 BF 25 2B 40 00 00 00 00 00              # 0x401236: lea rdi, s_op_nop (0x402b25)
+E8 43 F2 FF FF                             # 0x401240: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401245: cmp rax, 1
+0F 84 26 0A 00 00                          # 0x40124c: je op_nop (0x401c78)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401252: mov rsi, 0x40f100
+48 BF 29 2B 40 00 00 00 00 00              # 0x40125c: lea rdi, s_op_push (0x402b29)
+E8 1D F2 FF FF                             # 0x401266: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x40126b: cmp rax, 1
+0F 84 7D 0A 00 00                          # 0x401272: je op_push (0x401cf5)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401278: mov rsi, 0x40f100
+48 BF 2E 2B 40 00 00 00 00 00              # 0x401282: lea rdi, s_op_pop (0x402b2e)
+E8 F7 F1 FF FF                             # 0x40128c: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401291: cmp rax, 1
+0F 84 C0 0A 00 00                          # 0x401298: je op_pop (0x401d5e)
+48 BE 00 F1 40 00 00 00 00 00              # 0x40129e: mov rsi, 0x40f100
+48 BF 32 2B 40 00 00 00 00 00              # 0x4012a8: lea rdi, s_op_neg (0x402b32)
+E8 D1 F1 FF FF                             # 0x4012b2: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4012b7: cmp rax, 1
+0F 84 03 0B 00 00                          # 0x4012be: je op_neg (0x401dc7)
+48 BE 00 F1 40 00 00 00 00 00              # 0x4012c4: mov rsi, 0x40f100
+48 BF 36 2B 40 00 00 00 00 00              # 0x4012ce: lea rdi, s_op_not (0x402b36)
+E8 AB F1 FF FF                             # 0x4012d8: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4012dd: cmp rax, 1
+0F 84 51 0B 00 00                          # 0x4012e4: je op_not (0x401e3b)
+48 BE 00 F1 40 00 00 00 00 00              # 0x4012ea: mov rsi, 0x40f100
+48 BF 3A 2B 40 00 00 00 00 00              # 0x4012f4: lea rdi, s_op_idiv (0x402b3a)
+E8 85 F1 FF FF                             # 0x4012fe: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401303: cmp rax, 1
+0F 84 9F 0B 00 00                          # 0x40130a: je op_idiv (0x401eaf)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401310: mov rsi, 0x40f100
+48 BF 3F 2B 40 00 00 00 00 00              # 0x40131a: lea rdi, s_op_callr (0x402b3f)
+E8 5F F1 FF FF                             # 0x401324: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401329: cmp rax, 1
+0F 84 ED 0B 00 00                          # 0x401330: je op_callr (0x401f23)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401336: mov rsi, 0x40f100
+48 BF 45 2B 40 00 00 00 00 00              # 0x401340: lea rdi, s_op_movi (0x402b45)
+E8 39 F1 FF FF                             # 0x40134a: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x40134f: cmp rax, 1
+0F 84 3B 0C 00 00                          # 0x401356: je op_movi (0x401f97)
+48 BE 00 F1 40 00 00 00 00 00              # 0x40135c: mov rsi, 0x40f100
+48 BF 4A 2B 40 00 00 00 00 00              # 0x401366: lea rdi, s_op_lea (0x402b4a)
+E8 13 F1 FF FF                             # 0x401370: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401375: cmp rax, 1
+0F 84 C3 0C 00 00                          # 0x40137c: je op_lea (0x402045)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401382: mov rsi, 0x40f100
+48 BF 4E 2B 40 00 00 00 00 00              # 0x40138c: lea rdi, s_op_jmp (0x402b4e)
+E8 ED F0 FF FF                             # 0x401396: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x40139b: cmp rax, 1
+0F 84 4B 0D 00 00                          # 0x4013a2: je op_jmp (0x4020f3)
+48 BE 00 F1 40 00 00 00 00 00              # 0x4013a8: mov rsi, 0x40f100
+48 BF 52 2B 40 00 00 00 00 00              # 0x4013b2: lea rdi, s_op_call (0x402b52)
+E8 C7 F0 FF FF                             # 0x4013bc: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4013c1: cmp rax, 1
+0F 84 99 0D 00 00                          # 0x4013c8: je op_call (0x402167)
+48 BE 00 F1 40 00 00 00 00 00              # 0x4013ce: mov rsi, 0x40f100
+48 BF 57 2B 40 00 00 00 00 00              # 0x4013d8: lea rdi, s_op_mov (0x402b57)
+E8 A1 F0 FF FF                             # 0x4013e2: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4013e7: cmp rax, 1
+0F 84 E7 0D 00 00                          # 0x4013ee: je op_mov (0x4021db)
+48 BE 00 F1 40 00 00 00 00 00              # 0x4013f4: mov rsi, 0x40f100
+48 BF 5B 2B 40 00 00 00 00 00              # 0x4013fe: lea rdi, s_op_add (0x402b5b)
+E8 7B F0 FF FF                             # 0x401408: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x40140d: cmp rax, 1
+0F 84 D0 0D 00 00                          # 0x401414: je op_add (0x4021ea)
+48 BE 00 F1 40 00 00 00 00 00              # 0x40141a: mov rsi, 0x40f100
+48 BF 5F 2B 40 00 00 00 00 00              # 0x401424: lea rdi, s_op_sub (0x402b5f)
+E8 55 F0 FF FF                             # 0x40142e: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401433: cmp rax, 1
+0F 84 B9 0D 00 00                          # 0x40143a: je op_sub (0x4021f9)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401440: mov rsi, 0x40f100
+48 BF 63 2B 40 00 00 00 00 00              # 0x40144a: lea rdi, s_op_imul (0x402b63)
+E8 2F F0 FF FF                             # 0x401454: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401459: cmp rax, 1
+0F 84 ED 0D 00 00                          # 0x401460: je op_imul (0x402253)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401466: mov rsi, 0x40f100
+48 BF 68 2B 40 00 00 00 00 00              # 0x401470: lea rdi, s_op_and (0x402b68)
+E8 09 F0 FF FF                             # 0x40147a: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x40147f: cmp rax, 1
+0F 84 7C 0D 00 00                          # 0x401486: je op_and (0x402208)
+48 BE 00 F1 40 00 00 00 00 00              # 0x40148c: mov rsi, 0x40f100
+48 BF 6C 2B 40 00 00 00 00 00              # 0x401496: lea rdi, s_op_or (0x402b6c)
+E8 E3 EF FF FF                             # 0x4014a0: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4014a5: cmp rax, 1
+0F 84 65 0D 00 00                          # 0x4014ac: je op_or (0x402217)
+48 BE 00 F1 40 00 00 00 00 00              # 0x4014b2: mov rsi, 0x40f100
+48 BF 6F 2B 40 00 00 00 00 00              # 0x4014bc: lea rdi, s_op_xor (0x402b6f)
+E8 BD EF FF FF                             # 0x4014c6: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4014cb: cmp rax, 1
+0F 84 4E 0D 00 00                          # 0x4014d2: je op_xor (0x402226)
+48 BE 00 F1 40 00 00 00 00 00              # 0x4014d8: mov rsi, 0x40f100
+48 BF 73 2B 40 00 00 00 00 00              # 0x4014e2: lea rdi, s_op_cmp (0x402b73)
+E8 97 EF FF FF                             # 0x4014ec: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4014f1: cmp rax, 1
+0F 84 37 0D 00 00                          # 0x4014f8: je op_cmp (0x402235)
+48 BE 00 F1 40 00 00 00 00 00              # 0x4014fe: mov rsi, 0x40f100
+48 BF 77 2B 40 00 00 00 00 00              # 0x401508: lea rdi, s_op_test (0x402b77)
+E8 71 EF FF FF                             # 0x401512: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401517: cmp rax, 1
+0F 84 20 0D 00 00                          # 0x40151e: je op_test (0x402244)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401524: mov rsi, 0x40f100
+48 BF 7C 2B 40 00 00 00 00 00              # 0x40152e: lea rdi, s_op_addi (0x402b7c)
+E8 4B EF FF FF                             # 0x401538: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x40153d: cmp rax, 1
+0F 84 B0 0D 00 00                          # 0x401544: je op_addi (0x4022fa)
+48 BE 00 F1 40 00 00 00 00 00              # 0x40154a: mov rsi, 0x40f100
+48 BF 81 2B 40 00 00 00 00 00              # 0x401554: lea rdi, s_op_subi (0x402b81)
+E8 25 EF FF FF                             # 0x40155e: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401563: cmp rax, 1
+0F 84 99 0D 00 00                          # 0x40156a: je op_subi (0x402309)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401570: mov rsi, 0x40f100
+48 BF 86 2B 40 00 00 00 00 00              # 0x40157a: lea rdi, s_op_cmpi (0x402b86)
+E8 FF EE FF FF                             # 0x401584: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401589: cmp rax, 1
+0F 84 82 0D 00 00                          # 0x401590: je op_cmpi (0x402318)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401596: mov rsi, 0x40f100
+48 BF 8B 2B 40 00 00 00 00 00              # 0x4015a0: lea rdi, s_op_shl (0x402b8b)
+E8 D9 EE FF FF                             # 0x4015aa: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4015af: cmp rax, 1
+0F 84 6B 0D 00 00                          # 0x4015b6: je op_shl (0x402327)
+48 BE 00 F1 40 00 00 00 00 00              # 0x4015bc: mov rsi, 0x40f100
+48 BF 8F 2B 40 00 00 00 00 00              # 0x4015c6: lea rdi, s_op_shr (0x402b8f)
+E8 B3 EE FF FF                             # 0x4015d0: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4015d5: cmp rax, 1
+0F 84 54 0D 00 00                          # 0x4015dc: je op_shr (0x402336)
+48 BE 00 F1 40 00 00 00 00 00              # 0x4015e2: mov rsi, 0x40f100
+48 BF 93 2B 40 00 00 00 00 00              # 0x4015ec: lea rdi, s_op_sar (0x402b93)
+E8 8D EE FF FF                             # 0x4015f6: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4015fb: cmp rax, 1
+0F 84 3D 0D 00 00                          # 0x401602: je op_sar (0x402345)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401608: mov rsi, 0x40f100
+48 BF 97 2B 40 00 00 00 00 00              # 0x401612: lea rdi, s_op_shli (0x402b97)
+E8 67 EE FF FF                             # 0x40161c: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401621: cmp rax, 1
+0F 84 26 0D 00 00                          # 0x401628: je op_shli (0x402354)
+48 BE 00 F1 40 00 00 00 00 00              # 0x40162e: mov rsi, 0x40f100
+48 BF 9C 2B 40 00 00 00 00 00              # 0x401638: lea rdi, s_op_shri (0x402b9c)
+E8 41 EE FF FF                             # 0x401642: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401647: cmp rax, 1
+0F 84 0F 0D 00 00                          # 0x40164e: je op_shri (0x402363)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401654: mov rsi, 0x40f100
+48 BF A1 2B 40 00 00 00 00 00              # 0x40165e: lea rdi, s_op_sari (0x402ba1)
+E8 1B EE FF FF                             # 0x401668: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x40166d: cmp rax, 1
+0F 84 F8 0C 00 00                          # 0x401674: je op_sari (0x402372)
+48 BE 00 F1 40 00 00 00 00 00              # 0x40167a: mov rsi, 0x40f100
+48 BF A6 2B 40 00 00 00 00 00              # 0x401684: lea rdi, s_op_ld64 (0x402ba6)
+E8 F5 ED FF FF                             # 0x40168e: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401693: cmp rax, 1
+0F 84 E1 0C 00 00                          # 0x40169a: je op_ld64 (0x402381)
+48 BE 00 F1 40 00 00 00 00 00              # 0x4016a0: mov rsi, 0x40f100
+48 BF AB 2B 40 00 00 00 00 00              # 0x4016aa: lea rdi, s_op_st64 (0x402bab)
+E8 CF ED FF FF                             # 0x4016b4: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4016b9: cmp rax, 1
+0F 84 75 0D 00 00                          # 0x4016c0: je op_st64 (0x40243b)
+48 BE 00 F1 40 00 00 00 00 00              # 0x4016c6: mov rsi, 0x40f100
+48 BF B0 2B 40 00 00 00 00 00              # 0x4016d0: lea rdi, s_op_ld32 (0x402bb0)
+E8 A9 ED FF FF                             # 0x4016da: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4016df: cmp rax, 1
+0F 84 09 0E 00 00                          # 0x4016e6: je op_ld32 (0x4024f5)
+48 BE 00 F1 40 00 00 00 00 00              # 0x4016ec: mov rsi, 0x40f100
+48 BF B5 2B 40 00 00 00 00 00              # 0x4016f6: lea rdi, s_op_st32 (0x402bb5)
+E8 83 ED FF FF                             # 0x401700: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401705: cmp rax, 1
+0F 84 9D 0E 00 00                          # 0x40170c: je op_st32 (0x4025af)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401712: mov rsi, 0x40f100
+48 BF BA 2B 40 00 00 00 00 00              # 0x40171c: lea rdi, s_op_ld16 (0x402bba)
+E8 5D ED FF FF                             # 0x401726: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x40172b: cmp rax, 1
+0F 84 31 0F 00 00                          # 0x401732: je op_ld16 (0x402669)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401738: mov rsi, 0x40f100
+48 BF BF 2B 40 00 00 00 00 00              # 0x401742: lea rdi, s_op_st16 (0x402bbf)
+E8 37 ED FF FF                             # 0x40174c: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401751: cmp rax, 1
+0F 84 D4 0F 00 00                          # 0x401758: je op_st16 (0x402732)
+48 BE 00 F1 40 00 00 00 00 00              # 0x40175e: mov rsi, 0x40f100
+48 BF C4 2B 40 00 00 00 00 00              # 0x401768: lea rdi, s_op_ld8 (0x402bc4)
+E8 11 ED FF FF                             # 0x401772: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401777: cmp rax, 1
+0F 84 77 10 00 00                          # 0x40177e: je op_ld8 (0x4027fb)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401784: mov rsi, 0x40f100
+48 BF C8 2B 40 00 00 00 00 00              # 0x40178e: lea rdi, s_op_st8 (0x402bc8)
+E8 EB EC FF FF                             # 0x401798: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x40179d: cmp rax, 1
+0F 84 1A 11 00 00                          # 0x4017a4: je op_st8 (0x4028c4)
+48 BE 00 F1 40 00 00 00 00 00              # 0x4017aa: mov rsi, 0x40f100
+48 BF CC 2B 40 00 00 00 00 00              # 0x4017b4: lea rdi, s_op_je (0x402bcc)
+E8 C5 EC FF FF                             # 0x4017be: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4017c3: cmp rax, 1
+0F 84 AE 11 00 00                          # 0x4017ca: je op_je (0x40297e)
+48 BE 00 F1 40 00 00 00 00 00              # 0x4017d0: mov rsi, 0x40f100
+48 BF CF 2B 40 00 00 00 00 00              # 0x4017da: lea rdi, s_op_jne (0x402bcf)
+E8 9F EC FF FF                             # 0x4017e4: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4017e9: cmp rax, 1
+0F 84 97 11 00 00                          # 0x4017f0: je op_jne (0x40298d)
+48 BE 00 F1 40 00 00 00 00 00              # 0x4017f6: mov rsi, 0x40f100
+48 BF D3 2B 40 00 00 00 00 00              # 0x401800: lea rdi, s_op_jl (0x402bd3)
+E8 79 EC FF FF                             # 0x40180a: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x40180f: cmp rax, 1
+0F 84 80 11 00 00                          # 0x401816: je op_jl (0x40299c)
+48 BE 00 F1 40 00 00 00 00 00              # 0x40181c: mov rsi, 0x40f100
+48 BF D6 2B 40 00 00 00 00 00              # 0x401826: lea rdi, s_op_jle (0x402bd6)
+E8 53 EC FF FF                             # 0x401830: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401835: cmp rax, 1
+0F 84 69 11 00 00                          # 0x40183c: je op_jle (0x4029ab)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401842: mov rsi, 0x40f100
+48 BF DA 2B 40 00 00 00 00 00              # 0x40184c: lea rdi, s_op_jg (0x402bda)
+E8 2D EC FF FF                             # 0x401856: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x40185b: cmp rax, 1
+0F 84 52 11 00 00                          # 0x401862: je op_jg (0x4029ba)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401868: mov rsi, 0x40f100
+48 BF DD 2B 40 00 00 00 00 00              # 0x401872: lea rdi, s_op_jge (0x402bdd)
+E8 07 EC FF FF                             # 0x40187c: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401881: cmp rax, 1
+0F 84 3B 11 00 00                          # 0x401888: je op_jge (0x4029c9)
+48 BE 00 F1 40 00 00 00 00 00              # 0x40188e: mov rsi, 0x40f100
+48 BF E1 2B 40 00 00 00 00 00              # 0x401898: lea rdi, s_op_jb (0x402be1)
+E8 E1 EB FF FF                             # 0x4018a2: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4018a7: cmp rax, 1
+0F 84 24 11 00 00                          # 0x4018ae: je op_jb (0x4029d8)
+48 BE 00 F1 40 00 00 00 00 00              # 0x4018b4: mov rsi, 0x40f100
+48 BF E4 2B 40 00 00 00 00 00              # 0x4018be: lea rdi, s_op_jbe (0x402be4)
+E8 BB EB FF FF                             # 0x4018c8: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4018cd: cmp rax, 1
+0F 84 0D 11 00 00                          # 0x4018d4: je op_jbe (0x4029e7)
+48 BE 00 F1 40 00 00 00 00 00              # 0x4018da: mov rsi, 0x40f100
+48 BF E8 2B 40 00 00 00 00 00              # 0x4018e4: lea rdi, s_op_ja (0x402be8)
+E8 95 EB FF FF                             # 0x4018ee: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4018f3: cmp rax, 1
+0F 84 F6 10 00 00                          # 0x4018fa: je op_ja (0x4029f6)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401900: mov rsi, 0x40f100
+48 BF EB 2B 40 00 00 00 00 00              # 0x40190a: lea rdi, s_op_jae (0x402beb)
+E8 6F EB FF FF                             # 0x401914: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401919: cmp rax, 1
+0F 84 DF 10 00 00                          # 0x401920: je op_jae (0x402a05)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401926: mov rsi, 0x40f100
+48 BF EF 2B 40 00 00 00 00 00              # 0x401930: lea rdi, s_op_jo (0x402bef)
+E8 49 EB FF FF                             # 0x40193a: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x40193f: cmp rax, 1
+0F 84 C8 10 00 00                          # 0x401946: je op_jo (0x402a14)
+48 BE 00 F1 40 00 00 00 00 00              # 0x40194c: mov rsi, 0x40f100
+48 BF F2 2B 40 00 00 00 00 00              # 0x401956: lea rdi, s_op_jno (0x402bf2)
+E8 23 EB FF FF                             # 0x401960: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401965: cmp rax, 1
+0F 84 B1 10 00 00                          # 0x40196c: je op_jno (0x402a23)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401972: mov rsi, 0x40f100
+48 BF F6 2B 40 00 00 00 00 00              # 0x40197c: lea rdi, s_op_sete (0x402bf6)
+E8 FD EA FF FF                             # 0x401986: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x40198b: cmp rax, 1
+0F 84 9A 10 00 00                          # 0x401992: je op_sete (0x402a32)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401998: mov rsi, 0x40f100
+48 BF FB 2B 40 00 00 00 00 00              # 0x4019a2: lea rdi, s_op_setne (0x402bfb)
+E8 D7 EA FF FF                             # 0x4019ac: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4019b1: cmp rax, 1
+0F 84 83 10 00 00                          # 0x4019b8: je op_setne (0x402a41)
+48 BE 00 F1 40 00 00 00 00 00              # 0x4019be: mov rsi, 0x40f100
+48 BF 01 2C 40 00 00 00 00 00              # 0x4019c8: lea rdi, s_op_setl (0x402c01)
+E8 B1 EA FF FF                             # 0x4019d2: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4019d7: cmp rax, 1
+0F 84 6C 10 00 00                          # 0x4019de: je op_setl (0x402a50)
+48 BE 00 F1 40 00 00 00 00 00              # 0x4019e4: mov rsi, 0x40f100
+48 BF 06 2C 40 00 00 00 00 00              # 0x4019ee: lea rdi, s_op_setle (0x402c06)
+E8 8B EA FF FF                             # 0x4019f8: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x4019fd: cmp rax, 1
+0F 84 55 10 00 00                          # 0x401a04: je op_setle (0x402a5f)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401a0a: mov rsi, 0x40f100
+48 BF 0C 2C 40 00 00 00 00 00              # 0x401a14: lea rdi, s_op_setg (0x402c0c)
+E8 65 EA FF FF                             # 0x401a1e: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401a23: cmp rax, 1
+0F 84 3E 10 00 00                          # 0x401a2a: je op_setg (0x402a6e)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401a30: mov rsi, 0x40f100
+48 BF 11 2C 40 00 00 00 00 00              # 0x401a3a: lea rdi, s_op_setge (0x402c11)
+E8 3F EA FF FF                             # 0x401a44: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401a49: cmp rax, 1
+0F 84 27 10 00 00                          # 0x401a50: je op_setge (0x402a7d)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401a56: mov rsi, 0x40f100
+48 BF 17 2C 40 00 00 00 00 00              # 0x401a60: lea rdi, s_op_setb (0x402c17)
+E8 19 EA FF FF                             # 0x401a6a: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401a6f: cmp rax, 1
+0F 84 10 10 00 00                          # 0x401a76: je op_setb (0x402a8c)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401a7c: mov rsi, 0x40f100
+48 BF 1C 2C 40 00 00 00 00 00              # 0x401a86: lea rdi, s_op_seta (0x402c1c)
+E8 F3 E9 FF FF                             # 0x401a90: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401a95: cmp rax, 1
+0F 84 F9 0F 00 00                          # 0x401a9c: je op_seta (0x402a9b)
+48 BE 00 F1 40 00 00 00 00 00              # 0x401aa2: mov rsi, 0x40f100
+48 BF 21 2C 40 00 00 00 00 00              # 0x401aac: lea rdi, s_op_seto (0x402c21)
+E8 CD E9 FF FF                             # 0x401ab6: call streq (0x400488)
+48 81 F8 01 00 00 00                       # 0x401abb: cmp rax, 1
+0F 84 E2 0F 00 00                          # 0x401ac2: je op_seto (0x402aaa)
+E9 6A E7 FF FF                             # 0x401ac8: jmp exit_err (0x400237)
+
+# :op_dot_byte (0x401acd)
+48 BF 40 F1 40 00 00 00 00 00              # 0x401acd: mov rdi, 0x40f140
+E8 D6 E8 FF FF                             # 0x401ad7: call read_tok (0x4003b2)
+48 BE 40 F1 40 00 00 00 00 00              # 0x401adc: mov rsi, 0x40f140
+E8 49 EB FF FF                             # 0x401ae6: call parse_int (0x400634)
+E8 5D E7 FF FF                             # 0x401aeb: call emit_b (0x40024d)
+E9 82 F5 FF FF                             # 0x401af0: jmp pass_loop (0x401077)
+
+# :op_dot_quad (0x401af5)
+48 BF 40 F1 40 00 00 00 00 00              # 0x401af5: mov rdi, 0x40f140
+E8 AE E8 FF FF                             # 0x401aff: call read_tok (0x4003b2)
+48 BE 40 F1 40 00 00 00 00 00              # 0x401b04: mov rsi, 0x40f140
+E8 21 EB FF FF                             # 0x401b0e: call parse_int (0x400634)
+E8 C6 E7 FF FF                             # 0x401b13: call emit_u64 (0x4002de)
+E9 5A F5 FF FF                             # 0x401b18: jmp pass_loop (0x401077)
+
+# :op_dot_zero (0x401b1d)
+48 BF 40 F1 40 00 00 00 00 00              # 0x401b1d: mov rdi, 0x40f140
+E8 86 E8 FF FF                             # 0x401b27: call read_tok (0x4003b2)
+48 BE 40 F1 40 00 00 00 00 00              # 0x401b2c: mov rsi, 0x40f140
+E8 F9 EA FF FF                             # 0x401b36: call parse_int (0x400634)
+49 89 C4                                   # 0x401b3b: mov r12, rax
+
+# :dz_loop (0x401b3e)
+49 81 FC 00 00 00 00                       # 0x401b3e: cmp r12, 0
+0F 8E 2C F5 FF FF                          # 0x401b45: jle pass_loop (0x401077)
+48 B8 00 00 00 00 00 00 00 00              # 0x401b4b: mov rax, 0x0
+E8 F3 E6 FF FF                             # 0x401b55: call emit_b (0x40024d)
+49 81 EC 01 00 00 00                       # 0x401b5a: sub r12, 1
+E9 D8 FF FF FF                             # 0x401b61: jmp dz_loop (0x401b3e)
+
+# :op_dot_ascii (0x401b66)
+E8 8C E7 FF FF                             # 0x401b66: call skip_ws (0x4002f7)
+48 BE 20 F0 40 00 00 00 00 00              # 0x401b6b: mov rsi, 0x40f020
+48 8B B6 00 00 00 00                       # 0x401b75: mov rsi, [rsi+0]
+48 BA 28 F0 40 00 00 00 00 00              # 0x401b7c: mov rdx, 0x40f028
+48 8B 92 00 00 00 00                       # 0x401b86: mov rdx, [rdx+0]
+48 0F B6 86 00 00 00 00                    # 0x401b8d: movzx rax, byte [rsi+0]
+48 81 F8 22 00 00 00                       # 0x401b95: cmp rax, 34
+0F 85 95 E6 FF FF                          # 0x401b9c: jne exit_err (0x400237)
+48 81 C6 01 00 00 00                       # 0x401ba2: add rsi, 1
+
+# :da_loop (0x401ba9)
+48 39 D6                                   # 0x401ba9: cmp rsi, rdx
+0F 83 85 E6 FF FF                          # 0x401bac: jae exit_err (0x400237)
+48 0F B6 86 00 00 00 00                    # 0x401bb2: movzx rax, byte [rsi+0]
+48 81 F8 22 00 00 00                       # 0x401bba: cmp rax, 34
+0F 84 80 00 00 00                          # 0x401bc1: je da_end (0x401c47)
+48 81 F8 5C 00 00 00                       # 0x401bc7: cmp rax, 92
+0F 85 5E 00 00 00                          # 0x401bce: jne da_emit (0x401c32)
+48 81 C6 01 00 00 00                       # 0x401bd4: add rsi, 1
+48 0F B6 86 00 00 00 00                    # 0x401bdb: movzx rax, byte [rsi+0]
+48 81 F8 6E 00 00 00                       # 0x401be3: cmp rax, 110
+0F 85 0F 00 00 00                          # 0x401bea: jne da_not_n (0x401bff)
+48 B8 0A 00 00 00 00 00 00 00              # 0x401bf0: mov rax, 0xa
+E9 33 00 00 00                             # 0x401bfa: jmp da_emit (0x401c32)
+
+# :da_not_n (0x401bff)
+48 81 F8 74 00 00 00                       # 0x401bff: cmp rax, 116
+0F 85 0F 00 00 00                          # 0x401c06: jne da_not_t (0x401c1b)
+48 B8 09 00 00 00 00 00 00 00              # 0x401c0c: mov rax, 0x9
+E9 17 00 00 00                             # 0x401c16: jmp da_emit (0x401c32)
+
+# :da_not_t (0x401c1b)
+48 81 F8 30 00 00 00                       # 0x401c1b: cmp rax, 48
+0F 85 0A 00 00 00                          # 0x401c22: jne da_emit (0x401c32)
+48 B8 00 00 00 00 00 00 00 00              # 0x401c28: mov rax, 0x0
+
+# :da_emit (0x401c32)
+56                                         # 0x401c32: push rsi
+52                                         # 0x401c33: push rdx
+E8 14 E6 FF FF                             # 0x401c34: call emit_b (0x40024d)
+5A                                         # 0x401c39: pop rdx
+5E                                         # 0x401c3a: pop rsi
+48 81 C6 01 00 00 00                       # 0x401c3b: add rsi, 1
+E9 62 FF FF FF                             # 0x401c42: jmp da_loop (0x401ba9)
+
+# :da_end (0x401c47)
+48 81 C6 01 00 00 00                       # 0x401c47: add rsi, 1
+49 BB 20 F0 40 00 00 00 00 00              # 0x401c4e: mov r11, 0x40f020
+49 89 B3 00 00 00 00                       # 0x401c58: mov [r11+0], rsi
+E9 13 F4 FF FF                             # 0x401c5f: jmp pass_loop (0x401077)
+
+# :op_ret (0x401c64)
+48 B8 C3 00 00 00 00 00 00 00              # 0x401c64: mov rax, 0xc3
+E8 DA E5 FF FF                             # 0x401c6e: call emit_b (0x40024d)
+E9 FF F3 FF FF                             # 0x401c73: jmp pass_loop (0x401077)
+
+# :op_nop (0x401c78)
+48 B8 90 00 00 00 00 00 00 00              # 0x401c78: mov rax, 0x90
+E8 C6 E5 FF FF                             # 0x401c82: call emit_b (0x40024d)
+E9 EB F3 FF FF                             # 0x401c87: jmp pass_loop (0x401077)
+
+# :op_syscall (0x401c8c)
+48 B8 0F 00 00 00 00 00 00 00              # 0x401c8c: mov rax, 0xf
+E8 B2 E5 FF FF                             # 0x401c96: call emit_b (0x40024d)
+48 B8 05 00 00 00 00 00 00 00              # 0x401c9b: mov rax, 0x5
+E8 A3 E5 FF FF                             # 0x401ca5: call emit_b (0x40024d)
+E9 C8 F3 FF FF                             # 0x401caa: jmp pass_loop (0x401077)
+
+# :op_ud2 (0x401caf)
+48 B8 0F 00 00 00 00 00 00 00              # 0x401caf: mov rax, 0xf
+E8 8F E5 FF FF                             # 0x401cb9: call emit_b (0x40024d)
+48 B8 0B 00 00 00 00 00 00 00              # 0x401cbe: mov rax, 0xb
+E8 80 E5 FF FF                             # 0x401cc8: call emit_b (0x40024d)
+E9 A5 F3 FF FF                             # 0x401ccd: jmp pass_loop (0x401077)
+
+# :op_cqo (0x401cd2)
+48 B8 48 00 00 00 00 00 00 00              # 0x401cd2: mov rax, 0x48
+E8 6C E5 FF FF                             # 0x401cdc: call emit_b (0x40024d)
+48 B8 99 00 00 00 00 00 00 00              # 0x401ce1: mov rax, 0x99
+E8 5D E5 FF FF                             # 0x401ceb: call emit_b (0x40024d)
+E9 82 F3 FF FF                             # 0x401cf0: jmp pass_loop (0x401077)
+
+# :op_push (0x401cf5)
+E8 73 ED FF FF                             # 0x401cf5: call read_reg (0x400a6d)
+49 BB 30 F0 40 00 00 00 00 00              # 0x401cfa: mov r11, 0x40f030
+49 89 83 00 00 00 00                       # 0x401d04: mov [r11+0], rax
+48 BF 00 00 00 00 00 00 00 00              # 0x401d0b: mov rdi, 0x0
+48 BE 00 00 00 00 00 00 00 00              # 0x401d15: mov rsi, 0x0
+48 BA 30 F0 40 00 00 00 00 00              # 0x401d1f: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x401d29: mov rdx, [rdx+0]
+E8 4E EE FF FF                             # 0x401d30: call emit_rex (0x400b83)
+48 B8 30 F0 40 00 00 00 00 00              # 0x401d35: mov rax, 0x40f030
+48 8B 80 00 00 00 00                       # 0x401d3f: mov rax, [rax+0]
+48 81 E0 07 00 00 00                       # 0x401d46: and rax, 7
+48 81 C0 50 00 00 00                       # 0x401d4d: add rax, 80
+E8 F4 E4 FF FF                             # 0x401d54: call emit_b (0x40024d)
+E9 19 F3 FF FF                             # 0x401d59: jmp pass_loop (0x401077)
+
+# :op_pop (0x401d5e)
+E8 0A ED FF FF                             # 0x401d5e: call read_reg (0x400a6d)
+49 BB 30 F0 40 00 00 00 00 00              # 0x401d63: mov r11, 0x40f030
+49 89 83 00 00 00 00                       # 0x401d6d: mov [r11+0], rax
+48 BF 00 00 00 00 00 00 00 00              # 0x401d74: mov rdi, 0x0
+48 BE 00 00 00 00 00 00 00 00              # 0x401d7e: mov rsi, 0x0
+48 BA 30 F0 40 00 00 00 00 00              # 0x401d88: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x401d92: mov rdx, [rdx+0]
+E8 E5 ED FF FF                             # 0x401d99: call emit_rex (0x400b83)
+48 B8 30 F0 40 00 00 00 00 00              # 0x401d9e: mov rax, 0x40f030
+48 8B 80 00 00 00 00                       # 0x401da8: mov rax, [rax+0]
+48 81 E0 07 00 00 00                       # 0x401daf: and rax, 7
+48 81 C0 58 00 00 00                       # 0x401db6: add rax, 88
+E8 8B E4 FF FF                             # 0x401dbd: call emit_b (0x40024d)
+E9 B0 F2 FF FF                             # 0x401dc2: jmp pass_loop (0x401077)
+
+# :op_neg (0x401dc7)
+E8 A1 EC FF FF                             # 0x401dc7: call read_reg (0x400a6d)
+49 BB 30 F0 40 00 00 00 00 00              # 0x401dcc: mov r11, 0x40f030
+49 89 83 00 00 00 00                       # 0x401dd6: mov [r11+0], rax
+48 BF 01 00 00 00 00 00 00 00              # 0x401ddd: mov rdi, 0x1
+48 BE 00 00 00 00 00 00 00 00              # 0x401de7: mov rsi, 0x0
+48 BA 30 F0 40 00 00 00 00 00              # 0x401df1: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x401dfb: mov rdx, [rdx+0]
+E8 7C ED FF FF                             # 0x401e02: call emit_rex (0x400b83)
+48 B8 F7 00 00 00 00 00 00 00              # 0x401e07: mov rax, 0xf7
+E8 37 E4 FF FF                             # 0x401e11: call emit_b (0x40024d)
+48 BE 03 00 00 00 00 00 00 00              # 0x401e16: mov rsi, 0x3
+48 BA 30 F0 40 00 00 00 00 00              # 0x401e20: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x401e2a: mov rdx, [rdx+0]
+E8 AD ED FF FF                             # 0x401e31: call emit_modrm_rr (0x400be3)
+E9 3C F2 FF FF                             # 0x401e36: jmp pass_loop (0x401077)
+
+# :op_not (0x401e3b)
+E8 2D EC FF FF                             # 0x401e3b: call read_reg (0x400a6d)
+49 BB 30 F0 40 00 00 00 00 00              # 0x401e40: mov r11, 0x40f030
+49 89 83 00 00 00 00                       # 0x401e4a: mov [r11+0], rax
+48 BF 01 00 00 00 00 00 00 00              # 0x401e51: mov rdi, 0x1
+48 BE 00 00 00 00 00 00 00 00              # 0x401e5b: mov rsi, 0x0
+48 BA 30 F0 40 00 00 00 00 00              # 0x401e65: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x401e6f: mov rdx, [rdx+0]
+E8 08 ED FF FF                             # 0x401e76: call emit_rex (0x400b83)
+48 B8 F7 00 00 00 00 00 00 00              # 0x401e7b: mov rax, 0xf7
+E8 C3 E3 FF FF                             # 0x401e85: call emit_b (0x40024d)
+48 BE 02 00 00 00 00 00 00 00              # 0x401e8a: mov rsi, 0x2
+48 BA 30 F0 40 00 00 00 00 00              # 0x401e94: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x401e9e: mov rdx, [rdx+0]
+E8 39 ED FF FF                             # 0x401ea5: call emit_modrm_rr (0x400be3)
+E9 C8 F1 FF FF                             # 0x401eaa: jmp pass_loop (0x401077)
+
+# :op_idiv (0x401eaf)
+E8 B9 EB FF FF                             # 0x401eaf: call read_reg (0x400a6d)
+49 BB 30 F0 40 00 00 00 00 00              # 0x401eb4: mov r11, 0x40f030
+49 89 83 00 00 00 00                       # 0x401ebe: mov [r11+0], rax
+48 BF 01 00 00 00 00 00 00 00              # 0x401ec5: mov rdi, 0x1
+48 BE 00 00 00 00 00 00 00 00              # 0x401ecf: mov rsi, 0x0
+48 BA 30 F0 40 00 00 00 00 00              # 0x401ed9: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x401ee3: mov rdx, [rdx+0]
+E8 94 EC FF FF                             # 0x401eea: call emit_rex (0x400b83)
+48 B8 F7 00 00 00 00 00 00 00              # 0x401eef: mov rax, 0xf7
+E8 4F E3 FF FF                             # 0x401ef9: call emit_b (0x40024d)
+48 BE 07 00 00 00 00 00 00 00              # 0x401efe: mov rsi, 0x7
+48 BA 30 F0 40 00 00 00 00 00              # 0x401f08: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x401f12: mov rdx, [rdx+0]
+E8 C5 EC FF FF                             # 0x401f19: call emit_modrm_rr (0x400be3)
+E9 54 F1 FF FF                             # 0x401f1e: jmp pass_loop (0x401077)
+
+# :op_callr (0x401f23)
+E8 45 EB FF FF                             # 0x401f23: call read_reg (0x400a6d)
+49 BB 30 F0 40 00 00 00 00 00              # 0x401f28: mov r11, 0x40f030
+49 89 83 00 00 00 00                       # 0x401f32: mov [r11+0], rax
+48 BF 00 00 00 00 00 00 00 00              # 0x401f39: mov rdi, 0x0
+48 BE 00 00 00 00 00 00 00 00              # 0x401f43: mov rsi, 0x0
+48 BA 30 F0 40 00 00 00 00 00              # 0x401f4d: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x401f57: mov rdx, [rdx+0]
+E8 20 EC FF FF                             # 0x401f5e: call emit_rex (0x400b83)
+48 B8 FF 00 00 00 00 00 00 00              # 0x401f63: mov rax, 0xff
+E8 DB E2 FF FF                             # 0x401f6d: call emit_b (0x40024d)
+48 BE 02 00 00 00 00 00 00 00              # 0x401f72: mov rsi, 0x2
+48 BA 30 F0 40 00 00 00 00 00              # 0x401f7c: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x401f86: mov rdx, [rdx+0]
+E8 51 EC FF FF                             # 0x401f8d: call emit_modrm_rr (0x400be3)
+E9 E0 F0 FF FF                             # 0x401f92: jmp pass_loop (0x401077)
+
+# :op_movi (0x401f97)
+E8 D1 EA FF FF                             # 0x401f97: call read_reg (0x400a6d)
+49 BB 30 F0 40 00 00 00 00 00              # 0x401f9c: mov r11, 0x40f030
+49 89 83 00 00 00 00                       # 0x401fa6: mov [r11+0], rax
+48 BF 40 F1 40 00 00 00 00 00              # 0x401fad: mov rdi, 0x40f140
+E8 F6 E3 FF FF                             # 0x401fb7: call read_tok (0x4003b2)
+48 BE 40 F1 40 00 00 00 00 00              # 0x401fbc: mov rsi, 0x40f140
+E8 69 E6 FF FF                             # 0x401fc6: call parse_int (0x400634)
+49 BB 38 F0 40 00 00 00 00 00              # 0x401fcb: mov r11, 0x40f038
+49 89 83 00 00 00 00                       # 0x401fd5: mov [r11+0], rax
+48 BF 01 00 00 00 00 00 00 00              # 0x401fdc: mov rdi, 0x1
+48 BE 00 00 00 00 00 00 00 00              # 0x401fe6: mov rsi, 0x0
+48 BA 30 F0 40 00 00 00 00 00              # 0x401ff0: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x401ffa: mov rdx, [rdx+0]
+E8 7D EB FF FF                             # 0x402001: call emit_rex (0x400b83)
+48 B8 30 F0 40 00 00 00 00 00              # 0x402006: mov rax, 0x40f030
+48 8B 80 00 00 00 00                       # 0x402010: mov rax, [rax+0]
+48 81 E0 07 00 00 00                       # 0x402017: and rax, 7
+48 81 C0 B8 00 00 00                       # 0x40201e: add rax, 184
+E8 23 E2 FF FF                             # 0x402025: call emit_b (0x40024d)
+48 B8 38 F0 40 00 00 00 00 00              # 0x40202a: mov rax, 0x40f038
+48 8B 80 00 00 00 00                       # 0x402034: mov rax, [rax+0]
+E8 9E E2 FF FF                             # 0x40203b: call emit_u64 (0x4002de)
+E9 32 F0 FF FF                             # 0x402040: jmp pass_loop (0x401077)
+
+# :op_lea (0x402045)
+E8 23 EA FF FF                             # 0x402045: call read_reg (0x400a6d)
+49 BB 30 F0 40 00 00 00 00 00              # 0x40204a: mov r11, 0x40f030
+49 89 83 00 00 00 00                       # 0x402054: mov [r11+0], rax
+48 BF 40 F1 40 00 00 00 00 00              # 0x40205b: mov rdi, 0x40f140
+E8 48 E3 FF FF                             # 0x402065: call read_tok (0x4003b2)
+48 BE 40 F1 40 00 00 00 00 00              # 0x40206a: mov rsi, 0x40f140
+E8 27 E5 FF FF                             # 0x402074: call sym_find (0x4005a0)
+49 BB 38 F0 40 00 00 00 00 00              # 0x402079: mov r11, 0x40f038
+49 89 83 00 00 00 00                       # 0x402083: mov [r11+0], rax
+48 BF 01 00 00 00 00 00 00 00              # 0x40208a: mov rdi, 0x1
+48 BE 00 00 00 00 00 00 00 00              # 0x402094: mov rsi, 0x0
+48 BA 30 F0 40 00 00 00 00 00              # 0x40209e: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x4020a8: mov rdx, [rdx+0]
+E8 CF EA FF FF                             # 0x4020af: call emit_rex (0x400b83)
+48 B8 30 F0 40 00 00 00 00 00              # 0x4020b4: mov rax, 0x40f030
+48 8B 80 00 00 00 00                       # 0x4020be: mov rax, [rax+0]
+48 81 E0 07 00 00 00                       # 0x4020c5: and rax, 7
+48 81 C0 B8 00 00 00                       # 0x4020cc: add rax, 184
+E8 75 E1 FF FF                             # 0x4020d3: call emit_b (0x40024d)
+48 B8 38 F0 40 00 00 00 00 00              # 0x4020d8: mov rax, 0x40f038
+48 8B 80 00 00 00 00                       # 0x4020e2: mov rax, [rax+0]
+E8 F0 E1 FF FF                             # 0x4020e9: call emit_u64 (0x4002de)
+E9 84 EF FF FF                             # 0x4020ee: jmp pass_loop (0x401077)
+
+# :op_jmp (0x4020f3)
+48 BF 40 F1 40 00 00 00 00 00              # 0x4020f3: mov rdi, 0x40f140
+E8 B0 E2 FF FF                             # 0x4020fd: call read_tok (0x4003b2)
+48 BE 40 F1 40 00 00 00 00 00              # 0x402102: mov rsi, 0x40f140
+E8 8F E4 FF FF                             # 0x40210c: call sym_find (0x4005a0)
+49 BB 30 F0 40 00 00 00 00 00              # 0x402111: mov r11, 0x40f030
+49 89 83 00 00 00 00                       # 0x40211b: mov [r11+0], rax
+48 B8 E9 00 00 00 00 00 00 00              # 0x402122: mov rax, 0xe9
+E8 1C E1 FF FF                             # 0x40212c: call emit_b (0x40024d)
+48 B8 30 F0 40 00 00 00 00 00              # 0x402131: mov rax, 0x40f030
+48 8B 80 00 00 00 00                       # 0x40213b: mov rax, [rax+0]
+48 BB 08 F0 40 00 00 00 00 00              # 0x402142: mov rbx, 0x40f008
+48 8B 9B 00 00 00 00                       # 0x40214c: mov rbx, [rbx+0]
+48 81 C3 04 00 40 00                       # 0x402153: add rbx, 4194308
+48 29 D8                                   # 0x40215a: sub rax, rbx
+E8 4B E1 FF FF                             # 0x40215d: call emit_u32 (0x4002ad)
+E9 10 EF FF FF                             # 0x402162: jmp pass_loop (0x401077)
+
+# :op_call (0x402167)
+48 BF 40 F1 40 00 00 00 00 00              # 0x402167: mov rdi, 0x40f140
+E8 3C E2 FF FF                             # 0x402171: call read_tok (0x4003b2)
+48 BE 40 F1 40 00 00 00 00 00              # 0x402176: mov rsi, 0x40f140
+E8 1B E4 FF FF                             # 0x402180: call sym_find (0x4005a0)
+49 BB 30 F0 40 00 00 00 00 00              # 0x402185: mov r11, 0x40f030
+49 89 83 00 00 00 00                       # 0x40218f: mov [r11+0], rax
+48 B8 E8 00 00 00 00 00 00 00              # 0x402196: mov rax, 0xe8
+E8 A8 E0 FF FF                             # 0x4021a0: call emit_b (0x40024d)
+48 B8 30 F0 40 00 00 00 00 00              # 0x4021a5: mov rax, 0x40f030
+48 8B 80 00 00 00 00                       # 0x4021af: mov rax, [rax+0]
+48 BB 08 F0 40 00 00 00 00 00              # 0x4021b6: mov rbx, 0x40f008
+48 8B 9B 00 00 00 00                       # 0x4021c0: mov rbx, [rbx+0]
+48 81 C3 04 00 40 00                       # 0x4021c7: add rbx, 4194308
+48 29 D8                                   # 0x4021ce: sub rax, rbx
+E8 D7 E0 FF FF                             # 0x4021d1: call emit_u32 (0x4002ad)
+E9 9C EE FF FF                             # 0x4021d6: jmp pass_loop (0x401077)
+
+# :op_mov (0x4021db)
+49 BC 89 00 00 00 00 00 00 00              # 0x4021db: mov r12, 0x89
+E9 78 EA FF FF                             # 0x4021e5: jmp do_alu_rr (0x400c62)
+
+# :op_add (0x4021ea)
+49 BC 01 00 00 00 00 00 00 00              # 0x4021ea: mov r12, 0x1
+E9 69 EA FF FF                             # 0x4021f4: jmp do_alu_rr (0x400c62)
+
+# :op_sub (0x4021f9)
+49 BC 29 00 00 00 00 00 00 00              # 0x4021f9: mov r12, 0x29
+E9 5A EA FF FF                             # 0x402203: jmp do_alu_rr (0x400c62)
+
+# :op_and (0x402208)
+49 BC 21 00 00 00 00 00 00 00              # 0x402208: mov r12, 0x21
+E9 4B EA FF FF                             # 0x402212: jmp do_alu_rr (0x400c62)
+
+# :op_or (0x402217)
+49 BC 09 00 00 00 00 00 00 00              # 0x402217: mov r12, 0x9
+E9 3C EA FF FF                             # 0x402221: jmp do_alu_rr (0x400c62)
+
+# :op_xor (0x402226)
+49 BC 31 00 00 00 00 00 00 00              # 0x402226: mov r12, 0x31
+E9 2D EA FF FF                             # 0x402230: jmp do_alu_rr (0x400c62)
+
+# :op_cmp (0x402235)
+49 BC 39 00 00 00 00 00 00 00              # 0x402235: mov r12, 0x39
+E9 1E EA FF FF                             # 0x40223f: jmp do_alu_rr (0x400c62)
+
+# :op_test (0x402244)
+49 BC 85 00 00 00 00 00 00 00              # 0x402244: mov r12, 0x85
+E9 0F EA FF FF                             # 0x40224e: jmp do_alu_rr (0x400c62)
+
+# :op_imul (0x402253)
+E8 15 E8 FF FF                             # 0x402253: call read_reg (0x400a6d)
+49 BB 30 F0 40 00 00 00 00 00              # 0x402258: mov r11, 0x40f030
+49 89 83 00 00 00 00                       # 0x402262: mov [r11+0], rax
+E8 FF E7 FF FF                             # 0x402269: call read_reg (0x400a6d)
+49 BB 38 F0 40 00 00 00 00 00              # 0x40226e: mov r11, 0x40f038
+49 89 83 00 00 00 00                       # 0x402278: mov [r11+0], rax
+48 BF 01 00 00 00 00 00 00 00              # 0x40227f: mov rdi, 0x1
+48 BE 30 F0 40 00 00 00 00 00              # 0x402289: mov rsi, 0x40f030
+48 8B B6 00 00 00 00                       # 0x402293: mov rsi, [rsi+0]
+48 BA 38 F0 40 00 00 00 00 00              # 0x40229a: mov rdx, 0x40f038
+48 8B 92 00 00 00 00                       # 0x4022a4: mov rdx, [rdx+0]
+E8 D3 E8 FF FF                             # 0x4022ab: call emit_rex (0x400b83)
+48 B8 0F 00 00 00 00 00 00 00              # 0x4022b0: mov rax, 0xf
+E8 8E DF FF FF                             # 0x4022ba: call emit_b (0x40024d)
+48 B8 AF 00 00 00 00 00 00 00              # 0x4022bf: mov rax, 0xaf
+E8 7F DF FF FF                             # 0x4022c9: call emit_b (0x40024d)
+48 BE 30 F0 40 00 00 00 00 00              # 0x4022ce: mov rsi, 0x40f030
+48 8B B6 00 00 00 00                       # 0x4022d8: mov rsi, [rsi+0]
+48 BA 38 F0 40 00 00 00 00 00              # 0x4022df: mov rdx, 0x40f038
+48 8B 92 00 00 00 00                       # 0x4022e9: mov rdx, [rdx+0]
+E8 EE E8 FF FF                             # 0x4022f0: call emit_modrm_rr (0x400be3)
+E9 7D ED FF FF                             # 0x4022f5: jmp pass_loop (0x401077)
+
+# :op_addi (0x4022fa)
+49 BC 00 00 00 00 00 00 00 00              # 0x4022fa: mov r12, 0x0
+E9 EA E9 FF FF                             # 0x402304: jmp do_alu_ri (0x400cf3)
+
+# :op_subi (0x402309)
+49 BC 05 00 00 00 00 00 00 00              # 0x402309: mov r12, 0x5
+E9 DB E9 FF FF                             # 0x402313: jmp do_alu_ri (0x400cf3)
+
+# :op_cmpi (0x402318)
+49 BC 07 00 00 00 00 00 00 00              # 0x402318: mov r12, 0x7
+E9 CC E9 FF FF                             # 0x402322: jmp do_alu_ri (0x400cf3)
+
+# :op_shl (0x402327)
+49 BC 04 00 00 00 00 00 00 00              # 0x402327: mov r12, 0x4
+E9 6F EA FF FF                             # 0x402331: jmp do_shift_cl (0x400da5)
+
+# :op_shr (0x402336)
+49 BC 05 00 00 00 00 00 00 00              # 0x402336: mov r12, 0x5
+E9 60 EA FF FF                             # 0x402340: jmp do_shift_cl (0x400da5)
+
+# :op_sar (0x402345)
+49 BC 07 00 00 00 00 00 00 00              # 0x402345: mov r12, 0x7
+E9 51 EA FF FF                             # 0x40234f: jmp do_shift_cl (0x400da5)
+
+# :op_shli (0x402354)
+49 BC 04 00 00 00 00 00 00 00              # 0x402354: mov r12, 0x4
+E9 BE EA FF FF                             # 0x40235e: jmp do_shift_imm (0x400e21)
+
+# :op_shri (0x402363)
+49 BC 05 00 00 00 00 00 00 00              # 0x402363: mov r12, 0x5
+E9 AF EA FF FF                             # 0x40236d: jmp do_shift_imm (0x400e21)
+
+# :op_sari (0x402372)
+49 BC 07 00 00 00 00 00 00 00              # 0x402372: mov r12, 0x7
+E9 A0 EA FF FF                             # 0x40237c: jmp do_shift_imm (0x400e21)
+
+# :op_ld64 (0x402381)
+E8 E7 E6 FF FF                             # 0x402381: call read_reg (0x400a6d)
+49 BB 30 F0 40 00 00 00 00 00              # 0x402386: mov r11, 0x40f030
+49 89 83 00 00 00 00                       # 0x402390: mov [r11+0], rax
+E8 F0 E6 FF FF                             # 0x402397: call parse_mem (0x400a8c)
+49 BB 38 F0 40 00 00 00 00 00              # 0x40239c: mov r11, 0x40f038
+49 89 83 00 00 00 00                       # 0x4023a6: mov [r11+0], rax
+49 BB 40 F0 40 00 00 00 00 00              # 0x4023ad: mov r11, 0x40f040
+49 89 93 00 00 00 00                       # 0x4023b7: mov [r11+0], rdx
+48 BF 01 00 00 00 00 00 00 00              # 0x4023be: mov rdi, 0x1
+48 BE 30 F0 40 00 00 00 00 00              # 0x4023c8: mov rsi, 0x40f030
+48 8B B6 00 00 00 00                       # 0x4023d2: mov rsi, [rsi+0]
+48 BA 38 F0 40 00 00 00 00 00              # 0x4023d9: mov rdx, 0x40f038
+48 8B 92 00 00 00 00                       # 0x4023e3: mov rdx, [rdx+0]
+E8 94 E7 FF FF                             # 0x4023ea: call emit_rex (0x400b83)
+48 B8 8B 00 00 00 00 00 00 00              # 0x4023ef: mov rax, 0x8b
+E8 4F DE FF FF                             # 0x4023f9: call emit_b (0x40024d)
+48 BE 30 F0 40 00 00 00 00 00              # 0x4023fe: mov rsi, 0x40f030
+48 8B B6 00 00 00 00                       # 0x402408: mov rsi, [rsi+0]
+48 BA 38 F0 40 00 00 00 00 00              # 0x40240f: mov rdx, 0x40f038
+48 8B 92 00 00 00 00                       # 0x402419: mov rdx, [rdx+0]
+48 B9 40 F0 40 00 00 00 00 00              # 0x402420: mov rcx, 0x40f040
+48 8B 89 00 00 00 00                       # 0x40242a: mov rcx, [rcx+0]
+E8 D5 E7 FF FF                             # 0x402431: call emit_modrm_mem (0x400c0b)
+E9 3C EC FF FF                             # 0x402436: jmp pass_loop (0x401077)
+
+# :op_st64 (0x40243b)
+E8 4C E6 FF FF                             # 0x40243b: call parse_mem (0x400a8c)
+49 BB 30 F0 40 00 00 00 00 00              # 0x402440: mov r11, 0x40f030
+49 89 83 00 00 00 00                       # 0x40244a: mov [r11+0], rax
+49 BB 40 F0 40 00 00 00 00 00              # 0x402451: mov r11, 0x40f040
+49 89 93 00 00 00 00                       # 0x40245b: mov [r11+0], rdx
+E8 06 E6 FF FF                             # 0x402462: call read_reg (0x400a6d)
+49 BB 38 F0 40 00 00 00 00 00              # 0x402467: mov r11, 0x40f038
+49 89 83 00 00 00 00                       # 0x402471: mov [r11+0], rax
+48 BF 01 00 00 00 00 00 00 00              # 0x402478: mov rdi, 0x1
+48 BE 38 F0 40 00 00 00 00 00              # 0x402482: mov rsi, 0x40f038
+48 8B B6 00 00 00 00                       # 0x40248c: mov rsi, [rsi+0]
+48 BA 30 F0 40 00 00 00 00 00              # 0x402493: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x40249d: mov rdx, [rdx+0]
+E8 DA E6 FF FF                             # 0x4024a4: call emit_rex (0x400b83)
+48 B8 89 00 00 00 00 00 00 00              # 0x4024a9: mov rax, 0x89
+E8 95 DD FF FF                             # 0x4024b3: call emit_b (0x40024d)
+48 BE 38 F0 40 00 00 00 00 00              # 0x4024b8: mov rsi, 0x40f038
+48 8B B6 00 00 00 00                       # 0x4024c2: mov rsi, [rsi+0]
+48 BA 30 F0 40 00 00 00 00 00              # 0x4024c9: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x4024d3: mov rdx, [rdx+0]
+48 B9 40 F0 40 00 00 00 00 00              # 0x4024da: mov rcx, 0x40f040
+48 8B 89 00 00 00 00                       # 0x4024e4: mov rcx, [rcx+0]
+E8 1B E7 FF FF                             # 0x4024eb: call emit_modrm_mem (0x400c0b)
+E9 82 EB FF FF                             # 0x4024f0: jmp pass_loop (0x401077)
+
+# :op_ld32 (0x4024f5)
+E8 73 E5 FF FF                             # 0x4024f5: call read_reg (0x400a6d)
+49 BB 30 F0 40 00 00 00 00 00              # 0x4024fa: mov r11, 0x40f030
+49 89 83 00 00 00 00                       # 0x402504: mov [r11+0], rax
+E8 7C E5 FF FF                             # 0x40250b: call parse_mem (0x400a8c)
+49 BB 38 F0 40 00 00 00 00 00              # 0x402510: mov r11, 0x40f038
+49 89 83 00 00 00 00                       # 0x40251a: mov [r11+0], rax
+49 BB 40 F0 40 00 00 00 00 00              # 0x402521: mov r11, 0x40f040
+49 89 93 00 00 00 00                       # 0x40252b: mov [r11+0], rdx
+48 BF 00 00 00 00 00 00 00 00              # 0x402532: mov rdi, 0x0
+48 BE 30 F0 40 00 00 00 00 00              # 0x40253c: mov rsi, 0x40f030
+48 8B B6 00 00 00 00                       # 0x402546: mov rsi, [rsi+0]
+48 BA 38 F0 40 00 00 00 00 00              # 0x40254d: mov rdx, 0x40f038
+48 8B 92 00 00 00 00                       # 0x402557: mov rdx, [rdx+0]
+E8 20 E6 FF FF                             # 0x40255e: call emit_rex (0x400b83)
+48 B8 8B 00 00 00 00 00 00 00              # 0x402563: mov rax, 0x8b
+E8 DB DC FF FF                             # 0x40256d: call emit_b (0x40024d)
+48 BE 30 F0 40 00 00 00 00 00              # 0x402572: mov rsi, 0x40f030
+48 8B B6 00 00 00 00                       # 0x40257c: mov rsi, [rsi+0]
+48 BA 38 F0 40 00 00 00 00 00              # 0x402583: mov rdx, 0x40f038
+48 8B 92 00 00 00 00                       # 0x40258d: mov rdx, [rdx+0]
+48 B9 40 F0 40 00 00 00 00 00              # 0x402594: mov rcx, 0x40f040
+48 8B 89 00 00 00 00                       # 0x40259e: mov rcx, [rcx+0]
+E8 61 E6 FF FF                             # 0x4025a5: call emit_modrm_mem (0x400c0b)
+E9 C8 EA FF FF                             # 0x4025aa: jmp pass_loop (0x401077)
+
+# :op_st32 (0x4025af)
+E8 D8 E4 FF FF                             # 0x4025af: call parse_mem (0x400a8c)
+49 BB 30 F0 40 00 00 00 00 00              # 0x4025b4: mov r11, 0x40f030
+49 89 83 00 00 00 00                       # 0x4025be: mov [r11+0], rax
+49 BB 40 F0 40 00 00 00 00 00              # 0x4025c5: mov r11, 0x40f040
+49 89 93 00 00 00 00                       # 0x4025cf: mov [r11+0], rdx
+E8 92 E4 FF FF                             # 0x4025d6: call read_reg (0x400a6d)
+49 BB 38 F0 40 00 00 00 00 00              # 0x4025db: mov r11, 0x40f038
+49 89 83 00 00 00 00                       # 0x4025e5: mov [r11+0], rax
+48 BF 00 00 00 00 00 00 00 00              # 0x4025ec: mov rdi, 0x0
+48 BE 38 F0 40 00 00 00 00 00              # 0x4025f6: mov rsi, 0x40f038
+48 8B B6 00 00 00 00                       # 0x402600: mov rsi, [rsi+0]
+48 BA 30 F0 40 00 00 00 00 00              # 0x402607: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x402611: mov rdx, [rdx+0]
+E8 66 E5 FF FF                             # 0x402618: call emit_rex (0x400b83)
+48 B8 89 00 00 00 00 00 00 00              # 0x40261d: mov rax, 0x89
+E8 21 DC FF FF                             # 0x402627: call emit_b (0x40024d)
+48 BE 38 F0 40 00 00 00 00 00              # 0x40262c: mov rsi, 0x40f038
+48 8B B6 00 00 00 00                       # 0x402636: mov rsi, [rsi+0]
+48 BA 30 F0 40 00 00 00 00 00              # 0x40263d: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x402647: mov rdx, [rdx+0]
+48 B9 40 F0 40 00 00 00 00 00              # 0x40264e: mov rcx, 0x40f040
+48 8B 89 00 00 00 00                       # 0x402658: mov rcx, [rcx+0]
+E8 A7 E5 FF FF                             # 0x40265f: call emit_modrm_mem (0x400c0b)
+E9 0E EA FF FF                             # 0x402664: jmp pass_loop (0x401077)
+
+# :op_ld16 (0x402669)
+E8 FF E3 FF FF                             # 0x402669: call read_reg (0x400a6d)
+49 BB 30 F0 40 00 00 00 00 00              # 0x40266e: mov r11, 0x40f030
+49 89 83 00 00 00 00                       # 0x402678: mov [r11+0], rax
+E8 08 E4 FF FF                             # 0x40267f: call parse_mem (0x400a8c)
+49 BB 38 F0 40 00 00 00 00 00              # 0x402684: mov r11, 0x40f038
+49 89 83 00 00 00 00                       # 0x40268e: mov [r11+0], rax
+49 BB 40 F0 40 00 00 00 00 00              # 0x402695: mov r11, 0x40f040
+49 89 93 00 00 00 00                       # 0x40269f: mov [r11+0], rdx
+48 BF 01 00 00 00 00 00 00 00              # 0x4026a6: mov rdi, 0x1
+48 BE 30 F0 40 00 00 00 00 00              # 0x4026b0: mov rsi, 0x40f030
+48 8B B6 00 00 00 00                       # 0x4026ba: mov rsi, [rsi+0]
+48 BA 38 F0 40 00 00 00 00 00              # 0x4026c1: mov rdx, 0x40f038
+48 8B 92 00 00 00 00                       # 0x4026cb: mov rdx, [rdx+0]
+E8 AC E4 FF FF                             # 0x4026d2: call emit_rex (0x400b83)
+48 B8 0F 00 00 00 00 00 00 00              # 0x4026d7: mov rax, 0xf
+E8 67 DB FF FF                             # 0x4026e1: call emit_b (0x40024d)
+48 B8 B7 00 00 00 00 00 00 00              # 0x4026e6: mov rax, 0xb7
+E8 58 DB FF FF                             # 0x4026f0: call emit_b (0x40024d)
+48 BE 30 F0 40 00 00 00 00 00              # 0x4026f5: mov rsi, 0x40f030
+48 8B B6 00 00 00 00                       # 0x4026ff: mov rsi, [rsi+0]
+48 BA 38 F0 40 00 00 00 00 00              # 0x402706: mov rdx, 0x40f038
+48 8B 92 00 00 00 00                       # 0x402710: mov rdx, [rdx+0]
+48 B9 40 F0 40 00 00 00 00 00              # 0x402717: mov rcx, 0x40f040
+48 8B 89 00 00 00 00                       # 0x402721: mov rcx, [rcx+0]
+E8 DE E4 FF FF                             # 0x402728: call emit_modrm_mem (0x400c0b)
+E9 45 E9 FF FF                             # 0x40272d: jmp pass_loop (0x401077)
+
+# :op_st16 (0x402732)
+E8 55 E3 FF FF                             # 0x402732: call parse_mem (0x400a8c)
+49 BB 30 F0 40 00 00 00 00 00              # 0x402737: mov r11, 0x40f030
+49 89 83 00 00 00 00                       # 0x402741: mov [r11+0], rax
+49 BB 40 F0 40 00 00 00 00 00              # 0x402748: mov r11, 0x40f040
+49 89 93 00 00 00 00                       # 0x402752: mov [r11+0], rdx
+E8 0F E3 FF FF                             # 0x402759: call read_reg (0x400a6d)
+49 BB 38 F0 40 00 00 00 00 00              # 0x40275e: mov r11, 0x40f038
+49 89 83 00 00 00 00                       # 0x402768: mov [r11+0], rax
+48 B8 66 00 00 00 00 00 00 00              # 0x40276f: mov rax, 0x66
+E8 CF DA FF FF                             # 0x402779: call emit_b (0x40024d)
+48 BF 00 00 00 00 00 00 00 00              # 0x40277e: mov rdi, 0x0
+48 BE 38 F0 40 00 00 00 00 00              # 0x402788: mov rsi, 0x40f038
+48 8B B6 00 00 00 00                       # 0x402792: mov rsi, [rsi+0]
+48 BA 30 F0 40 00 00 00 00 00              # 0x402799: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x4027a3: mov rdx, [rdx+0]
+E8 D4 E3 FF FF                             # 0x4027aa: call emit_rex (0x400b83)
+48 B8 89 00 00 00 00 00 00 00              # 0x4027af: mov rax, 0x89
+E8 8F DA FF FF                             # 0x4027b9: call emit_b (0x40024d)
+48 BE 38 F0 40 00 00 00 00 00              # 0x4027be: mov rsi, 0x40f038
+48 8B B6 00 00 00 00                       # 0x4027c8: mov rsi, [rsi+0]
+48 BA 30 F0 40 00 00 00 00 00              # 0x4027cf: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x4027d9: mov rdx, [rdx+0]
+48 B9 40 F0 40 00 00 00 00 00              # 0x4027e0: mov rcx, 0x40f040
+48 8B 89 00 00 00 00                       # 0x4027ea: mov rcx, [rcx+0]
+E8 15 E4 FF FF                             # 0x4027f1: call emit_modrm_mem (0x400c0b)
+E9 7C E8 FF FF                             # 0x4027f6: jmp pass_loop (0x401077)
+
+# :op_ld8 (0x4027fb)
+E8 6D E2 FF FF                             # 0x4027fb: call read_reg (0x400a6d)
+49 BB 30 F0 40 00 00 00 00 00              # 0x402800: mov r11, 0x40f030
+49 89 83 00 00 00 00                       # 0x40280a: mov [r11+0], rax
+E8 76 E2 FF FF                             # 0x402811: call parse_mem (0x400a8c)
+49 BB 38 F0 40 00 00 00 00 00              # 0x402816: mov r11, 0x40f038
+49 89 83 00 00 00 00                       # 0x402820: mov [r11+0], rax
+49 BB 40 F0 40 00 00 00 00 00              # 0x402827: mov r11, 0x40f040
+49 89 93 00 00 00 00                       # 0x402831: mov [r11+0], rdx
+48 BF 01 00 00 00 00 00 00 00              # 0x402838: mov rdi, 0x1
+48 BE 30 F0 40 00 00 00 00 00              # 0x402842: mov rsi, 0x40f030
+48 8B B6 00 00 00 00                       # 0x40284c: mov rsi, [rsi+0]
+48 BA 38 F0 40 00 00 00 00 00              # 0x402853: mov rdx, 0x40f038
+48 8B 92 00 00 00 00                       # 0x40285d: mov rdx, [rdx+0]
+E8 1A E3 FF FF                             # 0x402864: call emit_rex (0x400b83)
+48 B8 0F 00 00 00 00 00 00 00              # 0x402869: mov rax, 0xf
+E8 D5 D9 FF FF                             # 0x402873: call emit_b (0x40024d)
+48 B8 B6 00 00 00 00 00 00 00              # 0x402878: mov rax, 0xb6
+E8 C6 D9 FF FF                             # 0x402882: call emit_b (0x40024d)
+48 BE 30 F0 40 00 00 00 00 00              # 0x402887: mov rsi, 0x40f030
+48 8B B6 00 00 00 00                       # 0x402891: mov rsi, [rsi+0]
+48 BA 38 F0 40 00 00 00 00 00              # 0x402898: mov rdx, 0x40f038
+48 8B 92 00 00 00 00                       # 0x4028a2: mov rdx, [rdx+0]
+48 B9 40 F0 40 00 00 00 00 00              # 0x4028a9: mov rcx, 0x40f040
+48 8B 89 00 00 00 00                       # 0x4028b3: mov rcx, [rcx+0]
+E8 4C E3 FF FF                             # 0x4028ba: call emit_modrm_mem (0x400c0b)
+E9 B3 E7 FF FF                             # 0x4028bf: jmp pass_loop (0x401077)
+
+# :op_st8 (0x4028c4)
+E8 C3 E1 FF FF                             # 0x4028c4: call parse_mem (0x400a8c)
+49 BB 30 F0 40 00 00 00 00 00              # 0x4028c9: mov r11, 0x40f030
+49 89 83 00 00 00 00                       # 0x4028d3: mov [r11+0], rax
+49 BB 40 F0 40 00 00 00 00 00              # 0x4028da: mov r11, 0x40f040
+49 89 93 00 00 00 00                       # 0x4028e4: mov [r11+0], rdx
+E8 7D E1 FF FF                             # 0x4028eb: call read_reg (0x400a6d)
+49 BB 38 F0 40 00 00 00 00 00              # 0x4028f0: mov r11, 0x40f038
+49 89 83 00 00 00 00                       # 0x4028fa: mov [r11+0], rax
+48 BF 00 00 00 00 00 00 00 00              # 0x402901: mov rdi, 0x0
+48 BE 38 F0 40 00 00 00 00 00              # 0x40290b: mov rsi, 0x40f038
+48 8B B6 00 00 00 00                       # 0x402915: mov rsi, [rsi+0]
+48 BA 30 F0 40 00 00 00 00 00              # 0x40291c: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x402926: mov rdx, [rdx+0]
+E8 51 E2 FF FF                             # 0x40292d: call emit_rex (0x400b83)
+48 B8 88 00 00 00 00 00 00 00              # 0x402932: mov rax, 0x88
+E8 0C D9 FF FF                             # 0x40293c: call emit_b (0x40024d)
+48 BE 38 F0 40 00 00 00 00 00              # 0x402941: mov rsi, 0x40f038
+48 8B B6 00 00 00 00                       # 0x40294b: mov rsi, [rsi+0]
+48 BA 30 F0 40 00 00 00 00 00              # 0x402952: mov rdx, 0x40f030
+48 8B 92 00 00 00 00                       # 0x40295c: mov rdx, [rdx+0]
+48 B9 40 F0 40 00 00 00 00 00              # 0x402963: mov rcx, 0x40f040
+48 8B 89 00 00 00 00                       # 0x40296d: mov rcx, [rcx+0]
+E8 92 E2 FF FF                             # 0x402974: call emit_modrm_mem (0x400c0b)
+E9 F9 E6 FF FF                             # 0x402979: jmp pass_loop (0x401077)
+
+# :op_je (0x40297e)
+49 BC 84 00 00 00 00 00 00 00              # 0x40297e: mov r12, 0x84
+E9 46 E5 FF FF                             # 0x402988: jmp do_jcc (0x400ed3)
+
+# :op_jne (0x40298d)
+49 BC 85 00 00 00 00 00 00 00              # 0x40298d: mov r12, 0x85
+E9 37 E5 FF FF                             # 0x402997: jmp do_jcc (0x400ed3)
+
+# :op_jl (0x40299c)
+49 BC 8C 00 00 00 00 00 00 00              # 0x40299c: mov r12, 0x8c
+E9 28 E5 FF FF                             # 0x4029a6: jmp do_jcc (0x400ed3)
+
+# :op_jle (0x4029ab)
+49 BC 8E 00 00 00 00 00 00 00              # 0x4029ab: mov r12, 0x8e
+E9 19 E5 FF FF                             # 0x4029b5: jmp do_jcc (0x400ed3)
+
+# :op_jg (0x4029ba)
+49 BC 8F 00 00 00 00 00 00 00              # 0x4029ba: mov r12, 0x8f
+E9 0A E5 FF FF                             # 0x4029c4: jmp do_jcc (0x400ed3)
+
+# :op_jge (0x4029c9)
+49 BC 8D 00 00 00 00 00 00 00              # 0x4029c9: mov r12, 0x8d
+E9 FB E4 FF FF                             # 0x4029d3: jmp do_jcc (0x400ed3)
+
+# :op_jb (0x4029d8)
+49 BC 82 00 00 00 00 00 00 00              # 0x4029d8: mov r12, 0x82
+E9 EC E4 FF FF                             # 0x4029e2: jmp do_jcc (0x400ed3)
+
+# :op_jbe (0x4029e7)
+49 BC 86 00 00 00 00 00 00 00              # 0x4029e7: mov r12, 0x86
+E9 DD E4 FF FF                             # 0x4029f1: jmp do_jcc (0x400ed3)
+
+# :op_ja (0x4029f6)
+49 BC 87 00 00 00 00 00 00 00              # 0x4029f6: mov r12, 0x87
+E9 CE E4 FF FF                             # 0x402a00: jmp do_jcc (0x400ed3)
+
+# :op_jae (0x402a05)
+49 BC 83 00 00 00 00 00 00 00              # 0x402a05: mov r12, 0x83
+E9 BF E4 FF FF                             # 0x402a0f: jmp do_jcc (0x400ed3)
+
+# :op_jo (0x402a14)
+49 BC 80 00 00 00 00 00 00 00              # 0x402a14: mov r12, 0x80
+E9 B0 E4 FF FF                             # 0x402a1e: jmp do_jcc (0x400ed3)
+
+# :op_jno (0x402a23)
+49 BC 81 00 00 00 00 00 00 00              # 0x402a23: mov r12, 0x81
+E9 A1 E4 FF FF                             # 0x402a2d: jmp do_jcc (0x400ed3)
+
+# :op_sete (0x402a32)
+49 BC 94 00 00 00 00 00 00 00              # 0x402a32: mov r12, 0x94
+E9 0E E5 FF FF                             # 0x402a3c: jmp do_setcc (0x400f4f)
+
+# :op_setne (0x402a41)
+49 BC 95 00 00 00 00 00 00 00              # 0x402a41: mov r12, 0x95
+E9 FF E4 FF FF                             # 0x402a4b: jmp do_setcc (0x400f4f)
+
+# :op_setl (0x402a50)
+49 BC 9C 00 00 00 00 00 00 00              # 0x402a50: mov r12, 0x9c
+E9 F0 E4 FF FF                             # 0x402a5a: jmp do_setcc (0x400f4f)
+
+# :op_setle (0x402a5f)
+49 BC 9E 00 00 00 00 00 00 00              # 0x402a5f: mov r12, 0x9e
+E9 E1 E4 FF FF                             # 0x402a69: jmp do_setcc (0x400f4f)
+
+# :op_setg (0x402a6e)
+49 BC 9F 00 00 00 00 00 00 00              # 0x402a6e: mov r12, 0x9f
+E9 D2 E4 FF FF                             # 0x402a78: jmp do_setcc (0x400f4f)
+
+# :op_setge (0x402a7d)
+49 BC 9D 00 00 00 00 00 00 00              # 0x402a7d: mov r12, 0x9d
+E9 C3 E4 FF FF                             # 0x402a87: jmp do_setcc (0x400f4f)
+
+# :op_setb (0x402a8c)
+49 BC 92 00 00 00 00 00 00 00              # 0x402a8c: mov r12, 0x92
+E9 B4 E4 FF FF                             # 0x402a96: jmp do_setcc (0x400f4f)
+
+# :op_seta (0x402a9b)
+49 BC 97 00 00 00 00 00 00 00              # 0x402a9b: mov r12, 0x97
+E9 A5 E4 FF FF                             # 0x402aa5: jmp do_setcc (0x400f4f)
+
+# :op_seto (0x402aaa)
+49 BC 90 00 00 00 00 00 00 00              # 0x402aaa: mov r12, 0x90
+E9 96 E4 FF FF                             # 0x402ab4: jmp do_setcc (0x400f4f)
+
+# :pass_done (0x402ab9)
+C3                                         # 0x402ab9: ret
+
+# :s_reg_rax (0x402aba)
+72 61 78 00                                # 0x402aba: str "rax"
+
+# :s_reg_rcx (0x402abe)
+72 63 78 00                                # 0x402abe: str "rcx"
+
+# :s_reg_rdx (0x402ac2)
+72 64 78 00                                # 0x402ac2: str "rdx"
+
+# :s_reg_rbx (0x402ac6)
+72 62 78 00                                # 0x402ac6: str "rbx"
+
+# :s_reg_rsp (0x402aca)
+72 73 70 00                                # 0x402aca: str "rsp"
+
+# :s_reg_rbp (0x402ace)
+72 62 70 00                                # 0x402ace: str "rbp"
+
+# :s_reg_rsi (0x402ad2)
+72 73 69 00                                # 0x402ad2: str "rsi"
+
+# :s_reg_rdi (0x402ad6)
+72 64 69 00                                # 0x402ad6: str "rdi"
+
+# :s_reg_r8 (0x402ada)
+72 38 00                                   # 0x402ada: str "r8"
+
+# :s_reg_r9 (0x402add)
+72 39 00                                   # 0x402add: str "r9"
+
+# :s_reg_r10 (0x402ae0)
+72 31 30 00                                # 0x402ae0: str "r10"
+
+# :s_reg_r11 (0x402ae4)
+72 31 31 00                                # 0x402ae4: str "r11"
+
+# :s_reg_r12 (0x402ae8)
+72 31 32 00                                # 0x402ae8: str "r12"
+
+# :s_reg_r13 (0x402aec)
+72 31 33 00                                # 0x402aec: str "r13"
+
+# :s_reg_r14 (0x402af0)
+72 31 34 00                                # 0x402af0: str "r14"
+
+# :s_reg_r15 (0x402af4)
+72 31 35 00                                # 0x402af4: str "r15"
+
+# :s_op_dot_byte (0x402af8)
+2E 62 79 74 65 00                          # 0x402af8: str ".byte"
+
+# :s_op_dot_quad (0x402afe)
+2E 71 75 61 64 00                          # 0x402afe: str ".quad"
+
+# :s_op_dot_zero (0x402b04)
+2E 7A 65 72 6F 00                          # 0x402b04: str ".zero"
+
+# :s_op_dot_ascii (0x402b0a)
+2E 61 73 63 69 69 00                       # 0x402b0a: str ".ascii"
+
+# :s_op_ret (0x402b11)
+72 65 74 00                                # 0x402b11: str "ret"
+
+# :s_op_syscall (0x402b15)
+73 79 73 63 61 6C 6C 00                    # 0x402b15: str "syscall"
+
+# :s_op_cqo (0x402b1d)
+63 71 6F 00                                # 0x402b1d: str "cqo"
+
+# :s_op_ud2 (0x402b21)
+75 64 32 00                                # 0x402b21: str "ud2"
+
+# :s_op_nop (0x402b25)
+6E 6F 70 00                                # 0x402b25: str "nop"
+
+# :s_op_push (0x402b29)
+70 75 73 68 00                             # 0x402b29: str "push"
+
+# :s_op_pop (0x402b2e)
+70 6F 70 00                                # 0x402b2e: str "pop"
+
+# :s_op_neg (0x402b32)
+6E 65 67 00                                # 0x402b32: str "neg"
+
+# :s_op_not (0x402b36)
+6E 6F 74 00                                # 0x402b36: str "not"
+
+# :s_op_idiv (0x402b3a)
+69 64 69 76 00                             # 0x402b3a: str "idiv"
+
+# :s_op_callr (0x402b3f)
+63 61 6C 6C 72 00                          # 0x402b3f: str "callr"
+
+# :s_op_movi (0x402b45)
+6D 6F 76 69 00                             # 0x402b45: str "movi"
+
+# :s_op_lea (0x402b4a)
+6C 65 61 00                                # 0x402b4a: str "lea"
+
+# :s_op_jmp (0x402b4e)
+6A 6D 70 00                                # 0x402b4e: str "jmp"
+
+# :s_op_call (0x402b52)
+63 61 6C 6C 00                             # 0x402b52: str "call"
+
+# :s_op_mov (0x402b57)
+6D 6F 76 00                                # 0x402b57: str "mov"
+
+# :s_op_add (0x402b5b)
+61 64 64 00                                # 0x402b5b: str "add"
+
+# :s_op_sub (0x402b5f)
+73 75 62 00                                # 0x402b5f: str "sub"
+
+# :s_op_imul (0x402b63)
+69 6D 75 6C 00                             # 0x402b63: str "imul"
+
+# :s_op_and (0x402b68)
+61 6E 64 00                                # 0x402b68: str "and"
+
+# :s_op_or (0x402b6c)
+6F 72 00                                   # 0x402b6c: str "or"
+
+# :s_op_xor (0x402b6f)
+78 6F 72 00                                # 0x402b6f: str "xor"
+
+# :s_op_cmp (0x402b73)
+63 6D 70 00                                # 0x402b73: str "cmp"
+
+# :s_op_test (0x402b77)
+74 65 73 74 00                             # 0x402b77: str "test"
+
+# :s_op_addi (0x402b7c)
+61 64 64 69 00                             # 0x402b7c: str "addi"
+
+# :s_op_subi (0x402b81)
+73 75 62 69 00                             # 0x402b81: str "subi"
+
+# :s_op_cmpi (0x402b86)
+63 6D 70 69 00                             # 0x402b86: str "cmpi"
+
+# :s_op_shl (0x402b8b)
+73 68 6C 00                                # 0x402b8b: str "shl"
+
+# :s_op_shr (0x402b8f)
+73 68 72 00                                # 0x402b8f: str "shr"
+
+# :s_op_sar (0x402b93)
+73 61 72 00                                # 0x402b93: str "sar"
+
+# :s_op_shli (0x402b97)
+73 68 6C 69 00                             # 0x402b97: str "shli"
+
+# :s_op_shri (0x402b9c)
+73 68 72 69 00                             # 0x402b9c: str "shri"
+
+# :s_op_sari (0x402ba1)
+73 61 72 69 00                             # 0x402ba1: str "sari"
+
+# :s_op_ld64 (0x402ba6)
+6C 64 36 34 00                             # 0x402ba6: str "ld64"
+
+# :s_op_st64 (0x402bab)
+73 74 36 34 00                             # 0x402bab: str "st64"
+
+# :s_op_ld32 (0x402bb0)
+6C 64 33 32 00                             # 0x402bb0: str "ld32"
+
+# :s_op_st32 (0x402bb5)
+73 74 33 32 00                             # 0x402bb5: str "st32"
+
+# :s_op_ld16 (0x402bba)
+6C 64 31 36 00                             # 0x402bba: str "ld16"
+
+# :s_op_st16 (0x402bbf)
+73 74 31 36 00                             # 0x402bbf: str "st16"
+
+# :s_op_ld8 (0x402bc4)
+6C 64 38 00                                # 0x402bc4: str "ld8"
+
+# :s_op_st8 (0x402bc8)
+73 74 38 00                                # 0x402bc8: str "st8"
+
+# :s_op_je (0x402bcc)
+6A 65 00                                   # 0x402bcc: str "je"
+
+# :s_op_jne (0x402bcf)
+6A 6E 65 00                                # 0x402bcf: str "jne"
+
+# :s_op_jl (0x402bd3)
+6A 6C 00                                   # 0x402bd3: str "jl"
+
+# :s_op_jle (0x402bd6)
+6A 6C 65 00                                # 0x402bd6: str "jle"
+
+# :s_op_jg (0x402bda)
+6A 67 00                                   # 0x402bda: str "jg"
+
+# :s_op_jge (0x402bdd)
+6A 67 65 00                                # 0x402bdd: str "jge"
+
+# :s_op_jb (0x402be1)
+6A 62 00                                   # 0x402be1: str "jb"
+
+# :s_op_jbe (0x402be4)
+6A 62 65 00                                # 0x402be4: str "jbe"
+
+# :s_op_ja (0x402be8)
+6A 61 00                                   # 0x402be8: str "ja"
+
+# :s_op_jae (0x402beb)
+6A 61 65 00                                # 0x402beb: str "jae"
+
+# :s_op_jo (0x402bef)
+6A 6F 00                                   # 0x402bef: str "jo"
+
+# :s_op_jno (0x402bf2)
+6A 6E 6F 00                                # 0x402bf2: str "jno"
+
+# :s_op_sete (0x402bf6)
+73 65 74 65 00                             # 0x402bf6: str "sete"
+
+# :s_op_setne (0x402bfb)
+73 65 74 6E 65 00                          # 0x402bfb: str "setne"
+
+# :s_op_setl (0x402c01)
+73 65 74 6C 00                             # 0x402c01: str "setl"
+
+# :s_op_setle (0x402c06)
+73 65 74 6C 65 00                          # 0x402c06: str "setle"
+
+# :s_op_setg (0x402c0c)
+73 65 74 67 00                             # 0x402c0c: str "setg"
+
+# :s_op_setge (0x402c11)
+73 65 74 67 65 00                          # 0x402c11: str "setge"
+
+# :s_op_setb (0x402c17)
+73 65 74 62 00                             # 0x402c17: str "setb"
+
+# :s_op_seta (0x402c1c)
+73 65 74 61 00                             # 0x402c1c: str "seta"
+
+# :s_op_seto (0x402c21)
+73 65 74 6F 00                             # 0x402c21: str "seto"
+
+# :elf_hdr_tmpl (0x402c26)
+7F 45 4C 46 02 01 01 00                    # 0x402c26: out_elf_tmpl[0x0..0x7]
+00 00 00 00 00 00 00 00                    # 0x402c2e: out_elf_tmpl[0x8..0xf]
+02 00 3E 00 01 00 00 00                    # 0x402c36: out_elf_tmpl[0x10..0x17]
+78 00 40 00 00 00 00 00                    # 0x402c3e: out_elf_tmpl[0x18..0x1f]
+40 00 00 00 00 00 00 00                    # 0x402c46: out_elf_tmpl[0x20..0x27]
+00 00 00 00 00 00 00 00                    # 0x402c4e: out_elf_tmpl[0x28..0x2f]
+00 00 00 00 40 00 38 00                    # 0x402c56: out_elf_tmpl[0x30..0x37]
+01 00 00 00 00 00 00 00                    # 0x402c5e: out_elf_tmpl[0x38..0x3f]
+01 00 00 00 07 00 00 00                    # 0x402c66: out_elf_tmpl[0x40..0x47]
+00 00 00 00 00 00 00 00                    # 0x402c6e: out_elf_tmpl[0x48..0x4f]
+00 00 40 00 00 00 00 00                    # 0x402c76: out_elf_tmpl[0x50..0x57]
+00 00 40 00 00 00 00 00                    # 0x402c7e: out_elf_tmpl[0x58..0x5f]
+00 00 00 00 00 00 00 00                    # 0x402c86: out_elf_tmpl[0x60..0x67]
+00 00 00 00 00 00 00 00                    # 0x402c8e: out_elf_tmpl[0x68..0x6f]
+00 10 00 00 00 00 00 00                    # 0x402c96: out_elf_tmpl[0x70..0x77]
