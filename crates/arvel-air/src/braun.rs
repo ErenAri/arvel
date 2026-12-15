@@ -1211,10 +1211,12 @@ fn lower_expr(
             let mut arg_ids = Vec::with_capacity(args_raw.len() + 1);
             for araw in args_raw {
                 let an = NodeId::new(araw);
-                let conv_tok = ast.tokens.tags[ast.main_tokens[an.index()].index()];
+                let arg_mode = ast.lhs[an.index()];
                 let aexpr = NodeId::new(ast.rhs[an.index()]);
                 // Disjoint `inout p.field` passes the field's address pointer directly!
-                if conv_tok == TokenTag::KwInout && ast.tags[aexpr.index()] == NodeTag::FieldExpr {
+                if arg_mode == arvel_syntax::flags::MODE_INOUT
+                    && ast.tags[aexpr.index()] == NodeTag::FieldExpr
+                {
                     let base_node = NodeId::new(ast.lhs[aexpr.index()]);
                     let field_name = ast.token_slice(src, ast.main_tokens[aexpr.index()]);
                     let base_val = lower_expr(b, ast, src, base_node, env);

@@ -1,0 +1,69 @@
+impl module std::vec;
+
+fn vec_new() -> Vec {
+    vec_with_capacity(let 8)
+}
+
+fn vec_with_capacity(let cap: i64) -> Vec {
+    let real_cap = if cap < 4 { 4 } else { cap };
+    let data = pal_alloc(let real_cap * 8);
+    Vec.{ data: data, len: 0, cap: real_cap }
+}
+
+fn vec_len(let v: Vec) -> i64 {
+    v.len
+}
+
+fn vec_is_empty(let v: Vec) -> i64 {
+    if v.len == 0 { 1 } else { 0 }
+}
+
+fn vec_push(inout v: Vec, sink val: i64) -> i64 {
+    let len = v.len;
+    let cap = v.cap;
+    if len >= cap {
+        let new_cap = cap * 2;
+        let new_data = pal_realloc(let v.data, let new_cap * 8);
+        v.data = new_data;
+        v.cap = new_cap;
+    }
+    pal_store_i64(let v.data + len * 8, let val);
+    v.len = len + 1;
+    0
+}
+
+fn vec_pop(inout v: Vec) -> Option[i64] {
+    let len = v.len;
+    if len <= 0 {
+        return Option::None;
+    }
+    let nlen = len - 1;
+    v.len = nlen;
+    let val = pal_load_i64(let v.data + nlen * 8);
+    Option::Some(let val)
+}
+
+fn vec_get(let v: Vec, let idx: i64) -> i64 {
+    if idx < 0 || idx >= v.len {
+        rt_exit(let 103);
+    }
+    pal_load_i64(let v.data + idx * 8)
+}
+
+fn vec_set(inout v: Vec, let idx: i64, let val: i64) -> i64 {
+    if idx < 0 || idx >= v.len {
+        rt_exit(let 103);
+    }
+    pal_store_i64(let v.data + idx * 8, let val);
+    0
+}
+
+fn vec_drop(sink v: Vec) -> i64 {
+    if v.data != 0 {
+        pal_free(let v.data);
+        v.data = 0;
+        v.len = 0;
+        v.cap = 0;
+    }
+    0
+}

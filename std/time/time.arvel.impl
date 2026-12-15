@@ -1,0 +1,10 @@
+impl module std::time;
+
+fn instant_now() -> Instant {
+    Instant.{ ns: pal_time_monotonic_ns() }
+}
+
+fn instant_elapsed_ns(let start: Instant) -> i64 {
+    let now = pal_time_monotonic_ns();
+    if now >= start.ns { now - start.ns } else { 0 }
+}

@@ -251,6 +251,12 @@ impl LowerTypeEnv {
 
     /// Extract struct layouts, enum layouts, const values, and `sret` return sizes from a parsed AST.
     pub fn ingest_ast(&mut self, ast: &arvel_syntax::Ast, src: &str) {
+        self.ingest_types(ast, src);
+        self.ingest_fn_srets(ast, src);
+    }
+
+    /// Pass 1: Extract struct layouts, enum layouts, and const integer values.
+    pub fn ingest_types(&mut self, ast: &arvel_syntax::Ast, src: &str) {
         use arvel_base::NodeId;
         use arvel_syntax::NodeTag;
 
@@ -265,7 +271,6 @@ impl LowerTypeEnv {
             .extra_slice(ast.extra_data[meta_s + 3], ast.extra_data[meta_s + 4])
             .to_vec();
 
-        // Pass 1: structs, enums, consts
         for raw in &items {
             let nid = NodeId::new(*raw);
             let idx = nid.index();
@@ -338,8 +343,24 @@ impl LowerTypeEnv {
                 _ => {}
             }
         }
+    }
 
-        // Pass 2: functions returning structs/enums/Option/Result/Slice -> register `sret` size
+    /// Pass 2: Register `sret` return sizes for all functions returning structs/enums/Option/Result/Slice.
+    pub fn ingest_fn_srets(&mut self, ast: &arvel_syntax::Ast, src: &str) {
+        use arvel_base::NodeId;
+        use arvel_syntax::NodeTag;
+
+        if !ast.root.is_valid() {
+            return;
+        }
+        let meta_s = ast.lhs[ast.root.index()] as usize;
+        if meta_s + 5 > ast.extra_data.len() {
+            return;
+        }
+        let items: Vec<u32> = ast
+            .extra_slice(ast.extra_data[meta_s + 3], ast.extra_data[meta_s + 4])
+            .to_vec();
+
         for raw in &items {
             let nid = NodeId::new(*raw);
             let idx = nid.index();

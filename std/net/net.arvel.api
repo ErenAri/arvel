@@ -1,0 +1,29 @@
+api module std::net;
+
+// Colorless Non-Blocking Cancellable TCP Networking (epoll+eventfd / WSAPoll+loopback).
+// Zero `async`/`await`, zero `Pin`, zero silent future-drop (P-15).
+
+import std::str::String;
+
+pub const NET_ERR_IO: i64 = 1;
+pub const NET_ERR_CANCELLED: i64 = 2;
+
+pub struct TcpListener {
+    handle: i64,
+    port: i64,
+}
+
+pub struct TcpStream {
+    handle: i64,
+}
+
+pub fn tcp_bind(let port: i64) -> Result[i64, i64];
+pub fn tcp_local_port(let listener_handle: i64) -> i64;
+pub fn tcp_accept(let listener_handle: i64, let cancel: i64) -> Result[i64, i64];
+pub fn tcp_listener_close(let listener_handle: i64) -> i64;
+
+pub fn tcp_connect(let host: String, let port: i64, let cancel: i64) -> Result[i64, i64];
+pub fn tcp_read(let stream_handle: i64, let buf_ptr: i64, let cap: i64, let cancel: i64) -> Result[i64, i64];
+pub fn tcp_write_all(let stream_handle: i64, let buf_ptr: i64, let len: i64, let cancel: i64) -> Result[i64, i64];
+pub fn tcp_shutdown(let stream_handle: i64) -> i64;
+pub fn tcp_close(let stream_handle: i64) -> i64;

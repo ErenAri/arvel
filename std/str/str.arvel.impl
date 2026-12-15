@@ -1,0 +1,245 @@
+impl module std::str;
+
+// RFC 3629 strict UTF-8 byte sequence validator (rejects surrogates, overlongs, >U+10FFFF).
+fn utf8_is_valid(let ptr: i64, let len: i64) -> i64 {
+    var i: i64 = 0;
+    while i < len {
+        let b0 = pal_load_u8(let ptr + i);
+        if b0 < 128 {
+            i = i + 1;
+        } else if b0 >= 194 && b0 <= 223 {
+            if i + 1 >= len { return 0; }
+            let b1 = pal_load_u8(let ptr + i + 1);
+            if (b1 & 192) != 128 { return 0; }
+            i = i + 2;
+        } else if b0 >= 224 && b0 <= 239 {
+            if i + 2 >= len { return 0; }
+            let b1 = pal_load_u8(let ptr + i + 1);
+            let b2 = pal_load_u8(let ptr + i + 2);
+            if (b1 & 192) != 128 || (b2 & 192) != 128 { return 0; }
+            if b0 == 224 && b1 < 160 { return 0; }
+            if b0 == 237 && b1 >= 160 { return 0; }
+            i = i + 3;
+        } else if b0 >= 240 && b0 <= 244 {
+            if i + 3 >= len { return 0; }
+            let b1 = pal_load_u8(let ptr + i + 1);
+            let b2 = pal_load_u8(let ptr + i + 2);
+            let b3 = pal_load_u8(let ptr + i + 3);
+            if (b1 & 192) != 128 || (b2 & 192) != 128 || (b3 & 192) != 128 { return 0; }
+            if b0 == 240 && b1 < 144 { return 0; }
+            if b0 == 244 && b1 > 143 { return 0; }
+            i = i + 4;
+        } else {
+            return 0;
+        }
+    }
+    1
+}
+
+fn str_new() -> String {
+    let cap: i64 = 16;
+    let p = pal_alloc(let cap);
+    String.{ ptr: p, len: 0, cap: cap }
+}
+
+fn str_from_cstr(let cstr: i64) -> String {
+    let n = pal_cstr_len(let cstr);
+    let cap = if n + 1 < 16 { 16 } else { n + 1 };
+    let p = pal_alloc(let cap);
+    if n > 0 {
+        pal_memcpy(let p, let cstr, let n);
+    }
+    pal_store_u8(let p + n, let 0);
+    String.{ ptr: p, len: n, cap: cap }
+}
+
+fn str_from_bytes(let ptr: i64, let len: i64) -> Result[i64, i64] {
+    if utf8_is_valid(let ptr, let len) == 0 {
+        return Result::Err(let UTF8_ERR_INVALID);
+    }
+    let cap = if len + 1 < 16 { 16 } else { len + 1 };
+    let p = pal_alloc(let cap);
+    if len > 0 {
+        pal_memcpy(let p, let ptr, let len);
+    }
+    pal_store_u8(let p + len, let 0);
+    // Box String header on heap so Result payload holds owned String pointer
+    let box_p = pal_alloc(let 24);
+    pal_store_i64(let box_p, let p);
+    pal_store_i64(let box_p + 8, let len);
+    pal_store_i64(let box_p + 16, let cap);
+    Result::Ok(let box_p)
+}
+
+fn str_len(let s: String) -> i64 {
+    s.len
+}
+
+fn str_as_bytes(let s: String) -> Slice {
+    Slice.{ ptr: s.ptr, len: s.len }
+}
+
+fn str_push_bytes(inout s: String, let ptr: i64, let len: i64) -> i64 {
+    if len <= 0 {
+        return 0;
+    }
+    let need = s.len + len + 1;
+    if need > s.cap {
+        var ncap: i64 = s.cap;
+        if ncap < 16 { ncap = 16; }
+        while ncap < need {
+            ncap = ncap * 2;
+        }
+        let np = pal_realloc(let s.ptr, let ncap);
+        s.ptr = np;
+        s.cap = ncap;
+    }
+    pal_memcpy(let s.ptr + s.len, let ptr, let len);
+    s.len = s.len + len;
+    pal_store_u8(let s.ptr + s.len, let 0);
+    0
+}
+
+fn str_push_str(inout s: String, let other: String) -> i64 {
+    str_push_bytes(inout s, let other.ptr, let other.len)
+}
+
+fn str_eq(let a: String, let b: String) -> i64 {
+    if a.len != b.len {
+        return 0;
+    }
+    if a.len == 0 {
+        return 1;
+    }
+    if pal_memcmp(let a.ptr, let b.ptr, let a.len) == 0 { 1 } else { 0 }
+}
+
+fn str_starts_with(let s: String, let prefix: String) -> i64 {
+    if prefix.len > s.len {
+        return 0;
+    }
+    if prefix.len == 0 {
+        return 1;
+    }
+    if pal_memcmp(let s.ptr, let prefix.ptr, let prefix.len) == 0 { 1 } else { 0 }
+}
+
+fn str_contains(let s: String, let needle: String) -> i64 {
+    if needle.len == 0 {
+        return 1;
+    }
+    if needle.len > s.len {
+        return 0;
+    }
+    var i: i64 = 0;
+    let limit = s.len - needle.len;
+    while i <= limit {
+        if pal_memcmp(let s.ptr + i, let needle.ptr, let needle.len) == 0 {
+            return 1;
+        }
+        i = i + 1;
+    }
+    0
+}
+
+priv fn is_ascii_ws(let c: i64) -> i64 {
+    if c == 32 || c == 9 || c == 10 || c == 13 { 1 } else { 0 }
+}
+
+fn str_trim(let s: String) -> String {
+    var start: i64 = 0;
+    var end: i64 = s.len;
+    while start < end && is_ascii_ws(let pal_load_u8(let s.ptr + start)) == 1 {
+        start = start + 1;
+    }
+    while end > start && is_ascii_ws(let pal_load_u8(let s.ptr + end - 1)) == 1 {
+        end = end - 1;
+    }
+    let n = end - start;
+    let cap = if n + 1 < 16 { 16 } else { n + 1 };
+    let p = pal_alloc(let cap);
+    if n > 0 {
+        pal_memcpy(let p, let s.ptr + start, let n);
+    }
+    pal_store_u8(let p + n, let 0);
+    String.{ ptr: p, len: n, cap: cap }
+}
+
+fn str_split_once(let s: String, let delim: i64) -> SplitPair {
+    var i: i64 = 0;
+    while i < s.len {
+        if pal_load_u8(let s.ptr + i) == delim {
+            let lcap = if i + 1 < 16 { 16 } else { i + 1 };
+            let lp = pal_alloc(let lcap);
+            if i > 0 { pal_memcpy(let lp, let s.ptr, let i); }
+            pal_store_u8(let lp + i, let 0);
+            let lbox = pal_alloc(let 24);
+            pal_store_i64(let lbox, let lp);
+            pal_store_i64(let lbox + 8, let i);
+            pal_store_i64(let lbox + 16, let lcap);
+
+            let rlen = s.len - i - 1;
+            let rcap = if rlen + 1 < 16 { 16 } else { rlen + 1 };
+            let rp = pal_alloc(let rcap);
+            if rlen > 0 { pal_memcpy(let rp, let s.ptr + i + 1, let rlen); }
+            pal_store_u8(let rp + rlen, let 0);
+            let rbox = pal_alloc(let 24);
+            pal_store_i64(let rbox, let rp);
+            pal_store_i64(let rbox + 8, let rlen);
+            pal_store_i64(let rbox + 16, let rcap);
+            return SplitPair.{ found: 1, left: lbox, right: rbox };
+        }
+        i = i + 1;
+    }
+    SplitPair.{ found: 0, left: 0, right: 0 }
+}
+
+fn str_parse_i64(let s: String) -> Result[i64, i64] {
+    if s.len == 0 {
+        return Result::Err(let PARSE_ERR_EMPTY);
+    }
+    var i: i64 = 0;
+    var neg: i64 = 0;
+    let first = pal_load_u8(let s.ptr);
+    if first == 45 {
+        neg = 1;
+        i = 1;
+        if s.len == 1 {
+            return Result::Err(let PARSE_ERR_INVALID_DIGIT);
+        }
+    }
+    var acc: i64 = 0;
+    while i < s.len {
+        let c = pal_load_u8(let s.ptr + i);
+        if c < 48 || c > 57 {
+            return Result::Err(let PARSE_ERR_INVALID_DIGIT);
+        }
+        acc = acc * 10 + (c - 48);
+        i = i + 1;
+    }
+    if neg == 1 {
+        acc = 0 - acc;
+    }
+    Result::Ok(let acc)
+}
+
+fn str_hash_fnv1a(let s: String) -> i64 {
+    var h: i64 = 1469598103;
+    var i: i64 = 0;
+    while i < s.len {
+        let c = pal_load_u8(let s.ptr + i);
+        h = (h ^ c) *% 16777619;
+        i = i + 1;
+    }
+    h
+}
+
+fn str_drop(sink s: String) -> i64 {
+    if s.ptr != 0 {
+        pal_free(let s.ptr);
+        s.ptr = 0;
+        s.len = 0;
+        s.cap = 0;
+    }
+    0
+}

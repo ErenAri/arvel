@@ -1,0 +1,78 @@
+impl module std::sync;
+
+fn mutex_new(sink initial: i64) -> Mutex {
+    let h = pal_mutex_new();
+    Mutex.{ handle: h, value: initial }
+}
+
+fn mutex_lock(inout m: Mutex) -> i64 {
+    pal_mutex_lock(let m.handle)
+}
+
+fn mutex_get(let m: Mutex) -> i64 {
+    m.value
+}
+
+fn mutex_set(inout m: Mutex, let val: i64) -> i64 {
+    m.value = val;
+    0
+}
+
+fn mutex_unlock(inout m: Mutex) -> i64 {
+    pal_mutex_unlock(let m.handle)
+}
+
+fn mutex_drop(sink m: Mutex) -> i64 {
+    if m.handle != 0 {
+        pal_mutex_drop(let m.handle);
+        m.handle = 0;
+    }
+    0
+}
+
+fn chan_new(let cap: i64) -> Channel {
+    Channel.{ handle: pal_chan_new(let cap) }
+}
+
+fn chan_send(let ch: Channel, sink val: i64, let cancel: i64) -> Result[i64, i64] {
+    let rc = pal_chan_send(let ch.handle, let val, let cancel);
+    if rc == 0 {
+        return Result::Ok(let 0);
+    }
+    if rc == -2 {
+        return Result::Err(let CHAN_ERR_CANCELLED);
+    }
+    if rc == -3 {
+        return Result::Err(let CHAN_ERR_CLOSED);
+    }
+    Result::Err(let CHAN_ERR_IO)
+}
+
+fn chan_recv(let ch: Channel, let cancel: i64) -> Result[i64, i64] {
+    let out_box = pal_alloc(let 8);
+    let rc = pal_chan_recv(let ch.handle, let cancel, let out_box);
+    let val = pal_load_i64(let out_box);
+    pal_free(let out_box);
+    if rc == 0 {
+        return Result::Ok(let val);
+    }
+    if rc == -2 {
+        return Result::Err(let CHAN_ERR_CANCELLED);
+    }
+    if rc == -3 {
+        return Result::Err(let CHAN_ERR_CLOSED);
+    }
+    Result::Err(let CHAN_ERR_IO)
+}
+
+fn chan_close(let ch: Channel) -> i64 {
+    pal_chan_close(let ch.handle)
+}
+
+fn chan_drop(sink ch: Channel) -> i64 {
+    if ch.handle != 0 {
+        pal_chan_drop(let ch.handle);
+        ch.handle = 0;
+    }
+    0
+}

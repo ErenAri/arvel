@@ -1,0 +1,56 @@
+impl module std::fmt;
+
+import std::str::String;
+
+fn format_i64(let val: i64) -> String {
+    let buf = pal_alloc(let 32);
+    var pos: i64 = 0;
+    var x: i64 = val;
+    if x == 0 {
+        pal_store_u8(let buf, let 48);
+        pal_store_u8(let buf + 1, let 0);
+        return String.{ ptr: buf, len: 1, cap: 32 };
+    }
+    var neg: i64 = 0;
+    if x < 0 {
+        neg = 1;
+        x = 0 - x;
+    }
+    let tmp = pal_alloc(let 32);
+    var n: i64 = 0;
+    while x > 0 {
+        let d = x % 10;
+        pal_store_u8(let tmp + n, let 48 + d);
+        x = x / 10;
+        n = n + 1;
+    }
+    if neg == 1 {
+        pal_store_u8(let buf + pos, let 45);
+        pos = pos + 1;
+    }
+    var i: i64 = n - 1;
+    while i >= 0 {
+        pal_store_u8(let buf + pos, let pal_load_u8(let tmp + i));
+        pos = pos + 1;
+        i = i - 1;
+    }
+    pal_free(let tmp);
+    pal_store_u8(let buf + pos, let 0);
+    String.{ ptr: buf, len: pos, cap: 32 }
+}
+
+fn format_hex(let val: i64) -> String {
+    let buf = pal_alloc(let 32);
+    pal_store_u8(let buf, let 48);      // '0'
+    pal_store_u8(let buf + 1, let 120); // 'x'
+    var i: i64 = 0;
+    while i < 16 {
+        let shift = (15 - i) * 4;
+        let nib = (val >> shift) & 15;
+        let ch = if nib < 10 { 48 + nib } else { 87 + nib };
+        pal_store_u8(let buf + 2 + i, let ch);
+        i = i + 1;
+    }
+    pal_store_u8(let buf + 18, let 0);
+    String.{ ptr: buf, len: 18, cap: 32 }
+}

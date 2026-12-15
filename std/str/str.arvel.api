@@ -1,0 +1,36 @@
+api module std::str;
+
+// Pure-ARVEL UTF-8 validated String & Slice[u8] utilities.
+
+pub const UTF8_ERR_INVALID: i64 = 1;
+pub const PARSE_ERR_EMPTY: i64 = 1;
+pub const PARSE_ERR_INVALID_DIGIT: i64 = 2;
+
+pub struct String {
+    ptr: i64,
+    len: i64,
+    cap: i64,
+}
+
+pub struct SplitPair {
+    found: i64,
+    left: i64,
+    right: i64,
+}
+
+pub fn utf8_is_valid(let ptr: i64, let len: i64) -> i64;
+pub fn str_new() -> String;
+pub fn str_from_cstr(let cstr: i64) -> String;
+pub fn str_from_bytes(let ptr: i64, let len: i64) -> Result[i64, i64];
+pub fn str_len(let s: String) -> i64;
+pub fn str_as_bytes(let s: String) -> Slice;
+pub fn str_push_bytes(inout s: String, let ptr: i64, let len: i64) -> i64;
+pub fn str_push_str(inout s: String, let other: String) -> i64;
+pub fn str_eq(let a: String, let b: String) -> i64;
+pub fn str_starts_with(let s: String, let prefix: String) -> i64;
+pub fn str_contains(let s: String, let needle: String) -> i64;
+pub fn str_trim(let s: String) -> String;
+pub fn str_split_once(let s: String, let delim: i64) -> SplitPair;
+pub fn str_parse_i64(let s: String) -> Result[i64, i64];
+pub fn str_hash_fnv1a(let s: String) -> i64;
+pub fn str_drop(sink s: String) -> i64;

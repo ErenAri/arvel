@@ -98,14 +98,58 @@ jobs:
           /tmp/parallel_graph_query
           clang-22 -std=c11 -O3 -I runtime bench/real-world/brc-microbench/brc_microbench.c runtime/arvel_rt.c -pthread -lm -o /tmp/brc_microbench
           /tmp/brc_microbench
-      - name: V3-BATCH-1 DWARF5 / Split-DWARF (-g) + llvm-dwarfdump + Live gdb Verification
+      - name: V3-BATCH-2 Step 0a Real-World Release Benchmark (Native Structs vs Rust -O3 vs C++20 -O3)
+        run: |
+          for prog in json-arena lru-kv graph-sssp; do
+            rustc -C opt-level=3 bench/real-world/$prog/rust/main.rs -o /tmp/rw_${prog}_rust
+            clang++-22 -std=c++20 -O3 bench/real-world/$prog/cpp/main.cpp -o /tmp/rw_${prog}_cpp
+            python3 -c '
+import subprocess, time, sys
+prog = sys.argv[1]
+def bench(cmd):
+    best = 1e9
+    chk = ""
+    for _ in range(5):
+        t0 = time.perf_counter()
+        out = subprocess.check_output([cmd], text=True).strip().splitlines()[0]
+        dt = (time.perf_counter() - t0) * 1000.0
+        chk = out
+        if dt < best: best = dt
+    return chk, best
+ca, ta = bench(f"/tmp/rw_{prog}_o3")
+cr, tr = bench(f"/tmp/rw_{prog}_rust")
+cc, tc = bench(f"/tmp/rw_{prog}_cpp")
+assert ca == cr == cc, f"checksum mismatch: {ca} vs {cr} vs {cc}"
+print(f"REALWORLD_BENCH [{prog}]: chk={ca} arvel_ms={ta:.2f} rust_ms={tr:.2f} cpp_ms={tc:.2f} ratio_vs_rust={ta/tr:.2f}x ratio_vs_cpp={ta/tc:.2f}x")
+' "$prog"
+          done
+      - name: V3-BATCH-2 Step 0b DWARF5 / Split-DWARF (-g) + DILocalVariable + Live gdb Print
         run: |
           rm -rf /tmp/arvel_build_dev_tier1
           target/release/arvel build bench/real-world/graph-sssp/arvel -g --out /tmp/graph_sssp_dbg
           ls -la /tmp/arvel_build_dev_tier1/*.dwo
-          llvm-dwarfdump-22 --debug-info /tmp/arvel_build_dev_tier1/*.dwo | grep -E "DW_TAG_compile_unit|DW_TAG_subprogram|DW_AT_producer|DW_AT_name" | head -n 20
-          gdb --batch -ex "b main" -ex "run" -ex "bt" -ex "continue" /tmp/graph_sssp_dbg
-          echo "V3_DWARF5_GDB_VERIFIED: OK"
+          llvm-dwarfdump-22 --debug-info /tmp/arvel_build_dev_tier1/dijkstra.arvel.impl.dwo | grep -E "DW_TAG_compile_unit|DW_TAG_subprogram|DW_TAG_variable|DW_AT_producer|DW_AT_name" | head -n 25
+          gdb --batch -ex "b dijkstra.arvel.impl:127" -ex "run" -ex "p n" -ex "bt" -ex "continue" /tmp/graph_sssp_dbg
+          echo "V3_DWARF5_GDB_LOCAL_VAR_VERIFIED: OK"
+      - name: V3-BATCH-2 Step 2 & 3 Reactor (epoll+eventfd), HTTP/1.1 KV Server Bench vs Rust & TSan Stress
+        run: |
+          # 1. Pure-ARVEL HTTP/1.1 KV Server with auto-resolved std/*
+          target/release/arvel check examples/arvel-kv-server
+          target/release/arvel build examples/arvel-kv-server --release --out /tmp/arvel_kv_pure
+          KV_OUT=$(/tmp/arvel_kv_pure)
+          echo "PURE_ARVEL_KV_E2E: $KV_OUT"
+          test "$KV_OUT" = "0x0000000000000007"
+
+          # 2. Live Linux epoll+eventfd cancellation (<5 ms) + 10,000-req concurrent HTTP/1.1 KV bench vs Rust
+          clang-22 -std=c11 -O3 -I runtime examples/arvel-kv-server/kv_tsan_bench.c runtime/arvel_rt.c -pthread -lm -o /tmp/arvel_kv_bench
+          rustc -C opt-level=3 examples/arvel-kv-server/rust_baseline/main.rs -o /tmp/rust_kv_bench
+          /tmp/arvel_kv_bench
+          /tmp/rust_kv_bench
+
+          # 3. Linux ThreadSanitizer (TSan) 0-race graceful-shutdown stress gate
+          clang-22 -std=c11 -O2 -fsanitize=thread -g -I runtime examples/arvel-kv-server/kv_tsan_bench.c runtime/arvel_rt.c -pthread -lm -o /tmp/arvel_kv_tsan
+          /tmp/arvel_kv_tsan --tsan
+          echo "V3_BATCH2_KV_TSAN_VERIFIED: OK"
 
   bootstrap-01-to-03-linux-elf:
     name: Linux ELF 0/1 Full Bootstrap (hex0 -> arvel-asm -> arvel-min -> arvel-self Gen1==Gen2 + Wheeler DDC + 46 Tests)

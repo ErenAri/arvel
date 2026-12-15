@@ -1,0 +1,29 @@
+api module std::sync;
+
+// Pure-ARVEL Mutex[T] & Bounded Cancellable MPSC Channel[T].
+
+pub const CHAN_ERR_IO: i64 = 1;
+pub const CHAN_ERR_CANCELLED: i64 = 2;
+pub const CHAN_ERR_CLOSED: i64 = 3;
+
+pub struct Mutex {
+    handle: i64,
+    value: i64,
+}
+
+pub struct Channel {
+    handle: i64,
+}
+
+pub fn mutex_new(sink initial: i64) -> Mutex;
+pub fn mutex_lock(inout m: Mutex) -> i64;
+pub fn mutex_get(let m: Mutex) -> i64;
+pub fn mutex_set(inout m: Mutex, let val: i64) -> i64;
+pub fn mutex_unlock(inout m: Mutex) -> i64;
+pub fn mutex_drop(sink m: Mutex) -> i64;
+
+pub fn chan_new(let cap: i64) -> Channel;
+pub fn chan_send(let ch: Channel, sink val: i64, let cancel: i64) -> Result[i64, i64];
+pub fn chan_recv(let ch: Channel, let cancel: i64) -> Result[i64, i64];
+pub fn chan_close(let ch: Channel) -> i64;
+pub fn chan_drop(sink ch: Channel) -> i64;

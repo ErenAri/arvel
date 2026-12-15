@@ -1,0 +1,272 @@
+impl module arvel_kv::server;
+
+import std::str::String;
+import std::map::HashMap;
+import std::fmt::format_i64;
+import std::net::TcpListener;
+import std::sync::Mutex;
+import std::time::Instant;
+
+priv fn hash_bytes_fnv1a(let ptr: i64, let len: i64) -> i64 {
+    var h: i64 = 1469598103;
+    var i: i64 = 0;
+    while i < len {
+        let b = pal_load_u8(let ptr + i);
+        h = (h ^ b) *% 16777619;
+        i = i + 1;
+    }
+    h
+}
+
+priv fn build_http_response(let status_cstr: i64, let body: String) -> String {
+    var resp: String = str_from_cstr(let status_cstr);
+    let cl_hdr = str_from_cstr(let "\r\nContent-Type: application/json\r\nContent-Length: ");
+    let cl_val = format_i64(let body.len);
+    let sep = str_from_cstr(let "\r\nConnection: close\r\n\r\n");
+    str_push_str(inout resp, let cl_hdr);
+    str_push_str(inout resp, let cl_val);
+    str_push_str(inout resp, let sep);
+    str_push_str(inout resp, let body);
+    str_drop(sink cl_hdr);
+    str_drop(sink cl_val);
+    str_drop(sink sep);
+    resp
+}
+
+priv fn find_body_offset(let ptr: i64, let len: i64) -> i64 {
+    var i: i64 = 0;
+    while i + 3 < len {
+        if pal_load_u8(let ptr + i) == 13
+            && pal_load_u8(let ptr + i + 1) == 10
+            && pal_load_u8(let ptr + i + 2) == 13
+            && pal_load_u8(let ptr + i + 3) == 10
+        {
+            return i + 4;
+        }
+        i = i + 1;
+    }
+    len
+}
+
+fn handle_http_request(
+    inout store: HashMap,
+    inout stats: KvStats,
+    let req_ptr: i64,
+    let req_len: i64,
+) -> String {
+    stats.requests = stats.requests + 1;
+
+    // Parse method (space-delimited) and path (space-delimited)
+    var sp1: i64 = 0;
+    while sp1 < req_len && pal_load_u8(let req_ptr + sp1) != 32 {
+        sp1 = sp1 + 1;
+    }
+    var sp2: i64 = sp1 + 1;
+    while sp2 < req_len && pal_load_u8(let req_ptr + sp2) != 32 && pal_load_u8(let req_ptr + sp2) != 13 {
+        sp2 = sp2 + 1;
+    }
+    let path_ptr = req_ptr + sp1 + 1;
+    let path_len = if sp2 > sp1 + 1 { sp2 - sp1 - 1 } else { 0 };
+
+    // GET /health
+    if sp1 == 3 && pal_load_u8(let req_ptr) == 71 && path_len == 7 && pal_memcmp(let path_ptr, let "/health", let 7) == 0 {
+        let body = str_from_cstr(let "{\"status\":\"ok\"}");
+        let resp = build_http_response(let "HTTP/1.1 200 OK", let body);
+        str_drop(sink body);
+        return resp;
+    }
+
+    // GET /stats
+    if sp1 == 3 && pal_load_u8(let req_ptr) == 71 && path_len == 6 && pal_memcmp(let path_ptr, let "/stats", let 6) == 0 {
+        var body: String = str_from_cstr(let "{\"requests\":");
+        let s_req = format_i64(let stats.requests);
+        let s_keys = format_i64(let map_len(let store));
+        let s_puts = format_i64(let stats.puts);
+        let s_gets = format_i64(let stats.gets);
+        let s_dels = format_i64(let stats.deletes);
+        let k_lbl = str_from_cstr(let ",\"keys\":");
+        let p_lbl = str_from_cstr(let ",\"puts\":");
+        let g_lbl = str_from_cstr(let ",\"gets\":");
+        let d_lbl = str_from_cstr(let ",\"deletes\":");
+        let end_b = str_from_cstr(let "}");
+        str_push_str(inout body, let s_req);
+        str_push_str(inout body, let k_lbl);
+        str_push_str(inout body, let s_keys);
+        str_push_str(inout body, let p_lbl);
+        str_push_str(inout body, let s_puts);
+        str_push_str(inout body, let g_lbl);
+        str_push_str(inout body, let s_gets);
+        str_push_str(inout body, let d_lbl);
+        str_push_str(inout body, let s_dels);
+        str_push_str(inout body, let end_b);
+        let resp = build_http_response(let "HTTP/1.1 200 OK", let body);
+        str_drop(sink s_req);
+        str_drop(sink s_keys);
+        str_drop(sink s_puts);
+        str_drop(sink s_gets);
+        str_drop(sink s_dels);
+        str_drop(sink k_lbl);
+        str_drop(sink p_lbl);
+        str_drop(sink g_lbl);
+        str_drop(sink d_lbl);
+        str_drop(sink end_b);
+        str_drop(sink body);
+        return resp;
+    }
+
+    // /kv/<key> endpoints
+    if path_len > 4 && pal_memcmp(let path_ptr, let "/kv/", let 4) == 0 {
+        let key_hash = hash_bytes_fnv1a(let path_ptr + 4, let path_len - 4);
+        let m0 = pal_load_u8(let req_ptr);
+
+        // PUT /kv/<key>
+        if sp1 == 3 && m0 == 80 {
+            stats.puts = stats.puts + 1;
+            let body_off = find_body_offset(let req_ptr, let req_len);
+            let body_len = if req_len > body_off { req_len - body_off } else { 0 };
+            let val_hash = hash_bytes_fnv1a(let req_ptr + body_off, let body_len);
+            map_insert(inout store, let key_hash, let val_hash);
+            let body = str_from_cstr(let "{\"stored\":true}");
+            let resp = build_http_response(let "HTTP/1.1 200 OK", let body);
+            str_drop(sink body);
+            return resp;
+        }
+
+        // GET /kv/<key>
+        if sp1 == 3 && m0 == 71 {
+            stats.gets = stats.gets + 1;
+            let found = map_get(let store, let key_hash);
+            return match found {
+                Option::Some(v) => {
+                    let vs = format_i64(let v);
+                    let resp = build_http_response(let "HTTP/1.1 200 OK", let vs);
+                    str_drop(sink vs);
+                    resp
+                },
+                Option::None => {
+                    let body = str_from_cstr(let "{\"error\":\"not_found\"}");
+                    let resp = build_http_response(let "HTTP/1.1 404 Not Found", let body);
+                    str_drop(sink body);
+                    resp
+                },
+            };
+        }
+
+        // DELETE /kv/<key>
+        if sp1 == 6 && m0 == 68 {
+            stats.deletes = stats.deletes + 1;
+            let removed = map_remove(inout store, let key_hash);
+            return match removed {
+                Option::Some(_) => {
+                    let body = str_from_cstr(let "{\"deleted\":true}");
+                    let resp = build_http_response(let "HTTP/1.1 200 OK", let body);
+                    str_drop(sink body);
+                    resp
+                },
+                Option::None => {
+                    let body = str_from_cstr(let "{\"error\":\"not_found\"}");
+                    let resp = build_http_response(let "HTTP/1.1 404 Not Found", let body);
+                    str_drop(sink body);
+                    resp
+                },
+            };
+        }
+    }
+
+    let body = str_from_cstr(let "{\"error\":\"bad_request\"}");
+    let resp = build_http_response(let "HTTP/1.1 400 Bad Request", let body);
+    str_drop(sink body);
+    resp
+}
+
+// End-to-end pure-ARVEL TCP loopback + HTTP/1.1 KV roundtrip self-test
+fn run_self_test() -> i64 {
+    let cancel = rt_cancel_new();
+    let bind_res = tcp_bind(let 0);
+    let listener = match bind_res {
+        Result::Ok(h) => h,
+        Result::Err(_) => { rt_cancel_drop(let cancel); return -1; },
+    };
+    let port = tcp_local_port(let listener);
+    let host = str_from_cstr(let "127.0.0.1");
+
+    var store: HashMap = map_new();
+    var stats: KvStats = KvStats.{ requests: 0, puts: 0, gets: 0, deletes: 0 };
+    var ok_count: i64 = 0;
+
+    // 1. GET /health over live loopback TCP
+    let c1_res = tcp_connect(let host, let port, let cancel);
+    let c1 = match c1_res { Result::Ok(h) => h, Result::Err(_) => 0 };
+    let s1_res = tcp_accept(let listener, let cancel);
+    let s1 = match s1_res { Result::Ok(h) => h, Result::Err(_) => 0 };
+    let req1 = "GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n";
+    tcp_write_all(let c1, let req1, let pal_cstr_len(let req1), let cancel);
+    let buf = pal_alloc(let 1024);
+    let n1_res = tcp_read(let s1, let buf, let 1024, let cancel);
+    let n1 = match n1_res { Result::Ok(n) => n, Result::Err(_) => 0 };
+    let resp1 = handle_http_request(inout store, inout stats, let buf, let n1);
+    tcp_write_all(let s1, let resp1.ptr, let resp1.len, let cancel);
+    let rn1_res = tcp_read(let c1, let buf, let 1024, let cancel);
+    let rn1 = match rn1_res { Result::Ok(n) => n, Result::Err(_) => 0 };
+    if rn1 > 0 {
+        let r1s = String.{ ptr: buf, len: rn1, cap: 1024 };
+        let needle1 = str_from_cstr(let "\"status\":\"ok\"");
+        if str_contains(let r1s, let needle1) == 1 {
+            ok_count = ok_count + 1;
+        }
+        str_drop(sink needle1);
+    }
+    str_drop(sink resp1);
+    tcp_close(let s1);
+    tcp_close(let c1);
+
+    // 2. PUT /kv/alpha -> GET /kv/alpha -> DELETE /kv/alpha -> GET /kv/alpha (404) -> GET /stats
+    let put_req = "PUT /kv/alpha HTTP/1.1\r\nContent-Length: 5\r\n\r\nhello";
+    let r_put = handle_http_request(inout store, inout stats, let put_req, let pal_cstr_len(let put_req));
+    let n_stored = str_from_cstr(let "\"stored\":true");
+    if str_contains(let r_put, let n_stored) == 1 { ok_count = ok_count + 1; }
+    str_drop(sink n_stored);
+    str_drop(sink r_put);
+
+    let get_req = "GET /kv/alpha HTTP/1.1\r\n\r\n";
+    let r_get = handle_http_request(inout store, inout stats, let get_req, let pal_cstr_len(let get_req));
+    let n_200 = str_from_cstr(let "200 OK");
+    if str_contains(let r_get, let n_200) == 1 { ok_count = ok_count + 1; }
+    str_drop(sink n_200);
+    str_drop(sink r_get);
+
+    let del_req = "DELETE /kv/alpha HTTP/1.1\r\n\r\n";
+    let r_del = handle_http_request(inout store, inout stats, let del_req, let pal_cstr_len(let del_req));
+    let n_del = str_from_cstr(let "\"deleted\":true");
+    if str_contains(let r_del, let n_del) == 1 { ok_count = ok_count + 1; }
+    str_drop(sink n_del);
+    str_drop(sink r_del);
+
+    let r_miss = handle_http_request(inout store, inout stats, let get_req, let pal_cstr_len(let get_req));
+    let n_404 = str_from_cstr(let "404 Not Found");
+    if str_contains(let r_miss, let n_404) == 1 { ok_count = ok_count + 1; }
+    str_drop(sink n_404);
+    str_drop(sink r_miss);
+
+    let stats_req = "GET /stats HTTP/1.1\r\n\r\n";
+    let r_stats = handle_http_request(inout store, inout stats, let stats_req, let pal_cstr_len(let stats_req));
+    let n_st = str_from_cstr(let "\"requests\":6");
+    if str_contains(let r_stats, let n_st) == 1 { ok_count = ok_count + 1; }
+    str_drop(sink n_st);
+    str_drop(sink r_stats);
+
+    pal_free(let buf);
+    map_drop(sink store);
+    str_drop(sink host);
+    tcp_listener_close(let listener);
+    rt_cancel_drop(let cancel);
+
+    if pal_open_socket_count() == 0 {
+        ok_count = ok_count + 1;
+    }
+    ok_count
+}
+
+fn main() -> i64 {
+    run_self_test()
+}

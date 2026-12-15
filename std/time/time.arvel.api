@@ -1,0 +1,8 @@
+api module std::time;
+
+pub struct Instant {
+    ns: i64,
+}
+
+pub fn instant_now() -> Instant;
+pub fn instant_elapsed_ns(let start: Instant) -> i64;

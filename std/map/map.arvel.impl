@@ -1,0 +1,158 @@
+impl module std::map;
+
+priv fn hash_i64(let k: i64) -> i64 {
+    let x = ((k ^ (k >> 16)) *% 73244475) ^ (k >> 7);
+    if x < 0 { 0 - x } else { x }
+}
+
+fn map_new() -> HashMap {
+    map_with_capacity(let 16)
+}
+
+fn map_with_capacity(let req_cap: i64) -> HashMap {
+    var cap: i64 = 16;
+    while cap < req_cap {
+        cap = cap * 2;
+    }
+    let states = pal_alloc(let cap * 8);
+    let keys = pal_alloc(let cap * 8);
+    let vals = pal_alloc(let cap * 8);
+    HashMap.{ states: states, keys: keys, vals: vals, len: 0, used: 0, cap: cap }
+}
+
+fn map_len(let m: HashMap) -> i64 {
+    m.len
+}
+
+priv fn map_rehash(inout m: HashMap, let new_cap: i64) -> i64 {
+    let old_states = m.states;
+    let old_keys = m.keys;
+    let old_vals = m.vals;
+    let old_cap = m.cap;
+
+    let n_states = pal_alloc(let new_cap * 8);
+    let n_keys = pal_alloc(let new_cap * 8);
+    let n_vals = pal_alloc(let new_cap * 8);
+    let mask = new_cap - 1;
+
+    var i: i64 = 0;
+    var nlen: i64 = 0;
+    while i < old_cap {
+        if pal_load_i64(let old_states + i * 8) == 1 {
+            let k = pal_load_i64(let old_keys + i * 8);
+            let v = pal_load_i64(let old_vals + i * 8);
+            var slot: i64 = hash_i64(let k) & mask;
+            while pal_load_i64(let n_states + slot * 8) == 1 {
+                slot = (slot + 1) & mask;
+            }
+            pal_store_i64(let n_states + slot * 8, let 1);
+            pal_store_i64(let n_keys + slot * 8, let k);
+            pal_store_i64(let n_vals + slot * 8, let v);
+            nlen = nlen + 1;
+        }
+        i = i + 1;
+    }
+    pal_free(let old_states);
+    pal_free(let old_keys);
+    pal_free(let old_vals);
+    m.states = n_states;
+    m.keys = n_keys;
+    m.vals = n_vals;
+    m.len = nlen;
+    m.used = nlen;
+    m.cap = new_cap;
+    0
+}
+
+fn map_insert(inout m: HashMap, let key: i64, let val: i64) -> i64 {
+    if (m.used + 1) * 10 >= m.cap * 7 {
+        map_rehash(inout m, let m.cap * 2);
+    }
+    let mask = m.cap - 1;
+    var slot: i64 = hash_i64(let key) & mask;
+    var first_tomb: i64 = -1;
+    loop {
+        let st = pal_load_i64(let m.states + slot * 8);
+        if st == 0 {
+            let dst = if first_tomb >= 0 { first_tomb } else { slot };
+            if first_tomb < 0 {
+                m.used = m.used + 1;
+            }
+            pal_store_i64(let m.states + dst * 8, let 1);
+            pal_store_i64(let m.keys + dst * 8, let key);
+            pal_store_i64(let m.vals + dst * 8, let val);
+            m.len = m.len + 1;
+            return 1;
+        }
+        if st == 1 && pal_load_i64(let m.keys + slot * 8) == key {
+            pal_store_i64(let m.vals + slot * 8, let val);
+            return 0;
+        }
+        if st == 2 && first_tomb < 0 {
+            first_tomb = slot;
+        }
+        slot = (slot + 1) & mask;
+    }
+    0
+}
+
+fn map_get(let m: HashMap, let key: i64) -> Option[i64] {
+    let mask = m.cap - 1;
+    var slot: i64 = hash_i64(let key) & mask;
+    var probes: i64 = 0;
+    while probes < m.cap {
+        let st = pal_load_i64(let m.states + slot * 8);
+        if st == 0 {
+            return Option::None;
+        }
+        if st == 1 && pal_load_i64(let m.keys + slot * 8) == key {
+            return Option::Some(let pal_load_i64(let m.vals + slot * 8));
+        }
+        slot = (slot + 1) & mask;
+        probes = probes + 1;
+    }
+    Option::None
+}
+
+fn map_contains_key(let m: HashMap, let key: i64) -> i64 {
+    let res = map_get(let m, let key);
+    match res {
+        Option::Some(_) => 1,
+        Option::None => 0,
+    }
+}
+
+fn map_remove(inout m: HashMap, let key: i64) -> Option[i64] {
+    let mask = m.cap - 1;
+    var slot: i64 = hash_i64(let key) & mask;
+    var probes: i64 = 0;
+    while probes < m.cap {
+        let st = pal_load_i64(let m.states + slot * 8);
+        if st == 0 {
+            return Option::None;
+        }
+        if st == 1 && pal_load_i64(let m.keys + slot * 8) == key {
+            let old_v = pal_load_i64(let m.vals + slot * 8);
+            pal_store_i64(let m.states + slot * 8, let 2);
+            m.len = m.len - 1;
+            return Option::Some(let old_v);
+        }
+        slot = (slot + 1) & mask;
+        probes = probes + 1;
+    }
+    Option::None
+}
+
+fn map_drop(sink m: HashMap) -> i64 {
+    if m.states != 0 {
+        pal_free(let m.states);
+        pal_free(let m.keys);
+        pal_free(let m.vals);
+        m.states = 0;
+        m.keys = 0;
+        m.vals = 0;
+        m.len = 0;
+        m.cap = 0;
+    }
+    0
+}

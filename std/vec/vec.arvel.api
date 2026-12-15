@@ -1,0 +1,19 @@
+api module std::vec;
+
+// Pure-ARVEL growable heap-backed vector (MVS, bounds-checked, deterministic drop).
+
+pub struct Vec {
+    data: i64,
+    len: i64,
+    cap: i64,
+}
+
+pub fn vec_new() -> Vec;
+pub fn vec_with_capacity(let cap: i64) -> Vec;
+pub fn vec_len(let v: Vec) -> i64;
+pub fn vec_is_empty(let v: Vec) -> i64;
+pub fn vec_push(inout v: Vec, sink val: i64) -> i64;
+pub fn vec_pop(inout v: Vec) -> Option[i64];
+pub fn vec_get(let v: Vec, let idx: i64) -> i64;
+pub fn vec_set(inout v: Vec, let idx: i64, let val: i64) -> i64;
+pub fn vec_drop(sink v: Vec) -> i64;

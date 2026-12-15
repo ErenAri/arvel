@@ -15,6 +15,75 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Instant;
 
+fn find_std_dir() -> Option<PathBuf> {
+    if let Ok(env_dir) = std::env::var("ARVEL_STD_DIR") {
+        let p = PathBuf::from(env_dir);
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    for cand in [PathBuf::from("std"), PathBuf::from("../std"), PathBuf::from("../../std")] {
+        if cand.join("vec").join("vec.arvel.api").exists() {
+            return Some(cand);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        for up in [
+            dir,
+            dir.parent().unwrap_or(dir),
+            dir.parent().and_then(|p| p.parent()).unwrap_or(dir),
+        ] {
+            let cand = up.join("std");
+            if cand.join("vec").join("vec.arvel.api").exists() {
+                return Some(cand);
+            }
+        }
+    }
+    None
+}
+
+/// Automatically resolve `import std::<mod>::...;` transitively while preserving `.arvel.api`/`.arvel.impl` separation.
+fn auto_resolve_std_modules(
+    loaded: &mut Vec<(FileId, PathBuf, String, FileKind, String)>,
+    total_lines: &mut usize,
+) {
+    let Some(std_root) = find_std_dir() else {
+        return;
+    };
+    let mut resolved = std::collections::HashSet::new();
+    let mut scan_idx = 0usize;
+    while scan_idx < loaded.len() {
+        let txt = loaded[scan_idx].4.clone();
+        scan_idx += 1;
+        for line in txt.lines() {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("import std::") {
+                let mod_name: String = rest
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    .collect();
+                if mod_name.is_empty() || !resolved.insert(mod_name.clone()) {
+                    continue;
+                }
+                let mod_dir = std_root.join(&mod_name);
+                for (ext, kind) in [
+                    (format!("{mod_name}.arvel.api"), FileKind::Api),
+                    (format!("{mod_name}.arvel.impl"), FileKind::Impl),
+                ] {
+                    let fpath = mod_dir.join(ext);
+                    if let Ok(src) = fs::read_to_string(&fpath) {
+                        *total_lines += src.lines().count();
+                        let fid = FileId::new(loaded.len() as u32);
+                        loaded.push((fid, fpath, format!("std::{mod_name}"), kind, src));
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn collect_arvel_files(root: &Path, out: &mut Vec<PathBuf>) {
     if root.is_file() {
         out.push(root.to_path_buf());
@@ -142,6 +211,7 @@ fn main() -> ExitCode {
         let pkg = infer_package_name(&root, &p);
         loaded.push((FileId::new(idx as u32), p, pkg, kind, text));
     }
+    auto_resolve_std_modules(&mut loaded, &mut total_lines);
     let read_ms = t_read.elapsed().as_secs_f64() * 1000.0;
 
     match cmd {

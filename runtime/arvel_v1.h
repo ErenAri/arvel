@@ -92,6 +92,9 @@ void              arvel_cancel_drop(ArvelCancelToken* tok);
 void              arvel_cancel_trigger(ArvelCancelToken* tok);
 bool              arvel_cancel_is_cancelled(const ArvelCancelToken* tok);
 void              arvel_cancel_link(ArvelCancelToken* parent, ArvelCancelToken* child);
+typedef void (*ArvelWakerFn)(void* ctx);
+int32_t           arvel_cancel_register_waker(ArvelCancelToken* tok, ArvelWakerFn fn, void* ctx);
+void              arvel_cancel_unregister_waker(ArvelCancelToken* tok, int32_t slot);
 
 /* Cooperative 1024-tick task budget poll: returns true if cancelled */
 bool arvel_task_poll_budget(const ArvelCancelToken* tok, uint32_t* budget_counter);

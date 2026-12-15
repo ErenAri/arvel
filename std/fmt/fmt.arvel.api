@@ -1,0 +1,6 @@
+api module std::fmt;
+
+import std::str::String;
+
+pub fn format_i64(let val: i64) -> String;
+pub fn format_hex(let val: i64) -> String;

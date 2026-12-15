@@ -1,0 +1,71 @@
+impl module std::net;
+
+import std::str::String;
+
+fn tcp_bind(let port: i64) -> Result[i64, i64] {
+    let h = pal_tcp_bind(let port);
+    if h <= 0 {
+        return Result::Err(let NET_ERR_IO);
+    }
+    Result::Ok(let h)
+}
+
+fn tcp_local_port(let listener_handle: i64) -> i64 {
+    pal_tcp_local_port(let listener_handle)
+}
+
+fn tcp_accept(let listener_handle: i64, let cancel: i64) -> Result[i64, i64] {
+    let h = pal_tcp_accept(let listener_handle, let cancel);
+    if h == -2 {
+        return Result::Err(let NET_ERR_CANCELLED);
+    }
+    if h <= 0 {
+        return Result::Err(let NET_ERR_IO);
+    }
+    Result::Ok(let h)
+}
+
+fn tcp_listener_close(let listener_handle: i64) -> i64 {
+    pal_tcp_listener_close(let listener_handle)
+}
+
+fn tcp_connect(let host: String, let port: i64, let cancel: i64) -> Result[i64, i64] {
+    let h = pal_tcp_connect(let host.ptr, let host.len, let port, let cancel);
+    if h == -2 {
+        return Result::Err(let NET_ERR_CANCELLED);
+    }
+    if h <= 0 {
+        return Result::Err(let NET_ERR_IO);
+    }
+    Result::Ok(let h)
+}
+
+fn tcp_read(let stream_handle: i64, let buf_ptr: i64, let cap: i64, let cancel: i64) -> Result[i64, i64] {
+    let n = pal_tcp_read(let stream_handle, let buf_ptr, let cap, let cancel);
+    if n == -2 {
+        return Result::Err(let NET_ERR_CANCELLED);
+    }
+    if n < 0 {
+        return Result::Err(let NET_ERR_IO);
+    }
+    Result::Ok(let n)
+}
+
+fn tcp_write_all(let stream_handle: i64, let buf_ptr: i64, let len: i64, let cancel: i64) -> Result[i64, i64] {
+    let n = pal_tcp_write_all(let stream_handle, let buf_ptr, let len, let cancel);
+    if n == -2 {
+        return Result::Err(let NET_ERR_CANCELLED);
+    }
+    if n < 0 {
+        return Result::Err(let NET_ERR_IO);
+    }
+    Result::Ok(let n)
+}
+
+fn tcp_shutdown(let stream_handle: i64) -> i64 {
+    pal_tcp_shutdown(let stream_handle)
+}
+
+fn tcp_close(let stream_handle: i64) -> i64 {
+    pal_tcp_close(let stream_handle)
+}

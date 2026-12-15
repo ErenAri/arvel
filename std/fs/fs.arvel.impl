@@ -1,0 +1,38 @@
+impl module std::fs;
+
+import std::str::String;
+
+fn fs_write_all(let path: String, let data: String) -> Result[i64, i64] {
+    let rc = pal_fs_write_file(let path.ptr, let path.len, let data.ptr, let data.len);
+    if rc != 0 {
+        return Result::Err(let FS_ERR_IO);
+    }
+    Result::Ok(let data.len)
+}
+
+fn fs_read_to_string(let path: String) -> Result[i64, i64] {
+    let out_len_box = pal_alloc(let 8);
+    let buf = pal_fs_read_file(let path.ptr, let path.len, let out_len_box);
+    let len = pal_load_i64(let out_len_box);
+    pal_free(let out_len_box);
+    if buf == 0 {
+        return Result::Err(let FS_ERR_IO);
+    }
+    let sbox = pal_alloc(let 24);
+    pal_store_i64(let sbox, let buf);
+    pal_store_i64(let sbox + 8, let len);
+    pal_store_i64(let sbox + 16, let len + 1);
+    Result::Ok(let sbox)
+}
+
+fn fs_exists(let path: String) -> i64 {
+    pal_fs_exists(let path.ptr, let path.len)
+}
+
+fn fs_remove_file(let path: String) -> Result[i64, i64] {
+    let rc = pal_fs_remove(let path.ptr, let path.len);
+    if rc != 0 {
+        return Result::Err(let FS_ERR_IO);
+    }
+    Result::Ok(let 0)
+}

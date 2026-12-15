@@ -14,7 +14,11 @@
 #include <string.h>
 
 #ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #else
 #include <pthread.h>
@@ -234,28 +238,113 @@ int64_t rt_weak_drop(int64_t box_i64) {
 
 #define MAX_LINKED_CHILDREN 16
 #define MAX_SCOPE_TASKS     64
+#define MAX_CANCEL_WAKERS   64
+
+typedef struct {
+    ArvelWakerFn fn;
+    void*        ctx;
+} ArvelWakerSlot;
 
 struct ArvelCancelToken {
     _Atomic int32_t   cancelled;
     _Atomic uint32_t  child_count;
     ArvelCancelToken* children[MAX_LINKED_CHILDREN];
+#ifdef _WIN32
+    CRITICAL_SECTION  waker_mu;
+#else
+    pthread_mutex_t   waker_mu;
+#endif
+    ArvelWakerSlot    wakers[MAX_CANCEL_WAKERS];
 };
+
+static void cancel_mu_init(ArvelCancelToken* tok) {
+#ifdef _WIN32
+    InitializeCriticalSection(&tok->waker_mu);
+#else
+    pthread_mutex_init(&tok->waker_mu, NULL);
+#endif
+}
+static void cancel_mu_lock(ArvelCancelToken* tok) {
+#ifdef _WIN32
+    EnterCriticalSection(&tok->waker_mu);
+#else
+    pthread_mutex_lock(&tok->waker_mu);
+#endif
+}
+static void cancel_mu_unlock(ArvelCancelToken* tok) {
+#ifdef _WIN32
+    LeaveCriticalSection(&tok->waker_mu);
+#else
+    pthread_mutex_unlock(&tok->waker_mu);
+#endif
+}
+static void cancel_mu_destroy(ArvelCancelToken* tok) {
+#ifdef _WIN32
+    DeleteCriticalSection(&tok->waker_mu);
+#else
+    pthread_mutex_destroy(&tok->waker_mu);
+#endif
+}
 
 ArvelCancelToken* arvel_cancel_new(void) {
     ArvelCancelToken* tok = (ArvelCancelToken*)calloc(1, sizeof(ArvelCancelToken));
     if (!tok) { fputs("ARVEL_TRAP:OOM\n", stderr); exit(105); }
     atomic_init(&tok->cancelled, 0);
     atomic_init(&tok->child_count, 0);
+    cancel_mu_init(tok);
     return tok;
 }
 
 void arvel_cancel_drop(ArvelCancelToken* tok) {
+    if (!tok) return;
+    cancel_mu_destroy(tok);
     free(tok);
+}
+
+int32_t arvel_cancel_register_waker(ArvelCancelToken* tok, ArvelWakerFn fn, void* ctx) {
+    if (!tok || !fn) return -1;
+    cancel_mu_lock(tok);
+    if (atomic_load_explicit(&tok->cancelled, memory_order_acquire) != 0) {
+        cancel_mu_unlock(tok);
+        fn(ctx);
+        return -1;
+    }
+    int32_t slot = -1;
+    for (int32_t i = 0; i < MAX_CANCEL_WAKERS; i++) {
+        if (tok->wakers[i].fn == NULL) {
+            tok->wakers[i].fn = fn;
+            tok->wakers[i].ctx = ctx;
+            slot = i;
+            break;
+        }
+    }
+    cancel_mu_unlock(tok);
+    return slot;
+}
+
+void arvel_cancel_unregister_waker(ArvelCancelToken* tok, int32_t slot) {
+    if (!tok || slot < 0 || slot >= MAX_CANCEL_WAKERS) return;
+    cancel_mu_lock(tok);
+    tok->wakers[slot].fn = NULL;
+    tok->wakers[slot].ctx = NULL;
+    cancel_mu_unlock(tok);
 }
 
 void arvel_cancel_trigger(ArvelCancelToken* tok) {
     if (!tok) return;
     atomic_store_explicit(&tok->cancelled, 1, memory_order_release);
+    ArvelWakerSlot snapshot[MAX_CANCEL_WAKERS];
+    int32_t count = 0;
+    cancel_mu_lock(tok);
+    for (int32_t i = 0; i < MAX_CANCEL_WAKERS; i++) {
+        if (tok->wakers[i].fn != NULL) {
+            snapshot[count++] = tok->wakers[i];
+        }
+    }
+    cancel_mu_unlock(tok);
+    for (int32_t i = 0; i < count; i++) {
+        snapshot[i].fn(snapshot[i].ctx);
+    }
     uint32_t n = atomic_load_explicit(&tok->child_count, memory_order_acquire);
     for (uint32_t i = 0; i < n && i < MAX_LINKED_CHILDREN; i++) {
         arvel_cancel_trigger(tok->children[i]);

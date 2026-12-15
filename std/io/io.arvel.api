@@ -1,0 +1,12 @@
+api module std::io;
+
+import std::str::String;
+
+pub const IO_ERR_FAILED: i64 = 1;
+
+pub fn stdout_write(let ptr: i64, let len: i64) -> Result[i64, i64];
+pub fn stderr_write(let ptr: i64, let len: i64) -> Result[i64, i64];
+pub fn stdin_read(let buf: i64, let cap: i64) -> Result[i64, i64];
+pub fn print(let s: String) -> i64;
+pub fn println(let s: String) -> i64;
+pub fn eprintln(let s: String) -> i64;

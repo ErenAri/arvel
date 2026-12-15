@@ -1,0 +1,22 @@
+api module std::map;
+
+// Pure-ARVEL open-addressed probing HashMap[i64, i64] with FNV/Fx hash,
+// tombstones, and automatic rehash at 70% load factor.
+
+pub struct HashMap {
+    states: i64, // 0 = empty, 1 = occupied, 2 = tombstone
+    keys: i64,
+    vals: i64,
+    len: i64,
+    used: i64,
+    cap: i64,
+}
+
+pub fn map_new() -> HashMap;
+pub fn map_with_capacity(let cap: i64) -> HashMap;
+pub fn map_len(let m: HashMap) -> i64;
+pub fn map_insert(inout m: HashMap, let key: i64, let val: i64) -> i64;
+pub fn map_get(let m: HashMap, let key: i64) -> Option[i64];
+pub fn map_contains_key(let m: HashMap, let key: i64) -> i64;
+pub fn map_remove(inout m: HashMap, let key: i64) -> Option[i64];
+pub fn map_drop(sink m: HashMap) -> i64;

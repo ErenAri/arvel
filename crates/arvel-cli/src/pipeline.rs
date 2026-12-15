@@ -156,6 +156,7 @@ fn lower_package_to_canon(
         if defined_names.contains(&callee)
             || callee.starts_with("arvel_")
             || callee.starts_with("rt_")
+            || callee.starts_with("pal_")
         {
             continue;
         }
@@ -209,9 +210,15 @@ pub fn run_build_pipeline(
         .iter()
         .find(|(_, _, _, k, _)| *k == FileKind::Impl)
         .map(|(_, p, _, _, _)| p.to_string_lossy().into_owned());
+    // Pass 1: Ingest all struct/enum/const definitions across the workspace before resolving `sret` fns
+    let mut parsed_for_sret = Vec::with_capacity(loaded.len());
     for (fid, p, pkg, kind, txt) in loaded {
         let parsed = arvel_syntax::parse_file(fid, &txt);
-        type_env.ingest_ast(&parsed.ast, &txt);
+        type_env.ingest_types(&parsed.ast, &txt);
+        parsed_for_sret.push((fid, p, pkg, kind, txt, parsed));
+    }
+    for (fid, p, pkg, kind, txt, parsed) in parsed_for_sret {
+        type_env.ingest_fn_srets(&parsed.ast, &txt);
         if kind == FileKind::Impl {
             if first_impl.is_none() {
                 first_impl = Some((fid, pkg.clone(), txt.clone()));
@@ -304,7 +311,7 @@ pub fn run_build_pipeline(
     };
     let _ = &mut cg_cfg;
 
-    for (fname, _) in &type_env.sret_fns {
+    for fname in type_env.sret_fns.keys() {
         if let Some(arity) = all_fn_arities.get_mut(fname) {
             *arity += 1;
         }

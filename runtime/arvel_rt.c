@@ -447,3 +447,6 @@ int64_t rt_store_i64(int64_t addr, int64_t val) {
 
 /* V1 Runtime (Biased RC Shared[T]/Weak[T] + Colorless Structured Concurrency) */
 #include "arvel_v1.c"
+
+/* V3-BATCH-2 Minimal OS PAL & Non-Blocking Cancellable Reactor (epoll/WSAPoll) */
+#include "arvel_pal.c"

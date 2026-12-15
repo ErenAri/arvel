@@ -109,6 +109,7 @@ impl LinkerDriver for LldLinkDriver {
         for dyn_lib in &req.dynamic_components {
             cmd.arg(dyn_lib);
         }
+        cmd.arg("-lws2_32");
         cmd.arg("-o").arg(&req.output_exe);
         let out = cmd
             .output()

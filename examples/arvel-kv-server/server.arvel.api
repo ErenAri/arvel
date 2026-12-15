@@ -1,0 +1,28 @@
+api module arvel_kv::server;
+
+// Flagship Pure-ARVEL HTTP/1.1 + JSON + Key-Value Server
+// Uses auto-resolved `std::net`, `std::str`, `std::map`, `std::fmt`, `std::sync`, `std::time`.
+
+import std::str::String;
+import std::map::HashMap;
+import std::fmt::format_i64;
+import std::net::TcpListener;
+import std::sync::Mutex;
+import std::time::Instant;
+
+pub struct KvStats {
+    requests: i64,
+    puts: i64,
+    gets: i64,
+    deletes: i64,
+}
+
+pub fn handle_http_request(
+    inout store: HashMap,
+    inout stats: KvStats,
+    let req_ptr: i64,
+    let req_len: i64,
+) -> String;
+
+pub fn run_self_test() -> i64;
+pub fn main() -> i64;

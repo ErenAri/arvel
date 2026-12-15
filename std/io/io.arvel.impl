@@ -1,0 +1,45 @@
+impl module std::io;
+
+import std::str::String;
+
+fn stdout_write(let ptr: i64, let len: i64) -> Result[i64, i64] {
+    let n = pal_write_stdout(let ptr, let len);
+    if n < 0 {
+        return Result::Err(let IO_ERR_FAILED);
+    }
+    Result::Ok(let n)
+}
+
+fn stderr_write(let ptr: i64, let len: i64) -> Result[i64, i64] {
+    let n = pal_write_stderr(let ptr, let len);
+    if n < 0 {
+        return Result::Err(let IO_ERR_FAILED);
+    }
+    Result::Ok(let n)
+}
+
+fn stdin_read(let buf: i64, let cap: i64) -> Result[i64, i64] {
+    let n = pal_read_stdin(let buf, let cap);
+    if n < 0 {
+        return Result::Err(let IO_ERR_FAILED);
+    }
+    Result::Ok(let n)
+}
+
+fn print(let s: String) -> i64 {
+    pal_write_stdout(let s.ptr, let s.len)
+}
+
+fn println(let s: String) -> i64 {
+    let n = pal_write_stdout(let s.ptr, let s.len);
+    let nl = "\n";
+    pal_write_stdout(let nl, let 1);
+    n + 1
+}
+
+fn eprintln(let s: String) -> i64 {
+    let n = pal_write_stderr(let s.ptr, let s.len);
+    let nl = "\n";
+    pal_write_stderr(let nl, let 1);
+    n + 1
+}
