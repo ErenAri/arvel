@@ -26,13 +26,13 @@ All ordinary values in Arvel are governed by **Mutable Value Semantics (MVS)** w
   3. Generated machine code for MVS value passing and `inout` mutation incurs **0% runtime overhead** (zero hidden allocations, zero refcount ops, zero runtime alias checks).
 
 #### `INV-02`: First-Class Generational Arenas (`Arena[T]`, `Handle[T]`) & Zero-Cost `freeze`
-Cyclic graphs, parent-child trees, ECS tables, and caches are modeled with first-class, type-safe 64-bit generational arenas (`Arena[T]`) and opaque generational indices (`Handle[T]`, packing index + generation counter). Arenas support explicit read-only region freezing (`freeze`), which transitions an arena into an immutable handle-validated or epoch-frozen state allowing zero-cost concurrent reads across threads.
+Cyclic graphs, parent-child trees, ECS tables, and caches are modeled with first-class, type-safe 64-bit generational arenas (`Arena[T]`) and opaque generational indices (`Handle[T]`, packing index + generation counter). Arenas support explicit read-only region freezing (`freeze`), which statically forbids any `inout` or mutation of the arena inside the frozen scope and guarantees **0% synchronization/atomic overhead** for concurrent reads across threads. Pre-freeze `Handle[T]` values **still undergo generation validation** (unless validated once into a frozen-epoch handle/slice or iterated directly over live slots), preventing silent use-after-free on handles invalidated prior to `freeze`.
 
-- **Rationale:** Decoupling graph topology from pointer lifetimes eliminates use-after-free and iterator invalidation without GC or lifetime annotations, confining runtime safety overhead to an explicit ~3–6% generation check on mutable arena dereferences and 0% synchronization overhead on frozen read-only snapshots.
+- **Rationale:** Decoupling graph topology from pointer lifetimes eliminates use-after-free and iterator invalidation without GC or lifetime annotations, confining runtime safety overhead to an explicit ~3–6% generation check on mutable arena dereferences and 0% synchronization overhead (plus 0% check overhead on validated frozen-epoch handles/live-slot iterators) during frozen read-only snapshots.
 - **Verification Criteria:**
   1. `sizeof(Handle[T]) == 8` bytes (64-bit generation-tagged handle); dangling handle dereference deterministically traps or returns `Option[T]`/`Result` per the accessor API—never UB.
   2. Microbenchmarks on graph/tree traversal confirm mutable arena access overhead stays within the **~3–6%** target envelope relative to raw unchecked indexing.
-  3. `freeze` statically prevents mutable `inout` access to the arena while frozen and permits lock-free, zero-atomic-overhead concurrent reads across `task.scope` worker threads.
+  3. `freeze` statically prevents mutable `inout` access to the arena while frozen, enforces generation checks on unvalidated pre-freeze `Handle[T]`s (eliding checks only for frozen-epoch validated handles/slices or live-slot iteration), and permits lock-free, zero-atomic-overhead concurrent reads.
 
 #### `INV-03`: Opt-In Shared Ownership via Biased Reference Counting (`Shared[T]`)
 Long-lived shared or cross-task data uses an explicit, opt-in `Shared[T]` container backed by **Biased Reference Counting (BRC)** (fast non-atomic operations on the owning thread, falling back to atomic operations only when shared across threads). Ordinary values never carry hidden reference counts.
@@ -57,22 +57,24 @@ Arvel's surface grammar is strictly **context-free**, deterministic with **singl
   3. Parsing throughput scales linearly with file size and CPU cores with zero speculative backtracking.
 
 #### `INV-05`: Explicit `.arvel.api` / `.arvel.impl` File Split & Hermetic Module Boundaries
-Every module is explicitly partitioned into a public interface file (`.arvel.api`) and one or more implementation files (`.arvel.impl`), following the Carbon model. **`.arvel.impl` files cannot import other `.arvel.impl` files**—all cross-module dependencies must traverse `.arvel.api` boundaries. Trait/interface implementations obey strict orphan rules (coherence checked locally without whole-program search).
+Every module is explicitly partitioned into a public interface file (`.arvel.api`) and one or more implementation files (`.arvel.impl`), following the Carbon model. **`.arvel.impl` files cannot import other `.arvel.impl` files**—all cross-module dependencies must traverse `.arvel.api` boundaries. Any `@specialize` generic function intended to specialize across module boundaries **MUST** declare its body in `.arvel.api` as an opt-in inlineable API kernel; `.arvel.impl` files are **NEVER** read by downstream callers even in Release builds. Trait/interface implementations obey strict orphan rules (coherence checked locally without whole-program search).
 
-- **Rationale:** Enforces a strict compilation firewall at the filesystem and dependency-graph level. Editing an `.arvel.impl` file can never trigger downstream re-typechecking of dependent modules.
+- **Rationale:** Enforces a strict 100% compilation firewall at the filesystem and dependency-graph level across both Debug and Release builds. Editing an `.arvel.impl` file can never trigger downstream re-typechecking or Release re-specialization of dependent modules.
 - **Verification Criteria:**
   1. Module resolver rejects any import targeting an `.arvel.impl` file with a hard compile error.
-  2. Modifying any `.arvel.impl` file without changing its `.arvel.api` file results in **zero** downstream `.arvel.api` or `.arvel.impl` re-analysis (verified by incremental build telemetry).
-  3. Orphan-rule checker rejects any trait/interface implementation where neither the trait nor the primary target type is defined in the current package.
+  2. Modifying any `.arvel.impl` file without changing its `.arvel.api` file results in **zero** downstream `.arvel.api` or `.arvel.impl` re-analysis or re-specialization in both Debug and Release builds (verified by incremental build telemetry).
+  3. Cross-module `@specialize` calls target only bodies explicitly declared in `.arvel.api`; `.arvel.impl` bodies are never exposed across module boundaries.
+  4. Orphan-rule checker rejects any trait/interface implementation where neither the trait nor the primary target type is defined in the current package.
 
 #### `INV-06`: Four-Unit Incremental Analysis (`Layout`, `Type`, `Value`, `Body`) & Leaf-Only Function Bodies
-Semantic analysis is decomposed into four Zig `Zcu`-style incremental units: `Layout`, `Type`, `Value`, and `Body`. **Function `Body` units MUST be strict leaf nodes in the compiler dependency graph**—no `Layout`, `Type`, or `Value` unit (and no other function's `Body`) may ever depend on the contents of a function `Body`. All top-level declarations require mandatory explicit type signatures; local bidirectional level-based type inference (PLDI 2025) operates strictly inside function bodies.
+Semantic analysis is decomposed into four Zig `Zcu`-style incremental units: `Layout`, `Type`, `Value`, and `Body`. **Function `Body` units MUST be strict leaf nodes in the compiler dependency graph**—no `Layout`, `Type`, or `Value` unit (and no other function's `Body`) may ever depend on the contents of a function `Body`. In V0, `const` evaluation in `Value` and `Layout` units is restricted to a pure, acyclic `ConstExpr` sub-grammar (forbidding calls to arbitrary `fn` bodies). All top-level declarations require mandatory explicit type signatures; local bidirectional level-based type inference (PLDI 2025) operates strictly inside function bodies.
 
 - **Rationale:** Guarantees that editing a function body invalidates only that single function's `Body` unit and codegen, never cascading through the type graph, even in a 10M+ LOC monorepo.
 - **Verification Criteria:**
   1. The query engine enforces a runtime assertion (and static query-layer typing) that `Layout`, `Type`, and `Value` queries cannot invoke any `Body` query.
-  2. Top-level functions, constants, globals, and struct/enum fields without explicit type annotations are rejected during parsing/name resolution.
-  3. Bidirectional level-based inference completes in near-linear time per function body without global constraint-graph unification across functions.
+  2. `ConstExpr` parser/evaluator rejects any call to an arbitrary `fn` body inside `Value`/`Layout` contexts.
+  3. Top-level functions, constants, globals, and struct/enum fields without explicit type annotations are rejected during parsing/name resolution.
+  4. Bidirectional level-based inference completes in near-linear time per function body without global constraint-graph unification across functions.
 
 ---
 
@@ -99,13 +101,14 @@ The compiler is architected as a long-lived incremental query engine combining *
 #### `INV-09`: Definition-Site Checked Hybrid Generics (Witness-Table Debug / Budgeted Overlay Release)
 Generics are **definition-site type-checked** against explicit interface/trait constraints.
 - **Debug/Dev builds:** Compile generic functions polymorphically once via **witness tables** (zero monomorphization; compile time scales linearly with source size, independent of instantiation count).
-- **Release builds:** Default to polymorphic compilation and specialize **ONLY** `@specialize`-annotated hot kernels or PGO-selected call sites, represented via Carbon-style `<InstId, SpecificId>` overlays and bounded by a hard I-cache / code-size budget.
+- **Release builds:** Default to polymorphic compilation and specialize **ONLY** `@specialize`-annotated hot kernels or PGO-selected call sites, represented via Carbon-style `<InstId, SpecificId>` overlays and bounded by a hard I-cache / code-size budget. Any `@specialize` generic intended for **cross-module** specialization MUST declare its body in `.arvel.api` (opt-in inlineable API kernel); `.arvel.impl` files are never read by downstream modules even in Release builds.
 
-- **Rationale:** Eliminates Rust/C++'s primary compile-time and binary-bloat bottleneck (unbounded monomorphization) while retaining full C/Rust-class peak performance on hot inner loops.
+- **Rationale:** Eliminates Rust/C++'s primary compile-time and binary-bloat bottleneck (unbounded monomorphization) while retaining full C/Rust-class peak performance on hot inner loops without breaching the `.arvel.impl` compilation firewall (`INV-05`).
 - **Verification Criteria:**
   1. Generic definitions with type errors are rejected even when never instantiated.
   2. Instantiating a generic function 1,000 times with distinct concrete types in a dev build emits exactly **1** compiled function body (plus witness table metadata).
   3. Release builds enforce a configurable specialization budget; exceeding the budget falls back cleanly to the polymorphic witness-table body rather than exploding compile time or I-cache footprint.
+  4. Cross-module specialization never reads any `.arvel.impl` file.
 
 ---
 
@@ -124,14 +127,16 @@ Before lowering to LLVM IR, all code passes through a single strict **Canonical 
   3. Target ABI lowering is implemented in a single module consumed identically by both codegen tiers.
 
 #### `INV-11`: Dual-Tier Codegen Over One LLVM IR (`TPDE-LLVM` Debug / `LLVM -O2/-O3` + ThinLTO Release)
-Both compilation tiers consume the **exact same emitted LLVM IR**:
-- **Tier-1 (Debug/Dev):** `TPDE-LLVM` single-pass machine-code backend targeting 8–24x faster codegen than `LLVM -O0`.
+Both compilation tiers consume the **exact same legalized LLVM IR**:
+- **Tier-1 (Debug/Dev):**
+  - **Linux x86-64 / AArch64 (ELF):** Native `TPDE-LLVM` single-pass machine-code backend targeting 8–24x faster codegen than `LLVM -O0` (default `--debug=line`).
+  - **Windows (COFF/PDB), macOS (Mach-O), and explicit full-variable `-g` DWARF debug builds (V0):** Route the **exact same legalized LLVM IR** through parallel per-CGU `LLVM -O0` FastISel until native COFF/Mach-O/full-DWARF emitters land in `TPDE-LLVM` (V1).
 - **Tier-2 (Release):** Standard `LLVM -O2/-O3` optimization pipeline with **ThinLTO**.
 
-- **Rationale:** Delivers near-instant debug codegen without paying the engineering and correctness tax of maintaining a second divergent IR (e.g., Cranelift CLIF).
+- **Rationale:** Delivers near-instant debug codegen on Linux ELF without paying the engineering and correctness tax of maintaining a second divergent IR (e.g., Cranelift CLIF), while remaining honest and divergence-free on Windows/macOS and full-variable debug builds in V0.
 - **Verification Criteria:**
-  1. Both Tier-1 and Tier-2 take the exact same LLVM IR module/bitcode interface as input (zero backend-specific frontend lowering forks).
-  2. Tier-1 (`TPDE-LLVM`) achieves ≥8x faster codegen throughput than `LLVM -O0` on the 100K LOC benchmark suite.
+  1. Both Tier-1 (TPDE-LLVM and V0 FastISel fallback) and Tier-2 take the exact same legalized LLVM IR module/bitcode interface as input (zero backend-specific frontend lowering forks).
+  2. Tier-1 native `TPDE-LLVM` on Linux x86-64/AArch64 ELF achieves **≥8x** faster codegen throughput than `LLVM -O0` on the 100K LOC benchmark suite.
   3. Tier-2 (`LLVM -O2/-O3` + ThinLTO) passes the full conformance and performance benchmark suites.
 
 #### `INV-12`: Split DWARF & Platform-Native Fast Linking
@@ -205,30 +210,30 @@ The following features, patterns, and architectural shortcuts are **permanently 
 
 ## 3. V0 vs. V1 Scope Boundary
 
-**V0 North Star:** Prove **end-to-end memory safety** (MVS + Generational Arenas + opt-in `Shared[T]`) and **100K LOC compilation speed** (clean + incremental edit-compile-link) with a clean, self-consistent vertical slice. Everything not required to prove those two claims is explicitly deferred to V1+.
+**V0 North Star:** Prove strictly (a) **end-to-end memory safety** of the core model (MVS `let`/`inout`/`sink`/`yield` + lexical regions + 64-bit `Arena[T]`/`Handle[T]` + `freeze` static mutation prevention) and (b) **100K LOC compilation speed** (clean + incremental edit-compile-link) with a clean, self-consistent vertical slice. Both `Shared[T]` (BRC) runtime and `task.scope` / `CancelToken` / cooperative-budget concurrency runtime remain **fully specified** in `INV-03`, `INV-13`, and Specs 02/05 so V0 IR/types stay V1-compatible, while their **runtime implementations are explicitly deferred to V1+**.
 
-| Subsystem | V0 Scope (Must Ship to Prove Safety + 100K LOC Speed) | V1+ Scope (Explicitly Deferred) |
+| Subsystem | V0 Scope (Must Ship to Prove Core Safety + 100K LOC Speed) | V1+ Scope (Explicitly Deferred) |
 |---|---|---|
-| **Memory Model** | Full MVS (`let`, `inout`, `sink`, `yield`) + lexical regions; 64-bit `Arena[T]`/`Handle[T]` + `freeze`; opt-in `Shared[T]` (BRC); compile-time exclusivity & escape checker. | Advanced arena allocators/pooling strategies, custom allocator traits, formal mechanized soundness proof (e.g., Coq/Lean), optional arena compaction utilities. |
-| **Syntax & Modules** | Complete LL(1) `flap`-separable parser with `[T]` generics; strict `.arvel.api`/`.arvel.impl` split; mandatory top-level type signatures; local bidirectional level-based inference (PLDI 2025); strict orphan rules. | Declarative hygienic macro system (strictly hermetic, non-token-stream), advanced module visibility/re-export ergonomics, automated migration/refactoring tools. |
+| **Memory Model** | Full MVS (`let`, `inout`, `sink`, `yield`) + lexical regions; 64-bit `Arena[T]`/`Handle[T]` + `freeze` static mutation prevention & validated-handle read-only safety; compile-time exclusivity & escape checker. | **`Shared[T]` (Biased Reference Counting) runtime implementation**; advanced arena allocators/pooling strategies, custom allocator traits, formal mechanized soundness proof (e.g., Coq/Lean), optional arena compaction utilities. |
+| **Syntax & Modules** | Complete LL(1) `flap`-separable parser with `[T]` generics; strict `.arvel.api`/`.arvel.impl` split (incl. opt-in `.arvel.api` bodies for cross-module `@specialize`); mandatory top-level type signatures; pure acyclic `ConstExpr`; local bidirectional level-based inference (PLDI 2025); strict orphan rules. | Declarative hygienic macro system (strictly hermetic, non-token-stream), advanced module visibility/re-export ergonomics, automated migration/refactoring tools. |
 | **Compiler Architecture & Incrementality** | 32-bit SoA AST/SemIR/AIR + global `InternPool` + deterministic `FxHasher`/`BLAKE3`; single-pass Braun SSA; 4-unit `Zcu` (`Layout`/`Type`/`Value`/`Body` leaf); Salsa Red-Green query engine (local incremental cache) with trace-compatible keys. | Distributed/remote **Cloud Shake** build cache server & execution, persistent on-disk incremental daemon across cold restarts, full IDE/LSP semantic server (`arvel-analyzer`). |
-| **Generics** | Definition-site type checking; polymorphic witness-table compilation for Debug/Dev; manual `@specialize` hot-kernel specialization via `<InstId, SpecificId>` overlays with static size budget. | Automated **PGO-driven** call-site specialization, profile collection/ingestion pipeline, cross-module specialization budget autotuning. |
-| **Canonical IR & Codegen** | Single strict Canonical IR (no UB, no `undef`, explicit `add.wrap`/`trap`/`sat`, strict IEEE-754 + `fma`, centralized x86_64/ARM64 ABI lowering); single LLVM IR emitter; **Tier-1 `TPDE-LLVM`** (Debug) + **Tier-2 `LLVM -O2/-O3`** (Release). | Full **ThinLTO** cross-package tuning, expanded SIMD legalization/target matrix (WASM, RISC-V, embedded targets), sanitizer integrations. |
+| **Generics** | Definition-site type checking; polymorphic witness-table compilation for Debug/Dev; manual `@specialize` hot-kernel specialization via `<InstId, SpecificId>` overlays with static size budget (cross-module bodies in `.arvel.api`). | Automated **PGO-driven** call-site specialization, profile collection/ingestion pipeline, cross-module specialization budget autotuning. |
+| **Canonical IR & Codegen** | Single strict Canonical IR (no UB, no `undef`, explicit `add.wrap`/`trap`/`sat`, strict IEEE-754 + `fma`, centralized x86-64/AArch64 ABI & SIMD legalization); single LLVM IR emitter; **Tier-1 `TPDE-LLVM` on Linux ELF** (with parallel `LLVM -O0` FastISel fallback on Windows COFF/PDB, macOS Mach-O, and explicit full-variable `-g`) + **Tier-2 `LLVM -O2/-O3`**. | Native `TPDE-LLVM` COFF/PDB & Mach-O writers, full **ThinLTO** cross-package tuning, expanded SIMD target matrix (WASM, RISC-V, embedded), sanitizer integrations. |
 | **Linking & Debug Info** | Split DWARF (`-gsplit-dwarf`); platform-native linkers (`mold` on Linux, `lld-link` on Windows, `ld-prime` on macOS); dev-profile component dynamic linking. | **`wild` incremental linking** integration, PDB/CodeView deep optimization for Windows debuggers, dead-code/debug-info deduplication telemetry. |
-| **Concurrency** | Core `task.scope` structured concurrency runtime, explicit `CancelToken`, cooperative task budgets, safe `freeze` sharing across tasks. | Work-stealing scheduler tuning, io_uring/IOCP/kqueue async I/O reactor integration under uncolored blocking APIs, structured concurrency profiling/tracing hooks. |
+| **Concurrency** | **Design & type-level compatibility locked** (`SyncRead` / `freeze` read-only safety rules verified in V0 type checker; single-threaded execution in V0). | **`task.scope` structured concurrency runtime, `CancelToken`, cooperative task budgets**, work-stealing M:N scheduler, `io_uring`/IOCP/`kqueue` async I/O reactor under uncolored APIs, concurrency tracing hooks. |
 | **Language & Toolchain UX** | Algebraic `enum` + exhaustive `match`, `Result[T, E]`/`Option[T]` + `?`, narrowly scoped `unsafe`, opt-in `@stable_abi` for C FFI/dynamic components, unified CLI (`arvel build/check/test`). | `arvel fmt`, `arvel doc`, package manager/registry, cross-compilation SDK management, stability guarantees for standard library APIs. |
 
 ### V0 Exit Gate (Quantitative Success Criteria)
 V0 is complete **only** when all four gates pass on a realistic **100K LOC** Arvel benchmark codebase:
-1. **Safety Gate:** 100% pass rate on the memory-safety conformance suite (exclusivity violations, escaping projections, dangling `Handle[T]` traps, `freeze` data-race prevention, `Shared[T]` BRC thread-safety).
-2. **Clean Build Speed Gate:** Debug clean build (`TPDE-LLVM` + Split DWARF + native fast linker) completes at **≥8x** faster codegen than `LLVM -O0` with linear scaling across generic instantiations.
+1. **Safety Gate:** 100% pass rate on the V0 memory-safety conformance suite (MVS exclusivity violations, escaping `yield` projections, use-after-`sink`, dangling `Handle[T]` traps, and `freeze` static mutation-prevention & read-only safety).
+2. **Clean Build Speed Gate:** Debug clean build on Linux x86-64/AArch64 ELF (native `TPDE-LLVM` + Split DWARF + `mold`) completes at **≥8x** faster codegen than `LLVM -O0` with linear scaling across generic instantiations (Windows/macOS and full-variable `-g` debug builds route the exact same legalized LLVM IR through parallel `LLVM -O0` FastISel in V0).
 3. **Incremental Edit Gate:** Modifying a single function `Body` in an `.arvel.impl` file triggers **0** downstream `Layout`/`Type`/`Value` recomputations and completes incremental rebuild + relink in **sub-second** time.
-4. **Semantic Equivalence Gate:** Tier-1 (`TPDE-LLVM`) and Tier-2 (`LLVM -O2/-O3`) produce bit-for-bit identical results across the entire differential test suite.
+4. **Semantic Equivalence Gate:** Tier-1 (`TPDE-LLVM` / `LLVM -O0`) and Tier-2 (`LLVM -O2/-O3`) produce bit-for-bit identical results across the entire differential test suite.
 
 ---
 
 ## 4. Governance & Amendment Protocol
 
-1. **Citation Requirement:** Every subsequent specification document (e.g., `docs/MEMORY_MODEL.md`, `docs/GRAMMAR.md`, `docs/COMPILER_ARCH.md`, `docs/CANONICAL_IR.md`) must include an **"Invariant Compliance"** header listing the `INV-XX` invariants it implements and verifying zero violations of `P-01` through `P-15`.
+1. **Citation Requirement:** Every subsequent specification document (`docs/spec/01-grammar-and-modules.md`, `docs/spec/02-memory-and-type-system.md`, `docs/spec/03-compiler-ir-and-generics.md`, `docs/spec/04-codegen-abi-and-linking.md`, and `docs/spec/05-concurrency-and-v0-roadmap.md`) must include an **"Invariant Compliance"** header listing the `INV-XX` invariants it implements and verifying zero violations of `P-01` through `P-15`.
 2. **No Silent Drift:** If an implementation detail appears to require relaxing an invariant (e.g., adding a lookahead token, introducing a `Body` dependency, or adding a backend workaround), implementation **must stop** and escalate.
 3. **Amendment Bar:** Modifying or waiving any `INV-XX` or `P-XX` rule requires a written Architecture Decision Record (ADR) demonstrating (a) why the invariant is mathematically or practically impossible as stated, (b) the exact impact on 10M LOC compile time and memory safety, and (c) explicit sign-off before any spec or code change.
