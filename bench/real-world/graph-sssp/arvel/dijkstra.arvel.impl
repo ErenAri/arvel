@@ -1,20 +1,20 @@
 impl module graph_sssp::dijkstra;
 
 fn heap_push(let h_dist: i64, let h_node: i64, let dist: i64, let node: i64) -> i64 {
-    var i: i64 = rt_buf_len(let h_dist);
-    rt_buf_push(let h_dist, let dist);
-    rt_buf_push(let h_node, let node);
+    var i: i64 = rt_buf_len(h_dist);
+    rt_buf_push(h_dist, dist);
+    rt_buf_push(h_node, node);
     while i > 0 {
         let p = (i - 1) >> 1;
-        let pd = rt_buf_get(let h_dist, let p);
-        let id = rt_buf_get(let h_dist, let i);
-        if cmp_key_lt(let id, let pd) == 1 {
-            let pn = rt_buf_get(let h_node, let p);
-            let in_ = rt_buf_get(let h_node, let i);
-            rt_buf_set(let h_dist, let p, let id);
-            rt_buf_set(let h_node, let p, let in_);
-            rt_buf_set(let h_dist, let i, let pd);
-            rt_buf_set(let h_node, let i, let pn);
+        let pd = rt_buf_get(h_dist, p);
+        let id = rt_buf_get(h_dist, i);
+        if cmp_key_lt(id, pd) == 1 {
+            let pn = rt_buf_get(h_node, p);
+            let in_ = rt_buf_get(h_node, i);
+            rt_buf_set(h_dist, p, id);
+            rt_buf_set(h_node, p, in_);
+            rt_buf_set(h_dist, i, pd);
+            rt_buf_set(h_node, i, pn);
             i = p;
         } else {
             break;

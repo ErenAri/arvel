@@ -4,14 +4,17 @@
 
 #include "arvel_llvm_bridge.h"
 
+#include <chrono>
 #include <cstring>
 #include <fstream>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "llvm/ADT/StringRef.h"
 #include "llvm/AsmParser/Parser.h"
+#include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/LegacyPassManager.h"
 #include "llvm/IR/Module.h"
@@ -36,39 +39,18 @@ static void set_err(ArvelBridgeResult& res, const std::string& msg) {
     res.error_msg[sizeof(res.error_msg) - 1] = '\0';
 }
 
-extern "C" ArvelBridgeResult arvel_bridge_compile_ir(const ArvelBridgeRequest* req) {
+static ArvelBridgeResult compile_in_memory_module(llvm::Module& mod, const ArvelBridgeRequest* req) {
     ArvelBridgeResult res{};
-    if (!req || !req->ir_utf8 || !req->out_obj_path) {
-        set_err(res, "null request or output path");
-        return res;
-    }
-
-    static bool targets_initialized = []() {
-        llvm::InitializeNativeTarget();
-        llvm::InitializeNativeTargetAsmPrinter();
-        llvm::InitializeNativeTargetAsmParser();
-        return true;
-    }();
-    (void)targets_initialized;
-
-    llvm::LLVMContext ctx;
-    llvm::SMDiagnostic sm_diag;
-    auto mem_buf = llvm::MemoryBuffer::getMemBuffer(
-        llvm::StringRef(req->ir_utf8, req->ir_len), "arvel_cgu.ll", false);
-    std::unique_ptr<llvm::Module> mod = llvm::parseAssembly(*mem_buf, sm_diag, ctx);
-    if (!mod) {
-        set_err(res, "LLVM IR parse error: " + sm_diag.getMessage().str());
-        return res;
-    }
-
     std::string triple_str = (req->target_triple && req->target_triple[0] != '\0')
         ? std::string(req->target_triple)
 #if LLVM_VERSION_MAJOR >= 21
-        : mod->getTargetTriple().str();
+        : mod.getTargetTriple().str();
 #else
-        : mod->getTargetTriple();
+        : mod.getTargetTriple();
 #endif
     llvm::Triple triple(triple_str);
+
+    auto t_cg0 = std::chrono::steady_clock::now();
 
 #ifdef ARVEL_ENABLE_TPDE
     // Tier-1 Linux ELF x86-64/AArch64 fast-path: compile in-memory llvm::Module& directly via TPDE-LLVM!
@@ -82,7 +64,9 @@ extern "C" ArvelBridgeResult arvel_bridge_compile_ir(const ArvelBridgeRequest* r
         auto compiler = tpde_llvm::LLVMCompiler::create(triple);
         if (compiler) {
             std::vector<uint8_t> elf_bytes;
-            if (compiler->compile_to_elf(*mod, elf_bytes)) {
+            if (compiler->compile_to_elf(mod, elf_bytes)) {
+                auto t_cg1 = std::chrono::steady_clock::now();
+                res.codegen_only_ms = std::chrono::duration<double, std::milli>(t_cg1 - t_cg0).count();
                 std::ofstream out(req->out_obj_path, std::ios::binary);
                 out.write(reinterpret_cast<const char*>(elf_bytes.data()),
                           static_cast<std::streamsize>(elf_bytes.size()));
@@ -127,7 +111,7 @@ extern "C" ArvelBridgeResult arvel_bridge_compile_ir(const ArvelBridgeRequest* r
         return res;
     }
 
-    mod->setDataLayout(tm->createDataLayout());
+    mod.setDataLayout(tm->createDataLayout());
 
     if (req->tier == ARVEL_BRIDGE_TIER2_LLVM_O2 || req->tier == ARVEL_BRIDGE_TIER2_LLVM_O3) {
         llvm::LoopAnalysisManager lam;
@@ -145,26 +129,128 @@ extern "C" ArvelBridgeResult arvel_bridge_compile_ir(const ArvelBridgeRequest* r
             ? llvm::OptimizationLevel::O3
             : llvm::OptimizationLevel::O2;
         llvm::ModulePassManager mpm = pb.buildPerModuleDefaultPipeline(opt_lvl);
-        mpm.run(*mod, mam);
+        mpm.run(mod, mam);
     }
 
-    std::error_code ec;
-    llvm::raw_fd_ostream dest(req->out_obj_path, ec, llvm::sys::fs::OF_None);
-    if (ec) {
-        set_err(res, "cannot open output object file: " + ec.message());
-        return res;
-    }
-
+    llvm::SmallVector<char, 0> obj_buf;
+    llvm::raw_svector_ostream dest_mem(obj_buf);
     llvm::legacy::PassManager emit_pm;
-    if (tm->addPassesToEmitFile(emit_pm, dest, nullptr, llvm::CodeGenFileType::ObjectFile)) {
+    if (tm->addPassesToEmitFile(emit_pm, dest_mem, nullptr, llvm::CodeGenFileType::ObjectFile)) {
         set_err(res, "TargetMachine cannot emit object file");
         return res;
     }
-    emit_pm.run(*mod);
-    dest.flush();
+    emit_pm.run(mod);
+    auto t_cg1 = std::chrono::steady_clock::now();
+    res.codegen_only_ms = std::chrono::duration<double, std::milli>(t_cg1 - t_cg0).count();
 
+    std::ofstream out(req->out_obj_path, std::ios::binary);
+    if (!out) {
+        set_err(res, "cannot open output object file");
+        return res;
+    }
+    out.write(obj_buf.data(), static_cast<std::streamsize>(obj_buf.size()));
     res.status = 0;
     res.used_tpde = 0;
-    res.obj_bytes = static_cast<uint64_t>(dest.tell());
+    res.obj_bytes = static_cast<uint64_t>(obj_buf.size());
     return res;
+}
+
+extern "C" ArvelBridgeResult arvel_bridge_compile_ir(const ArvelBridgeRequest* req) {
+    ArvelBridgeResult res{};
+    if (!req || !req->ir_utf8 || !req->out_obj_path) {
+        set_err(res, "null request or output path");
+        return res;
+    }
+
+    static bool targets_initialized = []() {
+        llvm::InitializeNativeTarget();
+        llvm::InitializeNativeTargetAsmPrinter();
+        llvm::InitializeNativeTargetAsmParser();
+        return true;
+    }();
+    (void)targets_initialized;
+
+    llvm::LLVMContext ctx;
+    llvm::SMDiagnostic sm_diag;
+    auto mem_buf = llvm::MemoryBuffer::getMemBuffer(
+        llvm::StringRef(req->ir_utf8, req->ir_len), "arvel_cgu.ll", false);
+    std::unique_ptr<llvm::Module> mod = llvm::parseAssembly(*mem_buf, sm_diag, ctx);
+    if (!mod) {
+        set_err(res, "LLVM IR parse error: " + sm_diag.getMessage().str());
+        return res;
+    }
+
+    return compile_in_memory_module(*mod, req);
+}
+
+extern "C" ArvelBridgeResult arvel_bridge_compile_canon_view(const ArvelCanonModuleView* view,
+                                                             const ArvelBridgeRequest* req) {
+    ArvelBridgeResult res{};
+    if (!view || !req || !req->out_obj_path) {
+        set_err(res, "null view or request");
+        return res;
+    }
+
+    static bool targets_initialized = []() {
+        llvm::InitializeNativeTarget();
+        llvm::InitializeNativeTargetAsmPrinter();
+        llvm::InitializeNativeTargetAsmParser();
+        return true;
+    }();
+    (void)targets_initialized;
+
+    llvm::LLVMContext ctx;
+    llvm::Module mod(view->name ? view->name : "arvel_canon_mod", ctx);
+    if (req->target_triple && req->target_triple[0] != '\0') {
+#if LLVM_VERSION_MAJOR >= 21
+        mod.setTargetTriple(llvm::Triple(req->target_triple));
+#else
+        mod.setTargetTriple(req->target_triple);
+#endif
+    }
+
+    llvm::IRBuilder<> builder(ctx);
+    llvm::Type* i64_ty = llvm::Type::getInt64Ty(ctx);
+
+    for (uint32_t fi = 0; fi < view->fn_count; fi++) {
+        const ArvelCanonFnPod& fpod = view->fns[fi];
+        std::vector<llvm::Type*> ptys(fpod.param_count, i64_ty);
+        llvm::FunctionType* fty = llvm::FunctionType::get(i64_ty, ptys, false);
+        llvm::Function* fn = llvm::Function::Create(
+            fty, llvm::Function::ExternalLinkage, fpod.name ? fpod.name : "fn", mod);
+        llvm::BasicBlock* entry = llvm::BasicBlock::Create(ctx, "entry", fn);
+        builder.SetInsertPoint(entry);
+
+        std::unordered_map<uint32_t, llvm::Value*> vals;
+        for (uint32_t ii = 0; ii < fpod.inst_count; ii++) {
+            const ArvelCanonInstPod& inst = fpod.insts[ii];
+            switch (inst.op) {
+                case ARVEL_COP_CONST_I64:
+                    vals[inst.id] = llvm::ConstantInt::get(i64_ty, static_cast<uint64_t>(inst.imm), true);
+                    break;
+                case ARVEL_COP_PARAM:
+                    vals[inst.id] = fn->getArg(inst.lhs);
+                    break;
+                case ARVEL_COP_ADD_WRAP:
+                    vals[inst.id] = builder.CreateAdd(vals[inst.lhs], vals[inst.rhs]);
+                    break;
+                case ARVEL_COP_SUB_WRAP:
+                    vals[inst.id] = builder.CreateSub(vals[inst.lhs], vals[inst.rhs]);
+                    break;
+                case ARVEL_COP_MUL_WRAP:
+                    vals[inst.id] = builder.CreateMul(vals[inst.lhs], vals[inst.rhs]);
+                    break;
+                case ARVEL_COP_XOR:
+                    vals[inst.id] = builder.CreateXor(vals[inst.lhs], vals[inst.rhs]);
+                    break;
+                case ARVEL_COP_RET_I64:
+                    builder.CreateRet(vals[inst.lhs]);
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
+
+    return compile_in_memory_module(mod, req);
 }

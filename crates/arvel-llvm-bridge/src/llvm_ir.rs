@@ -49,22 +49,189 @@ pub fn emit_llvm_ir(module: &CanonModule) -> Result<String, String> {
     writeln!(ir, "declare i64 @rt_arena_insert4(i64, i64, i64, i64, i64)").unwrap();
     writeln!(ir, "declare i64 @rt_arena_remove(i64, i64)").unwrap();
     writeln!(ir, "declare i64 @rt_arena_contains(i64, i64)").unwrap();
-    writeln!(ir, "declare i64 @rt_arena_get(i64, i64, i64)").unwrap();
-    writeln!(ir, "declare i64 @rt_arena_set(i64, i64, i64, i64)").unwrap();
-    writeln!(ir, "declare i64 @rt_arena_pin(i64, i64)").unwrap();
-    writeln!(ir, "declare i64 @rt_arena_get_pinned(i64, i64, i64)").unwrap();
     writeln!(ir, "declare i64 @rt_arena_with2_swap(i64, i64, i64, i64, i64, i64, i64)").unwrap();
     writeln!(ir, "declare i64 @rt_buf_new(i64)").unwrap();
     writeln!(ir, "declare i64 @rt_buf_zeros(i64)").unwrap();
     writeln!(ir, "declare i64 @rt_buf_drop(i64)").unwrap();
-    writeln!(ir, "declare i64 @rt_buf_len(i64)").unwrap();
     writeln!(ir, "declare i64 @rt_buf_push(i64, i64)").unwrap();
-    writeln!(ir, "declare i64 @rt_buf_pop(i64)").unwrap();
-    writeln!(ir, "declare i64 @rt_buf_get(i64, i64)").unwrap();
-    writeln!(ir, "declare i64 @rt_buf_set(i64, i64, i64)").unwrap();
     writeln!(ir, "declare i64 @rt_fma_bits(i64, i64, i64)").unwrap();
     writeln!(ir, "declare i64 @rt_fadd_bits(i64, i64)").unwrap();
     writeln!(ir, "declare i64 @rt_fdiv_bits(i64, i64)").unwrap();
+    writeln!(ir).unwrap();
+
+    // ---- Step 0: Inline LLVM GEP Hot-Path Intrinsics for Arena[T] & Buf (alwaysinline + !invariant.load) ----
+    // ArvelBuf layout:   { ptr data (off 0), i64 len (off 8), i64 cap (off 16) }
+    // ArvelArena layout: { ptr values (off 0), ptr meta (off 8), ptr free_next (off 16), i32 len (off 24), i32 cap (off 28), i32 elem_size (off 32) }
+    ir.push_str(r#"define internal i64 @rt_buf_len(i64 %b) alwaysinline {
+entry:
+  %p = inttoptr i64 %b to ptr
+  %len_p = getelementptr inbounds i8, ptr %p, i64 8
+  %len = load i64, ptr %len_p, align 8
+  ret i64 %len
+}
+
+define internal i64 @rt_buf_pop(i64 %b) alwaysinline {
+entry:
+  %p = inttoptr i64 %b to ptr
+  %len_p = getelementptr inbounds i8, ptr %p, i64 8
+  %len = load i64, ptr %len_p, align 8
+  %empty = icmp eq i64 %len, 0
+  br i1 %empty, label %trap, label %ok
+trap:
+  call void @arvel_trap_unreachable()
+  unreachable
+ok:
+  %nlen = sub i64 %len, 1
+  store i64 %nlen, ptr %len_p, align 8
+  %data = load ptr, ptr %p, align 8
+  %ep = getelementptr inbounds i64, ptr %data, i64 %nlen
+  %val = load i64, ptr %ep, align 8
+  ret i64 %val
+}
+
+define internal i64 @rt_buf_get(i64 %b, i64 %idx) alwaysinline {
+entry:
+  %p = inttoptr i64 %b to ptr
+  %len_p = getelementptr inbounds i8, ptr %p, i64 8
+  %len = load i64, ptr %len_p, align 8
+  %oob = icmp uge i64 %idx, %len
+  br i1 %oob, label %trap, label %ok
+trap:
+  call void @arvel_trap_unreachable()
+  unreachable
+ok:
+  %data = load ptr, ptr %p, align 8
+  %ep = getelementptr inbounds i64, ptr %data, i64 %idx
+  %val = load i64, ptr %ep, align 8
+  ret i64 %val
+}
+
+define internal i64 @rt_buf_set(i64 %b, i64 %idx, i64 %val) alwaysinline {
+entry:
+  %p = inttoptr i64 %b to ptr
+  %len_p = getelementptr inbounds i8, ptr %p, i64 8
+  %len = load i64, ptr %len_p, align 8
+  %oob = icmp uge i64 %idx, %len
+  br i1 %oob, label %trap, label %ok
+trap:
+  call void @arvel_trap_unreachable()
+  unreachable
+ok:
+  %data = load ptr, ptr %p, align 8
+  %ep = getelementptr inbounds i64, ptr %data, i64 %idx
+  store i64 %val, ptr %ep, align 8
+  ret i64 0
+}
+
+define internal i64 @rt_arena_get(i64 %a, i64 %h, i64 %word) alwaysinline {
+entry:
+  %ap = inttoptr i64 %a to ptr
+  %idx64 = and i64 %h, 4294967295
+  %idx32 = trunc i64 %idx64 to i32
+  %hm64 = lshr i64 %h, 32
+  %hm32 = trunc i64 %hm64 to i32
+  %len_p = getelementptr inbounds i8, ptr %ap, i64 24
+  %len32 = load i32, ptr %len_p, align 4
+  %oob = icmp uge i32 %idx32, %len32
+  br i1 %oob, label %trap, label %chk_gen
+chk_gen:
+  %meta_p = getelementptr inbounds i8, ptr %ap, i64 8
+  %meta = load ptr, ptr %meta_p, align 8
+  %mp = getelementptr inbounds i32, ptr %meta, i64 %idx64
+  %cur_m = load i32, ptr %mp, align 4
+  %bad = icmp ne i32 %cur_m, %hm32
+  br i1 %bad, label %trap, label %ok
+trap:
+  call void @arvel_trap_arena_stale()
+  unreachable
+ok:
+  %vals = load ptr, ptr %ap, align 8
+  %esz_p = getelementptr inbounds i8, ptr %ap, i64 32
+  %esz32 = load i32, ptr %esz_p, align 4
+  %esz64 = zext i32 %esz32 to i64
+  %byte_off = mul i64 %idx64, %esz64
+  %slot_p = getelementptr inbounds i8, ptr %vals, i64 %byte_off
+  %wp = getelementptr inbounds i64, ptr %slot_p, i64 %word
+  %res = load i64, ptr %wp, align 8
+  ret i64 %res
+}
+
+define internal i64 @rt_arena_set(i64 %a, i64 %h, i64 %word, i64 %val) alwaysinline {
+entry:
+  %ap = inttoptr i64 %a to ptr
+  %idx64 = and i64 %h, 4294967295
+  %idx32 = trunc i64 %idx64 to i32
+  %hm64 = lshr i64 %h, 32
+  %hm32 = trunc i64 %hm64 to i32
+  %len_p = getelementptr inbounds i8, ptr %ap, i64 24
+  %len32 = load i32, ptr %len_p, align 4
+  %oob = icmp uge i32 %idx32, %len32
+  br i1 %oob, label %trap, label %chk_gen
+chk_gen:
+  %meta_p = getelementptr inbounds i8, ptr %ap, i64 8
+  %meta = load ptr, ptr %meta_p, align 8
+  %mp = getelementptr inbounds i32, ptr %meta, i64 %idx64
+  %cur_m = load i32, ptr %mp, align 4
+  %bad = icmp ne i32 %cur_m, %hm32
+  br i1 %bad, label %trap, label %ok
+trap:
+  call void @arvel_trap_arena_stale()
+  unreachable
+ok:
+  %vals = load ptr, ptr %ap, align 8
+  %esz_p = getelementptr inbounds i8, ptr %ap, i64 32
+  %esz32 = load i32, ptr %esz_p, align 4
+  %esz64 = zext i32 %esz32 to i64
+  %byte_off = mul i64 %idx64, %esz64
+  %slot_p = getelementptr inbounds i8, ptr %vals, i64 %byte_off
+  %wp = getelementptr inbounds i64, ptr %slot_p, i64 %word
+  store i64 %val, ptr %wp, align 8
+  ret i64 0
+}
+
+define internal i64 @rt_arena_pin(i64 %a, i64 %h) alwaysinline {
+entry:
+  %is_zero = icmp eq i64 %h, 0
+  br i1 %is_zero, label %invalid, label %chk_len
+chk_len:
+  %ap = inttoptr i64 %a to ptr
+  %idx64 = and i64 %h, 4294967295
+  %idx32 = trunc i64 %idx64 to i32
+  %hm64 = lshr i64 %h, 32
+  %hm32 = trunc i64 %hm64 to i32
+  %len_p = getelementptr inbounds i8, ptr %ap, i64 24
+  %len32 = load i32, ptr %len_p, align 4, !invariant.load !0
+  %oob = icmp uge i32 %idx32, %len32
+  br i1 %oob, label %invalid, label %chk_gen
+chk_gen:
+  %meta_p = getelementptr inbounds i8, ptr %ap, i64 8
+  %meta = load ptr, ptr %meta_p, align 8, !invariant.load !0
+  %mp = getelementptr inbounds i32, ptr %meta, i64 %idx64
+  %cur_m = load i32, ptr %mp, align 4, !invariant.load !0
+  %ok = icmp eq i32 %cur_m, %hm32
+  br i1 %ok, label %valid, label %invalid
+valid:
+  ret i64 %idx64
+invalid:
+  ret i64 -1
+}
+
+define internal i64 @rt_arena_get_pinned(i64 %a, i64 %ph, i64 %word) alwaysinline {
+entry:
+  %ap = inttoptr i64 %a to ptr
+  %vals = load ptr, ptr %ap, align 8, !invariant.load !0
+  %esz_p = getelementptr inbounds i8, ptr %ap, i64 32
+  %esz32 = load i32, ptr %esz_p, align 4, !invariant.load !0
+  %esz64 = zext i32 %esz32 to i64
+  %byte_off = mul i64 %ph, %esz64
+  %slot_p = getelementptr inbounds i8, ptr %vals, i64 %byte_off
+  %wp = getelementptr inbounds i64, ptr %slot_p, i64 %word
+  %res = load i64, ptr %wp, align 8, !invariant.load !0
+  ret i64 %res
+}
+
+!0 = !{}
+"#);
     writeln!(ir, "declare {{ i64, i1 }} @llvm.sadd.with.overflow.i64(i64, i64)").unwrap();
     writeln!(ir, "declare {{ i64, i1 }} @llvm.ssub.with.overflow.i64(i64, i64)").unwrap();
     writeln!(ir, "declare {{ i64, i1 }} @llvm.smul.with.overflow.i64(i64, i64)").unwrap();
