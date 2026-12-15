@@ -6,8 +6,11 @@ pub mod air;
 pub mod braun;
 pub mod generics;
 
-pub use air::{AIR_INST_BYTES, AirBody, AirFlags, AirOp, BasicBlock, BlockId};
-pub use braun::{BraunBuilder, lower_fn_body_to_air};
+pub use air::{
+    AIR_INST_BYTES, AirBody, AirDebugLocal, AirFlags, AirOp, BasicBlock, BlockId, EnumLayoutInfo,
+    LowerTypeEnv, StructLayoutInfo,
+};
+pub use braun::{BraunBuilder, lower_fn_body_to_air, lower_fn_body_to_air_with_env};
 pub use generics::{
     GenericLowerer, GenericMode, InterfaceWitness, SPECIFIC_ENTRY_BYTES, SpecificEntry,
     SpecificId, VALUE_WITNESS_BYTES, ValueWitness,

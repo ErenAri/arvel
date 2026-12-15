@@ -53,50 +53,51 @@ priv fn ht_delete(let ht_keys: i64, let ht_vals: i64, let mask: i64, let key: i6
     0
 }
 
-fn lru_unlink(let arena: i64, let meta: i64, let h: i64) -> i64 {
-    let prev = rt_arena_get(let arena, let h, let 2);
-    let next = rt_arena_get(let arena, let h, let 3);
-    if prev != 0 && next != 0 {
-        // Simultaneous disjoint mutation of both neighbors via with2_mut runtime primitive!
-        rt_arena_with2_swap(let arena, let prev, let next, let 3, let next, let 2, let prev);
+fn lru_unlink(let arena: i64, let meta: LruMeta, let h: i64) -> i64 {
+    let cur: LruEntry = rt_arena_get_ptr(let arena, let h);
+    let prev = cur.prev;
+    let next = cur.next;
+    if prev != 0 {
+        let pe: LruEntry = rt_arena_get_ptr(let arena, let prev);
+        pe.next = next;
     } else {
-        if prev != 0 {
-            rt_arena_set(let arena, let prev, let 3, let next);
-        } else {
-            rt_buf_set(let meta, let 0, let next); // new head
-        }
-        if next != 0 {
-            rt_arena_set(let arena, let next, let 2, let prev);
-        } else {
-            rt_buf_set(let meta, let 1, let prev); // new tail
-        }
+        meta.head = next;
     }
-    rt_arena_set(let arena, let h, let 2, let 0);
-    rt_arena_set(let arena, let h, let 3, let 0);
+    if next != 0 {
+        let ne: LruEntry = rt_arena_get_ptr(let arena, let next);
+        ne.prev = prev;
+    } else {
+        meta.tail = prev;
+    }
+    cur.prev = 0;
+    cur.next = 0;
     0
 }
 
-fn lru_push_front(let arena: i64, let meta: i64, let h: i64) -> i64 {
-    let head = rt_buf_get(let meta, let 0);
-    rt_arena_set(let arena, let h, let 2, let 0);
-    rt_arena_set(let arena, let h, let 3, let head);
+fn lru_push_front(let arena: i64, let meta: LruMeta, let h: i64) -> i64 {
+    let head = meta.head;
+    let cur: LruEntry = rt_arena_get_ptr(let arena, let h);
+    cur.prev = 0;
+    cur.next = head;
     if head != 0 {
-        rt_arena_set(let arena, let head, let 2, let h);
+        let he: LruEntry = rt_arena_get_ptr(let arena, let head);
+        he.prev = h;
     } else {
-        rt_buf_set(let meta, let 1, let h); // tail = h
+        meta.tail = h;
     }
-    rt_buf_set(let meta, let 0, let h); // head = h
+    meta.head = h;
     0
 }
 
-fn lru_get(let arena: i64, let ht_keys: i64, let ht_vals: i64, let mask: i64, let meta: i64, let key: i64) -> i64 {
+fn lru_get(let arena: i64, let ht_keys: i64, let ht_vals: i64, let mask: i64, let meta: LruMeta, let key: i64) -> i64 {
     let slot = ht_find(let ht_keys, let mask, let key);
     if slot < 0 {
         return -1;
     }
     let h = rt_buf_get(let ht_vals, let slot);
-    let val = rt_arena_get(let arena, let h, let 1);
-    let head = rt_buf_get(let meta, let 0);
+    let entry: LruEntry = rt_arena_get_ptr(let arena, let h);
+    let val = entry.val;
+    let head = meta.head;
     if h != head {
         lru_unlink(let arena, let meta, let h);
         lru_push_front(let arena, let meta, let h);
@@ -104,24 +105,26 @@ fn lru_get(let arena: i64, let ht_keys: i64, let ht_vals: i64, let mask: i64, le
     val
 }
 
-fn lru_put(let arena: i64, let ht_keys: i64, let ht_vals: i64, let mask: i64, let meta: i64, let key: i64, let val: i64) -> i64 {
+fn lru_put(let arena: i64, let ht_keys: i64, let ht_vals: i64, let mask: i64, let meta: LruMeta, let key: i64, let val: i64) -> i64 {
     let slot = ht_find(let ht_keys, let mask, let key);
     if slot >= 0 {
         let h = rt_buf_get(let ht_vals, let slot);
-        rt_arena_set(let arena, let h, let 1, let val);
-        let head = rt_buf_get(let meta, let 0);
+        let entry: LruEntry = rt_arena_get_ptr(let arena, let h);
+        entry.val = val;
+        let head = meta.head;
         if h != head {
             lru_unlink(let arena, let meta, let h);
             lru_push_front(let arena, let meta, let h);
         }
         return 0;
     }
-    var sz: i64 = rt_buf_get(let meta, let 2);
-    let cap = rt_buf_get(let meta, let 3);
+    var sz: i64 = meta.size;
+    let cap = meta.cap;
     var evicted_check: i64 = 0;
     if sz >= cap {
-        let tail = rt_buf_get(let meta, let 1);
-        let old_key = rt_arena_get(let arena, let tail, let 0);
+        let tail = meta.tail;
+        let te: LruEntry = rt_arena_get_ptr(let arena, let tail);
+        let old_key = te.key;
         lru_unlink(let arena, let meta, let tail);
         ht_delete(let ht_keys, let ht_vals, let mask, let old_key);
         rt_arena_remove(let arena, let tail);
@@ -131,10 +134,11 @@ fn lru_put(let arena: i64, let ht_keys: i64, let ht_vals: i64, let mask: i64, le
         }
         sz = sz - 1;
     }
-    let nh = rt_arena_insert4(let arena, let key, let val, let 0, let 0);
+    let new_entry = LruEntry.{ key: key, val: val, prev: 0, next: 0 };
+    let nh = rt_arena_insert_ptr(let arena, let new_entry);
     lru_push_front(let arena, let meta, let nh);
     ht_insert(let ht_keys, let ht_vals, let mask, let key, let nh);
-    rt_buf_set(let meta, let 2, let sz + 1);
+    meta.size = sz + 1;
     evicted_check
 }
 
@@ -145,8 +149,7 @@ fn main() -> i64 {
     let arena = rt_arena_new(let 32, let cap + 16, let 2);
     let ht_keys = rt_buf_zeros(let ht_size);
     let ht_vals = rt_buf_zeros(let ht_size);
-    let meta = rt_buf_zeros(let 4);
-    rt_buf_set(let meta, let 3, let cap);
+    let meta = LruMeta.{ head: 0, tail: 0, size: 0, cap: cap };
 
     var rng: i64 = 987654321;
     var checksum: i64 = 0;
@@ -169,7 +172,6 @@ fn main() -> i64 {
         op = op + 1;
     }
 
-    rt_buf_drop(let meta);
     rt_buf_drop(let ht_vals);
     rt_buf_drop(let ht_keys);
     rt_arena_drop(let arena);

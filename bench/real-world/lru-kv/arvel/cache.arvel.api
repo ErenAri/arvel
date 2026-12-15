@@ -8,8 +8,22 @@ api module lru_kv::cache;
 //   word 3: next Handle[Entry] (0 = tail)
 // Meta buffer `meta` (4 words): [head_h, tail_h, size, cap]
 
-pub fn lru_unlink(let arena: i64, let meta: i64, let h: i64) -> i64;
-pub fn lru_push_front(let arena: i64, let meta: i64, let h: i64) -> i64;
-pub fn lru_get(let arena: i64, let ht_keys: i64, let ht_vals: i64, let mask: i64, let meta: i64, let key: i64) -> i64;
-pub fn lru_put(let arena: i64, let ht_keys: i64, let ht_vals: i64, let mask: i64, let meta: i64, let key: i64, let val: i64) -> i64;
+pub struct LruEntry {
+    key: i64,
+    val: i64,
+    prev: i64,
+    next: i64,
+}
+
+pub struct LruMeta {
+    head: i64,
+    tail: i64,
+    size: i64,
+    cap: i64,
+}
+
+pub fn lru_unlink(let arena: i64, let meta: LruMeta, let h: i64) -> i64;
+pub fn lru_push_front(let arena: i64, let meta: LruMeta, let h: i64) -> i64;
+pub fn lru_get(let arena: i64, let ht_keys: i64, let ht_vals: i64, let mask: i64, let meta: LruMeta, let key: i64) -> i64;
+pub fn lru_put(let arena: i64, let ht_keys: i64, let ht_vals: i64, let mask: i64, let meta: LruMeta, let key: i64, let val: i64) -> i64;
 pub fn main() -> i64;

@@ -161,6 +161,11 @@ pub enum CanonOp {
     Store { ptr: ValId, val: ValId },
     FieldAddr { base: ValId, byte_offset: u64 },
     FreezeZeroInit { size_bytes: u64 },
+    PtrToInt { ptr: ValId },
+    IntToPtr { val: ValId },
+    ConstStr { sym_name: String, bytes: Vec<u8> },
+    /// DWARF5 `!DILocalVariable` + `#dbg_declare` annotation (no-op unless `-g` is active).
+    DbgDeclare { name: String, line: u32, param_idx: u32, val: ValId },
 
     // Atomics
     AtomicLoad { ptr: ValId, ordering: AtomicOrdering },
@@ -702,6 +707,36 @@ pub fn lower_air_to_canon(air: &AirBody, params: Vec<(String, CanonTy)>, ret_ty:
                     },
                 },
             ),
+            AirOp::Alloca => (
+                CanonTy::Ptr,
+                CanonOp::Alloca {
+                    size_bytes: air.lhs[i] as u64,
+                    align_bytes: (air.rhs[i] as u64).max(8),
+                },
+            ),
+            AirOp::FieldPtr => (
+                CanonTy::Ptr,
+                CanonOp::FieldAddr {
+                    base: air.lhs[i],
+                    byte_offset: air.rhs[i] as u64,
+                },
+            ),
+            AirOp::Load => (CanonTy::I64, CanonOp::Load { ptr: air.lhs[i] }),
+            AirOp::Store => (
+                CanonTy::Void,
+                CanonOp::Store {
+                    ptr: air.lhs[i],
+                    val: air.rhs[i],
+                },
+            ),
+            AirOp::PtrToInt => (CanonTy::I64, CanonOp::PtrToInt { ptr: air.lhs[i] }),
+            AirOp::IntToPtr => (CanonTy::Ptr, CanonOp::IntToPtr { val: air.lhs[i] }),
+            AirOp::ConstStr => {
+                let sidx = air.lhs[i] as usize;
+                let bytes = air.str_lits.get(sidx).cloned().unwrap_or_default();
+                let sym_name = format!(".str.{}.{sidx}", air.name.replace("::", "_"));
+                (CanonTy::I64, CanonOp::ConstStr { sym_name, bytes })
+            }
             AirOp::UnreachableTrap => (CanonTy::Void, CanonOp::TrapUnreachable),
             _ => (CanonTy::Void, CanonOp::TrapUnreachable),
         };
@@ -722,6 +757,38 @@ pub fn lower_air_to_canon(air: &AirBody, params: Vec<(String, CanonTy)>, ret_ty:
     for b in &mut blocks {
         b.insts
             .sort_by_key(|inst| !matches!(inst.op, CanonOp::Phi { .. }));
+    }
+
+    // Attach DWARF5 `DbgDeclare` records right after each local/param's defining instruction.
+    let mut next_dbg_id = (air.inst_count() as u32) + 100_000;
+    for dl in &air.debug_locals {
+        let mut inserted = false;
+        for b in &mut blocks {
+            if let Some(pos) = b.insts.iter().position(|inst| inst.id == dl.val_inst) {
+                // Insert after `pos` (and after any leading phis)
+                let mut ins = pos + 1;
+                while ins < b.insts.len() && matches!(b.insts[ins].op, CanonOp::Phi { .. }) {
+                    ins += 1;
+                }
+                b.insts.insert(
+                    ins,
+                    CanonInst {
+                        id: next_dbg_id,
+                        ty: CanonTy::Void,
+                        op: CanonOp::DbgDeclare {
+                            name: dl.name.clone(),
+                            line: dl.line,
+                            param_idx: dl.param_idx,
+                            val: dl.val_inst,
+                        },
+                    },
+                );
+                next_dbg_id += 1;
+                inserted = true;
+                break;
+            }
+        }
+        let _ = inserted;
     }
 
     CanonFn {

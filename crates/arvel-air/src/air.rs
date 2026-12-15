@@ -90,6 +90,9 @@ pub enum AirOp {
     Store = 52,
     FieldPtr = 53,
     FreezeUninit = 54,
+    PtrToInt = 55,
+    IntToPtr = 56,
+    ConstStr = 57,
 
     // Built-in 64-bit Generational Arena
     ArenaNew = 60,
@@ -130,6 +133,235 @@ impl BasicBlock {
     }
 }
 
+/// Debug-info local variable / parameter record (side pool — zero bloat on 16B/inst SoA).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AirDebugLocal {
+    pub name: String,
+    pub line: u32,
+    /// `0` for local variable, `1..=N` for 1-based function parameter index.
+    pub param_idx: u32,
+    /// SSA `InstId` producing the initial/assigned value.
+    pub val_inst: u32,
+}
+
+/// Extracted struct layout for source-level multi-word aggregate lowering (`V3-BATCH-2` Step 0a).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StructLayoutInfo {
+    pub name: String,
+    /// `(field_name, byte_offset)`
+    pub fields: Vec<(String, u64)>,
+    pub size_bytes: u64,
+    pub align_bytes: u64,
+}
+
+/// Extracted tagged enum layout (`[tag: i64 @ 0, p0: i64 @ 8, ...]`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnumLayoutInfo {
+    pub name: String,
+    /// `(variant_name, tag_i64, payload_field_count)`
+    pub variants: Vec<(String, i64, usize)>,
+    pub size_bytes: u64,
+}
+
+/// Lightweight type environment extracted from `.arvel.api` + `.arvel.impl` ASTs for lowering.
+#[derive(Clone, Debug, Default)]
+pub struct LowerTypeEnv {
+    pub structs: rustc_hash::FxHashMap<String, StructLayoutInfo>,
+    pub enums: rustc_hash::FxHashMap<String, EnumLayoutInfo>,
+    /// Variant name -> `(enum_name, tag_i64, payload_count)` for unqualified/qualified lookup.
+    pub variant_tags: rustc_hash::FxHashMap<String, (String, i64, usize)>,
+    /// Top-level `const` integer values.
+    pub consts: rustc_hash::FxHashMap<String, i64>,
+    /// Functions returning multi-word structs/enums -> `sret` byte size.
+    pub sret_fns: rustc_hash::FxHashMap<String, u64>,
+}
+
+impl LowerTypeEnv {
+    pub fn with_builtins() -> Self {
+        let mut env = Self::default();
+        // Built-in `Option` (`None = 0`, `Some(v) = 1`) and `Result` (`Ok(v) = 0`, `Err(e) = 1`)
+        env.enums.insert(
+            "Option".into(),
+            EnumLayoutInfo {
+                name: "Option".into(),
+                variants: vec![("None".into(), 0, 0), ("Some".into(), 1, 1)],
+                size_bytes: 16,
+            },
+        );
+        env.variant_tags.insert("None".into(), ("Option".into(), 0, 0));
+        env.variant_tags.insert("Some".into(), ("Option".into(), 1, 1));
+        env.variant_tags.insert("Option::None".into(), ("Option".into(), 0, 0));
+        env.variant_tags.insert("Option::Some".into(), ("Option".into(), 1, 1));
+
+        env.enums.insert(
+            "Result".into(),
+            EnumLayoutInfo {
+                name: "Result".into(),
+                variants: vec![("Ok".into(), 0, 1), ("Err".into(), 1, 1)],
+                size_bytes: 16,
+            },
+        );
+        env.variant_tags.insert("Ok".into(), ("Result".into(), 0, 1));
+        env.variant_tags.insert("Err".into(), ("Result".into(), 1, 1));
+        env.variant_tags.insert("Result::Ok".into(), ("Result".into(), 0, 1));
+        env.variant_tags.insert("Result::Err".into(), ("Result".into(), 1, 1));
+
+        // Built-in `Slice` (`{ ptr: i64 @ 0, len: i64 @ 8 }`)
+        env.structs.insert(
+            "Slice".into(),
+            StructLayoutInfo {
+                name: "Slice".into(),
+                fields: vec![("ptr".into(), 0), ("len".into(), 8)],
+                size_bytes: 16,
+                align_bytes: 8,
+            },
+        );
+        env
+    }
+
+    pub fn field_offset(&self, struct_name: Option<&str>, field_name: &str) -> Option<u64> {
+        if let Some(sn) = struct_name
+            && let Some(st) = self.structs.get(sn)
+            && let Some((_, off)) = st.fields.iter().find(|(f, _)| f == field_name)
+        {
+            return Some(*off);
+        }
+        // Fallback: unique field name match across known structs
+        let mut found: Option<u64> = None;
+        for st in self.structs.values() {
+            if let Some((_, off)) = st.fields.iter().find(|(f, _)| f == field_name) {
+                if found.is_some() && found != Some(*off) {
+                    return found;
+                }
+                found = Some(*off);
+            }
+        }
+        found
+    }
+
+    pub fn aggregate_size(&self, type_name: &str) -> Option<u64> {
+        if let Some(st) = self.structs.get(type_name) {
+            return Some(st.size_bytes);
+        }
+        if let Some(en) = self.enums.get(type_name) {
+            return Some(en.size_bytes);
+        }
+        None
+    }
+
+    /// Extract struct layouts, enum layouts, const values, and `sret` return sizes from a parsed AST.
+    pub fn ingest_ast(&mut self, ast: &arvel_syntax::Ast, src: &str) {
+        use arvel_base::NodeId;
+        use arvel_syntax::NodeTag;
+
+        if !ast.root.is_valid() {
+            return;
+        }
+        let meta_s = ast.lhs[ast.root.index()] as usize;
+        if meta_s + 5 > ast.extra_data.len() {
+            return;
+        }
+        let items: Vec<u32> = ast
+            .extra_slice(ast.extra_data[meta_s + 3], ast.extra_data[meta_s + 4])
+            .to_vec();
+
+        // Pass 1: structs, enums, consts
+        for raw in &items {
+            let nid = NodeId::new(*raw);
+            let idx = nid.index();
+            match ast.tags[idx] {
+                NodeTag::StructDecl => {
+                    let sname = ast.token_slice(src, ast.main_tokens[idx]).to_owned();
+                    let ms = ast.lhs[idx] as usize;
+                    let fslice = ast.extra_slice(ast.extra_data[ms + 5], ast.extra_data[ms + 6]);
+                    let mut fields = Vec::with_capacity(fslice.len());
+                    let mut offset = 0u64;
+                    for &fraw in fslice {
+                        let fnid = NodeId::new(fraw);
+                        let fname = ast.token_slice(src, ast.main_tokens[fnid.index()]).to_owned();
+                        fields.push((fname, offset));
+                        offset += 8;
+                    }
+                    let size_bytes = offset.max(8);
+                    self.structs.insert(
+                        sname.clone(),
+                        StructLayoutInfo {
+                            name: sname,
+                            fields,
+                            size_bytes,
+                            align_bytes: 8,
+                        },
+                    );
+                }
+                NodeTag::EnumDecl => {
+                    let ename = ast.token_slice(src, ast.main_tokens[idx]).to_owned();
+                    let ms = ast.lhs[idx] as usize;
+                    let vslice = ast.extra_slice(ast.extra_data[ms + 5], ast.extra_data[ms + 6]);
+                    let mut variants = Vec::with_capacity(vslice.len());
+                    let mut max_payload = 0usize;
+                    for (vi, &vraw) in vslice.iter().enumerate() {
+                        let vnid = NodeId::new(vraw);
+                        let vname = ast.token_slice(src, ast.main_tokens[vnid.index()]).to_owned();
+                        let pcount = ast.rhs[vnid.index()] as usize;
+                        max_payload = max_payload.max(pcount);
+                        let tag = vi as i64;
+                        self.variant_tags
+                            .insert(vname.clone(), (ename.clone(), tag, pcount));
+                        self.variant_tags
+                            .insert(format!("{ename}::{vname}"), (ename.clone(), tag, pcount));
+                        variants.push((vname, tag, pcount));
+                    }
+                    let size_bytes = ((1 + max_payload) as u64) * 8;
+                    self.enums.insert(
+                        ename.clone(),
+                        EnumLayoutInfo {
+                            name: ename,
+                            variants,
+                            size_bytes,
+                        },
+                    );
+                }
+                NodeTag::ConstDecl => {
+                    let cname = ast.token_slice(src, ast.main_tokens[idx]).to_owned();
+                    let ms = ast.lhs[idx] as usize;
+                    let expr_n = NodeId::new(ast.extra_data[ms + 2]);
+                    if expr_n.is_valid() && ast.tags[expr_n.index()] == NodeTag::LitInt {
+                        let txt = ast.token_slice(src, ast.main_tokens[expr_n.index()]).replace('_', "");
+                        let val = if let Some(hex) = txt.strip_prefix("0x") {
+                            i64::from_str_radix(hex, 16).unwrap_or(0)
+                        } else {
+                            txt.parse::<i64>().unwrap_or(0)
+                        };
+                        self.consts.insert(cname, val);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Pass 2: functions returning structs/enums/Option/Result/Slice -> register `sret` size
+        for raw in &items {
+            let nid = NodeId::new(*raw);
+            let idx = nid.index();
+            if ast.tags[idx] == NodeTag::FnDecl {
+                let fname = ast.token_slice(src, ast.main_tokens[idx]).to_owned();
+                let ms = ast.lhs[idx] as usize;
+                let sig_node = NodeId::new(ast.extra_data[ms + 3]);
+                if sig_node.is_valid() {
+                    let sms = ast.lhs[sig_node.index()] as usize;
+                    let ret_node = NodeId::new(ast.extra_data[sms + 5]);
+                    if ret_node.is_valid() && ast.tags[ret_node.index()] == NodeTag::TypePath {
+                        let rname = ast.token_slice(src, ast.main_tokens[ret_node.index()]);
+                        if let Some(sz) = self.aggregate_size(rname) {
+                            self.sret_fns.insert(fname, sz);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Structure-of-Arrays (SoA) SSA Function Body (16 B/inst).
 #[derive(Clone, Debug)]
 pub struct AirBody {
@@ -145,12 +377,15 @@ pub struct AirBody {
     pub rhs: Vec<u32>,        // 4 B
     pub blocks: Vec<BlockId>, // 2 B
 
-    // Side pools for 64-bit constants, extra operands (Phi/Call args), and string names
+    // Side pools for 64-bit constants, extra operands (Phi/Call args), string literals, and debug locals
     pub int_consts: Vec<i64>,
     pub float_consts: Vec<f64>,
     pub extra_u32: Vec<u32>,
     pub symbols: Vec<String>,
+    pub str_lits: Vec<Vec<u8>>,
     pub cfg_blocks: Vec<BasicBlock>,
+    pub debug_fn_line: u32,
+    pub debug_locals: Vec<AirDebugLocal>,
 }
 
 impl AirBody {
@@ -173,8 +408,17 @@ impl AirBody {
             float_consts: Vec::new(),
             extra_u32: Vec::new(),
             symbols: Vec::new(),
+            str_lits: Vec::new(),
             cfg_blocks,
+            debug_fn_line: 1,
+            debug_locals: Vec::new(),
         }
+    }
+
+    pub fn push_str_lit(&mut self, bytes: Vec<u8>, block: BlockId) -> InstId {
+        let idx = self.str_lits.len() as u32;
+        self.str_lits.push(bytes);
+        self.push_inst(AirOp::ConstStr, 0, prim::I64, idx, 0, block)
     }
 
     #[inline]

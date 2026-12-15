@@ -10,6 +10,17 @@ pub const NUM_NODES: i64 = 16384;
 pub const EDGES_PER_NODE: i64 = 8;
 pub const INF_DIST: i64 = 1000000000000;
 
+pub struct GraphNode {
+    node_id: i64,
+    first_edge: i64,
+}
+
+pub struct GraphEdge {
+    to_node: i64,
+    weight: i64,
+    next_edge: i64,
+}
+
 @specialize
 pub fn cmp_key_lt[T](let a: i64, let b: i64) -> i64 {
     if a < b { 1 } else { 0 }

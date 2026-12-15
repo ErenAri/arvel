@@ -1,7 +1,7 @@
 //! End-to-End ARVEL Native Compilation Pipeline (M1+M2 -> M3 Braun SSA & CanonIr -> M4 LLVM/TPDE & Linker).
 
 use arvel_abi::{CanonBlock, CanonFn, CanonInst, CanonModule, CanonOp, CanonTy, lower_air_to_canon};
-use arvel_air::lower_fn_body_to_air;
+use arvel_air::{LowerTypeEnv, lower_fn_body_to_air_with_env};
 use arvel_base::{FileId, NodeId};
 use arvel_link::{LinkProfile, LinkRequest, host_linker, measure_text_section_bytes};
 use arvel_llvm_bridge::{
@@ -58,6 +58,7 @@ fn lower_package_to_canon(
     pkg_name: &str,
     files: &[(FileId, String)],
     all_fn_arities: &FxHashMap<String, usize>,
+    type_env: &LowerTypeEnv,
 ) -> CanonModule {
     let mut functions: Vec<CanonFn> = Vec::new();
     let mut defined_names: FxHashSet<String> = FxHashSet::default();
@@ -75,8 +76,9 @@ fn lower_package_to_canon(
                 if !body_node.is_valid() {
                     continue;
                 }
-                let air = lower_fn_body_to_air(ast, src, &fname, sig_node, body_node);
-                let param_count = count_sig_params(ast, sig_node);
+                let air = lower_fn_body_to_air_with_env(ast, src, &fname, sig_node, body_node, type_env);
+                let sret_extra = usize::from(type_env.sret_fns.contains_key(&fname));
+                let param_count = count_sig_params(ast, sig_node) + sret_extra;
                 let params: Vec<(String, CanonTy)> = (0..param_count)
                     .map(|i| (format!("p{i}"), CanonTy::I64))
                     .collect();
@@ -201,12 +203,15 @@ pub fn run_build_pipeline(
     let mut first_impl: Option<(FileId, String, String)> = None; // (fid, pkg, text)
     let mut pkg_impl_files: BTreeMap<String, Vec<(FileId, String)>> = BTreeMap::new();
     let mut all_fn_arities: FxHashMap<String, usize> = FxHashMap::default();
+    let mut type_env = LowerTypeEnv::with_builtins();
 
     let first_impl_path: Option<String> = loaded
         .iter()
         .find(|(_, _, _, k, _)| *k == FileKind::Impl)
         .map(|(_, p, _, _, _)| p.to_string_lossy().into_owned());
     for (fid, p, pkg, kind, txt) in loaded {
+        let parsed = arvel_syntax::parse_file(fid, &txt);
+        type_env.ingest_ast(&parsed.ast, &txt);
         if kind == FileKind::Impl {
             if first_impl.is_none() {
                 first_impl = Some((fid, pkg.clone(), txt.clone()));
@@ -215,7 +220,6 @@ pub fn run_build_pipeline(
                 .entry(pkg.clone())
                 .or_default()
                 .push((fid, txt.clone()));
-            let parsed = arvel_syntax::parse_file(fid, &txt);
             for nid in top_level_items(&parsed.ast) {
                 if parsed.ast.tags[nid.index()] == NodeTag::FnDecl {
                     let fname = parsed
@@ -229,7 +233,6 @@ pub fn run_build_pipeline(
             }
         } else {
             // Also lower `@specialize` bodies declared in `.arvel.api` (`INV-09`)
-            let parsed = arvel_syntax::parse_file(fid, &txt);
             let mut has_spec_body = false;
             for nid in top_level_items(&parsed.ast) {
                 if parsed.ast.tags[nid.index()] == NodeTag::FnDecl {
@@ -301,13 +304,19 @@ pub fn run_build_pipeline(
     };
     let _ = &mut cg_cfg;
 
+    for (fname, _) in &type_env.sret_fns {
+        if let Some(arity) = all_fn_arities.get_mut(fname) {
+            *arity += 1;
+        }
+    }
+
     // Parallel per-package CGU lowering (AIR -> CanonIr -> Legalized LLVM IR -> Native .obj)
     let t_cg = Instant::now();
     let pkg_entries: Vec<(String, Vec<(FileId, String)>)> = pkg_impl_files.clone().into_iter().collect();
     let cg_results: Result<Vec<(String, PathBuf)>, String> = pkg_entries
         .par_iter()
         .map(|(pkg, files)| {
-            let cmod = lower_package_to_canon(pkg, files, &all_fn_arities);
+            let cmod = lower_package_to_canon(pkg, files, &all_fn_arities, &type_env);
             let res = compile_canon_module_to_obj(&cmod, &build_dir, &cg_cfg)?;
             Ok((pkg.clone(), res.obj_path))
         })
@@ -378,7 +387,7 @@ pub fn run_build_pipeline(
                     *txt = mutated.clone();
                 }
             }
-            let cmod = lower_package_to_canon(&edited_pkg, files, &all_fn_arities);
+            let cmod = lower_package_to_canon(&edited_pkg, files, &all_fn_arities, &type_env);
             let _ = compile_canon_module_to_obj(&cmod, &build_dir, &cg_cfg)?;
         }
         let inc_cg_ms = t_inc_cg.elapsed().as_secs_f64() * 1000.0;

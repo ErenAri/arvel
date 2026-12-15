@@ -85,15 +85,17 @@ fn run_dijkstra_frozen(let nodes: i64, let edges: i64, let node_handles: i64, le
             let uh = rt_buf_get(let node_handles, let u);
             let u_pin = rt_arena_pin(let ro_n, let uh);
             if u_pin >= 0 {
-                var eh: i64 = rt_arena_get_pinned(let ro_n, let u_pin, let 1);
+                let u_node: GraphNode = rt_arena_get_pinned_ptr(let ro_n, let u_pin);
+                var eh: i64 = u_node.first_edge;
                 while eh != 0 {
                     let e_pin = rt_arena_pin(let ro_e, let eh);
                     if e_pin < 0 {
                         break;
                     }
-                    let v = rt_arena_get_pinned(let ro_e, let e_pin, let 0);
-                    let w = rt_arena_get_pinned(let ro_e, let e_pin, let 1);
-                    let nxt = rt_arena_get_pinned(let ro_e, let e_pin, let 2);
+                    let e: GraphEdge = rt_arena_get_pinned_ptr(let ro_e, let e_pin);
+                    let v = e.to_node;
+                    let w = e.weight;
+                    let nxt = e.next_edge;
                     let nd = du + w;
                     if nd < rt_buf_get(let dists, let v) {
                         rt_buf_set(let dists, let v, let nd);
@@ -121,14 +123,15 @@ fn run_dijkstra_frozen(let nodes: i64, let edges: i64, let node_handles: i64, le
 }
 
 fn main() -> i64 {
-    let n: i64 = 16384;
-    let nodes = rt_arena_new(let 32, let n, let 10);
-    let edges = rt_arena_new(let 32, let n * 8, let 11);
+    let n: i64 = NUM_NODES;
+    let nodes = rt_arena_new(let 16, let n, let 10);
+    let edges = rt_arena_new(let 24, let n * EDGES_PER_NODE, let 11);
     let node_handles = rt_buf_zeros(let n);
 
     var i: i64 = 0;
     while i < n {
-        let h = rt_arena_insert4(let nodes, let i, let 0, let 0, let 0);
+        let gnode = GraphNode.{ node_id: i, first_edge: 0 };
+        let h = rt_arena_insert_ptr(let nodes, let gnode);
         rt_buf_set(let node_handles, let i, let h);
         i = i + 1;
     }
@@ -140,15 +143,17 @@ fn main() -> i64 {
         let uh = rt_buf_get(let node_handles, let i);
         var head_e: i64 = 0;
         var k: i64 = 0;
-        while k < 8 {
+        while k < EDGES_PER_NODE {
             rng = ((rng *% 6364136223846793005 +% 1442695040888963407) >> 1) & 281474976710655;
             let dst = if k == 0 { (i + 1) & (n - 1) } else { rng & (n - 1) };
             let w = (rng & 255) + 1;
-            let eh = rt_arena_insert4(let edges, let dst, let w, let head_e, let 0);
+            let gedge = GraphEdge.{ to_node: dst, weight: w, next_edge: head_e };
+            let eh = rt_arena_insert_ptr(let edges, let gedge);
             head_e = eh;
             k = k + 1;
         }
-        rt_arena_set(let nodes, let uh, let 1, let head_e);
+        let un: GraphNode = rt_arena_get_ptr(let nodes, let uh);
+        un.first_edge = head_e;
         i = i + 1;
     }
 

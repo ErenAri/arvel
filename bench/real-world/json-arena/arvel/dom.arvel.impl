@@ -109,7 +109,8 @@ fn parse_value(let dom: i64, let buf: i64, let len: i64, let state: i64) -> i64 
                 if first == 0 {
                     first = child;
                 } else {
-                    rt_arena_set(let dom, let last, let 3, let child);
+                    let ln: JsonNode = rt_arena_get_ptr(let dom, let last);
+                    ln.next_sibling = child;
                 }
                 last = child;
                 count = count + 1;
@@ -120,7 +121,8 @@ fn parse_value(let dom: i64, let buf: i64, let len: i64, let state: i64) -> i64 
                     rt_buf_set(let state, let 0, let p);
                 }
             }
-            rt_arena_insert4(let dom, let 4, let count, let first, let 0)
+            let arr_node = JsonNode.{ tag: TAG_ARRAY, payload: count, first_child: first, next_sibling: 0 };
+            rt_arena_insert_ptr(let dom, let arr_node)
         },
         123 => {
             // Object '{'
@@ -144,11 +146,13 @@ fn parse_value(let dom: i64, let buf: i64, let len: i64, let state: i64) -> i64 
                 rt_buf_set(let state, let 0, let p);
                 let val_h = parse_value(let dom, let buf, let len, let state);
                 // Attach key -> val pair in sibling chain
-                rt_arena_set(let dom, let key_h, let 2, let val_h);
+                let kn: JsonNode = rt_arena_get_ptr(let dom, let key_h);
+                kn.first_child = val_h;
                 if first == 0 {
                     first = key_h;
                 } else {
-                    rt_arena_set(let dom, let last, let 3, let key_h);
+                    let ln: JsonNode = rt_arena_get_ptr(let dom, let last);
+                    ln.next_sibling = key_h;
                 }
                 last = key_h;
                 count = count + 1;
@@ -159,7 +163,8 @@ fn parse_value(let dom: i64, let buf: i64, let len: i64, let state: i64) -> i64 
                     rt_buf_set(let state, let 0, let p);
                 }
             }
-            rt_arena_insert4(let dom, let 5, let count, let first, let 0)
+            let obj_node = JsonNode.{ tag: TAG_OBJ, payload: count, first_child: first, next_sibling: 0 };
+            rt_arena_insert_ptr(let dom, let obj_node)
         },
         34 => {
             // Escaped String '"'
@@ -181,7 +186,8 @@ fn parse_value(let dom: i64, let buf: i64, let len: i64, let state: i64) -> i64 
                 p = p + 1;
             }
             rt_buf_set(let state, let 0, let p);
-            rt_arena_insert4(let dom, let 3, let h, let 0, let 0)
+            let str_node = JsonNode.{ tag: TAG_STR, payload: h, first_child: 0, next_sibling: 0 };
+            rt_arena_insert_ptr(let dom, let str_node)
         },
         _ => {
             // Integer literal
@@ -196,7 +202,8 @@ fn parse_value(let dom: i64, let buf: i64, let len: i64, let state: i64) -> i64 
                 }
             }
             rt_buf_set(let state, let 0, let p);
-            rt_arena_insert4(let dom, let 2, let val, let 0, let 0)
+            let num_node = JsonNode.{ tag: TAG_NUM, payload: val, first_child: 0, next_sibling: 0 };
+            rt_arena_insert_ptr(let dom, let num_node)
         },
     }
 }
@@ -211,10 +218,11 @@ fn query_frozen_dom(let dom: i64, let root_h: i64) -> i64 {
             let h = rt_buf_pop(let stack);
             let ph = rt_arena_pin(let ro_dom, let h);
             if ph >= 0 {
-                let tag = rt_arena_get_pinned(let ro_dom, let ph, let 0);
-                let val = rt_arena_get_pinned(let ro_dom, let ph, let 1);
-                let child = rt_arena_get_pinned(let ro_dom, let ph, let 2);
-                let next = rt_arena_get_pinned(let ro_dom, let ph, let 3);
+                let node: JsonNode = rt_arena_get_pinned_ptr(let ro_dom, let ph);
+                let tag = node.tag;
+                let val = node.payload;
+                let child = node.first_child;
+                let next = node.next_sibling;
                 checksum = ((checksum *% 31 +% tag *% 7 +% val) ^ (checksum >> 5)) & 281474976710655;
                 if next != 0 {
                     rt_buf_push(let stack, let next);

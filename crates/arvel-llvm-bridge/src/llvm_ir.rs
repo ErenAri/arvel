@@ -61,7 +61,7 @@ pub fn emit_llvm_ir_with_debug(
     writeln!(ir, "declare i64 @rt_buf_new(i64)").unwrap();
     writeln!(ir, "declare i64 @rt_buf_zeros(i64)").unwrap();
     writeln!(ir, "declare i64 @rt_buf_drop(i64)").unwrap();
-    writeln!(ir, "declare i64 @rt_buf_push(i64, i64)").unwrap();
+    writeln!(ir, "declare void @arvel_buf_push(ptr, i64)").unwrap();
     writeln!(ir, "declare i64 @rt_fma_bits(i64, i64, i64)").unwrap();
     writeln!(ir, "declare i64 @rt_fadd_bits(i64, i64)").unwrap();
     writeln!(ir, "declare i64 @rt_fdiv_bits(i64, i64)").unwrap();
@@ -144,6 +144,27 @@ slow_path:
   call void @arvel_shared_drop_slow(ptr %p)
   ret i64 0
 done:
+  ret i64 0
+}
+
+define internal i64 @rt_buf_push(i64 %b, i64 %val) alwaysinline {
+entry:
+  %p = inttoptr i64 %b to ptr
+  %len_p = getelementptr inbounds i8, ptr %p, i64 8
+  %cap_p = getelementptr inbounds i8, ptr %p, i64 16
+  %len = load i64, ptr %len_p, align 8
+  %cap = load i64, ptr %cap_p, align 8
+  %has_room = icmp ult i64 %len, %cap
+  br i1 %has_room, label %fast, label %slow
+fast:
+  %data = load ptr, ptr %p, align 8
+  %ep = getelementptr inbounds i64, ptr %data, i64 %len
+  store i64 %val, ptr %ep, align 8
+  %nlen = add i64 %len, 1
+  store i64 %nlen, ptr %len_p, align 8
+  ret i64 0
+slow:
+  call void @arvel_buf_push(ptr %p, i64 %val)
   ret i64 0
 }
 
@@ -315,6 +336,59 @@ entry:
   ret i64 %res
 }
 
+define internal i64 @rt_arena_insert_ptr(i64 %a, i64 %elem) alwaysinline {
+entry:
+  %ap = inttoptr i64 %a to ptr
+  %ep = inttoptr i64 %elem to ptr
+  %h = call i64 @arvel_arena_insert(ptr %ap, ptr %ep)
+  ret i64 %h
+}
+
+define internal i64 @rt_arena_get_ptr(i64 %a, i64 %h) alwaysinline {
+entry:
+  %ap = inttoptr i64 %a to ptr
+  %idx64 = and i64 %h, 4294967295
+  %idx32 = trunc i64 %idx64 to i32
+  %hm64 = lshr i64 %h, 32
+  %hm32 = trunc i64 %hm64 to i32
+  %len_p = getelementptr inbounds i8, ptr %ap, i64 24
+  %len32 = load i32, ptr %len_p, align 4
+  %oob = icmp uge i32 %idx32, %len32
+  br i1 %oob, label %trap, label %chk_gen
+chk_gen:
+  %meta_p = getelementptr inbounds i8, ptr %ap, i64 8
+  %meta = load ptr, ptr %meta_p, align 8
+  %mp = getelementptr inbounds i32, ptr %meta, i64 %idx64
+  %cur_m = load i32, ptr %mp, align 4
+  %bad = icmp ne i32 %cur_m, %hm32
+  br i1 %bad, label %trap, label %ok
+trap:
+  call void @arvel_trap_arena_stale()
+  unreachable
+ok:
+  %vals = load ptr, ptr %ap, align 8
+  %esz_p = getelementptr inbounds i8, ptr %ap, i64 32
+  %esz32 = load i32, ptr %esz_p, align 4
+  %esz64 = zext i32 %esz32 to i64
+  %byte_off = mul i64 %idx64, %esz64
+  %slot_p = getelementptr inbounds i8, ptr %vals, i64 %byte_off
+  %res = ptrtoint ptr %slot_p to i64
+  ret i64 %res
+}
+
+define internal i64 @rt_arena_get_pinned_ptr(i64 %a, i64 %ph) alwaysinline {
+entry:
+  %ap = inttoptr i64 %a to ptr
+  %vals = load ptr, ptr %ap, align 8, !invariant.load !0
+  %esz_p = getelementptr inbounds i8, ptr %ap, i64 32
+  %esz32 = load i32, ptr %esz_p, align 4, !invariant.load !0
+  %esz64 = zext i32 %esz32 to i64
+  %byte_off = mul i64 %ph, %esz64
+  %slot_p = getelementptr inbounds i8, ptr %vals, i64 %byte_off
+  %res = ptrtoint ptr %slot_p to i64
+  ret i64 %res
+}
+
 !0 = !{}
 "#);
     writeln!(ir, "declare {{ i64, i1 }} @llvm.sadd.with.overflow.i64(i64, i64)").unwrap();
@@ -335,6 +409,37 @@ entry:
         writeln!(ir).unwrap();
     }
 
+    // Emit `.rodata` global string constants for `CanonOp::ConstStr`
+    let mut emitted_strs = std::collections::HashSet::new();
+    for f in &module.functions {
+        for b in &f.blocks {
+            for inst in &b.insts {
+                if let CanonOp::ConstStr { sym_name, bytes } = &inst.op
+                    && emitted_strs.insert(sym_name.clone())
+                {
+                    let mut esc = String::with_capacity(bytes.len() * 2 + 4);
+                    for &ch in bytes {
+                        if (0x20..=0x7e).contains(&ch) && ch != b'"' && ch != b'\\' {
+                            esc.push(ch as char);
+                        } else {
+                            write!(esc, "\\{:02X}", ch).unwrap();
+                        }
+                    }
+                    esc.push_str("\\00");
+                    let n = bytes.len() + 1;
+                    writeln!(
+                        ir,
+                        "@\"{sym_name}\" = private unnamed_addr constant [{n} x i8] c\"{esc}\", align 1"
+                    )
+                    .unwrap();
+                }
+            }
+        }
+    }
+    if !emitted_strs.is_empty() {
+        writeln!(ir).unwrap();
+    }
+
     let mut dbg_nodes = String::new();
     let mut next_md: u32 = 10;
     for (fi, f) in module.functions.iter().enumerate() {
@@ -342,19 +447,28 @@ entry:
             let sp = next_md;
             let loc = next_md + 1;
             next_md += 2;
-            let line = (fi as u32) * 10 + 1;
+            let min_line = f
+                .blocks
+                .iter()
+                .flat_map(|b| b.insts.iter())
+                .filter_map(|inst| match &inst.op {
+                    CanonOp::DbgDeclare { line, .. } if *line > 0 => Some(*line),
+                    _ => None,
+                })
+                .min()
+                .unwrap_or((fi as u32) * 10 + 1);
             writeln!(
                 dbg_nodes,
-                "!{sp} = distinct !DISubprogram(name: \"{}\", scope: !4, file: !4, line: {line}, type: !5, scopeLine: {line}, spFlags: DISPFlagDefinition, unit: !1)",
+                "!{sp} = distinct !DISubprogram(name: \"{}\", scope: !4, file: !4, line: {min_line}, type: !5, scopeLine: {min_line}, spFlags: DISPFlagDefinition, unit: !1)",
                 f.name
             )
             .unwrap();
-            writeln!(dbg_nodes, "!{loc} = !DILocation(line: {line}, column: 1, scope: !{sp})").unwrap();
+            writeln!(dbg_nodes, "!{loc} = !DILocation(line: {min_line}, column: 1, scope: !{sp})").unwrap();
             Some((sp, loc))
         } else {
             None
         };
-        emit_fn(&mut ir, f, sp_id);
+        emit_fn(&mut ir, f, sp_id, &mut dbg_nodes, &mut next_md);
         writeln!(ir).unwrap();
     }
 
@@ -386,7 +500,13 @@ fn llvm_ordering(o: AtomicOrdering) -> &'static str {
     }
 }
 
-fn emit_fn(ir: &mut String, f: &CanonFn, dbg_sp_loc: Option<(u32, u32)>) {
+fn emit_fn(
+    ir: &mut String,
+    f: &CanonFn,
+    dbg_sp_loc: Option<(u32, u32)>,
+    dbg_nodes: &mut String,
+    next_md: &mut u32,
+) {
     let params_str: Vec<String> = f
         .params
         .iter()
@@ -398,8 +518,9 @@ fn emit_fn(ir: &mut String, f: &CanonFn, dbg_sp_loc: Option<(u32, u32)>) {
         Some((sp, _)) => format!(" !dbg !{sp}"),
         None => String::new(),
     };
-    let loc_suffix = match dbg_sp_loc {
-        Some((_, loc)) => format!(", !dbg !{loc}"),
+    let mut cur_loc_id = dbg_sp_loc.map(|(_, loc)| loc);
+    let mut loc_suffix = match cur_loc_id {
+        Some(loc) => format!(", !dbg !{loc}"),
         None => String::new(),
     };
     writeln!(
@@ -420,18 +541,42 @@ fn emit_fn(ir: &mut String, f: &CanonFn, dbg_sp_loc: Option<(u32, u32)>) {
 
     // Map each ValId to its CanonTy for typed call/store/load emission
     let mut val_tys = std::collections::HashMap::new();
+    let mut dbg_slot_map = std::collections::HashMap::new();
+    let mut dbg_slot_count = 0u32;
     for b in &f.blocks {
         for inst in &b.insts {
             val_tys.insert(inst.id, inst.ty);
+            if dbg_sp_loc.is_some() && matches!(inst.op, CanonOp::DbgDeclare { .. }) {
+                dbg_slot_map.insert(inst.id, dbg_slot_count);
+                dbg_slot_count += 1;
+            }
         }
     }
 
     let mut body_buf = String::with_capacity(1024);
     let mut final_labels: std::collections::HashMap<u32, String> = std::collections::HashMap::new();
 
-    for b in &f.blocks {
+    for (bi, b) in f.blocks.iter().enumerate() {
         let mut cur_label = format!("bb{}", b.id);
         writeln!(body_buf, "{cur_label}:").unwrap();
+        if bi == 0 {
+            if dbg_slot_count > 0 {
+                for s in 0..dbg_slot_count {
+                    writeln!(body_buf, "  %dbg_{s} = alloca i64, align 8").unwrap();
+                }
+            }
+            // Hoist all `Alloca` instructions into the entry block so loops never grow the stack
+            // and LLVM SROA/mem2reg can promote stack aggregates into registers!
+            for ab in &f.blocks {
+                for ainst in &ab.insts {
+                    if let CanonOp::Alloca { size_bytes, align_bytes } = &ainst.op {
+                        let sz = (*size_bytes).max(1);
+                        let al = (*align_bytes).max(1);
+                        writeln!(body_buf, "  %v{} = alloca [{sz} x i8], align {al}", ainst.id).unwrap();
+                    }
+                }
+            }
+        }
         for inst in &b.insts {
             let v = inst.id;
             let ty = inst.ty.llvm_name();
@@ -552,10 +697,8 @@ fn emit_fn(ir: &mut String, f: &CanonFn, dbg_sp_loc: Option<(u32, u32)>) {
                     };
                     writeln!(body_buf, "  %v{v} = fcmp {p} double %v{lhs}, %v{rhs}").unwrap();
                 }
-                CanonOp::Alloca { size_bytes, align_bytes } => {
-                    let sz = (*size_bytes).max(1);
-                    let al = (*align_bytes).max(1);
-                    writeln!(body_buf, "  %v{v} = alloca [{sz} x i8], align {al}").unwrap();
+                CanonOp::Alloca { .. } => {
+                    // Already hoisted to entry block `bb0` for zero stack growth & full SROA/mem2reg
                 }
                 CanonOp::Load { ptr } => {
                     writeln!(body_buf, "  %v{v} = load {ty}, ptr %v{ptr}, align {}", inst.ty.align_bytes()).unwrap();
@@ -569,6 +712,61 @@ fn emit_fn(ir: &mut String, f: &CanonFn, dbg_sp_loc: Option<(u32, u32)>) {
                 }
                 CanonOp::FreezeZeroInit { .. } => {
                     writeln!(body_buf, "  %v{v} = add i64 0, 0").unwrap();
+                }
+                CanonOp::PtrToInt { ptr } => {
+                    writeln!(body_buf, "  %v{v} = ptrtoint ptr %v{ptr} to i64").unwrap();
+                }
+                CanonOp::IntToPtr { val } => {
+                    writeln!(body_buf, "  %v{v} = inttoptr i64 %v{val} to ptr").unwrap();
+                }
+                CanonOp::ConstStr { sym_name, .. } => {
+                    writeln!(body_buf, "  %v{v} = ptrtoint ptr @\"{sym_name}\" to i64").unwrap();
+                }
+                CanonOp::DbgDeclare { name, line, param_idx, val } => {
+                    if let (Some((sp, _)), Some(&slot)) = (dbg_sp_loc, dbg_slot_map.get(&v)) {
+                        let lv_md = *next_md;
+                        let loc_md = *next_md + 1;
+                        let next_loc_md = *next_md + 2;
+                        *next_md += 3;
+                        let esc_name = name.replace('"', "\\\"");
+                        let arg_clause = if *param_idx > 0 {
+                            format!(", arg: {param_idx}")
+                        } else {
+                            String::new()
+                        };
+                        writeln!(
+                            dbg_nodes,
+                            "!{lv_md} = !DILocalVariable(name: \"{esc_name}\"{arg_clause}, scope: !{sp}, file: !4, line: {line}, type: !7)"
+                        )
+                        .unwrap();
+                        writeln!(
+                            dbg_nodes,
+                            "!{loc_md} = !DILocation(line: {line}, column: 1, scope: !{sp})"
+                        )
+                        .unwrap();
+                        writeln!(
+                            dbg_nodes,
+                            "!{next_loc_md} = !DILocation(line: {}, column: 1, scope: !{sp})",
+                            line + 1
+                        )
+                        .unwrap();
+                        writeln!(
+                            body_buf,
+                            "  #dbg_declare(ptr %dbg_{slot}, !{lv_md}, !DIExpression(), !{loc_md})"
+                        )
+                        .unwrap();
+                        let vty = val_tys.get(val).copied().unwrap_or(CanonTy::I64);
+                        if vty == CanonTy::I64 {
+                            writeln!(
+                                body_buf,
+                                "  store i64 %v{val}, ptr %dbg_{slot}, align 8, !dbg !{loc_md}"
+                            )
+                            .unwrap();
+                        }
+                        cur_loc_id = Some(next_loc_md);
+                        loc_suffix = format!(", !dbg !{next_loc_md}");
+                    }
+                    let _ = cur_loc_id;
                 }
                 CanonOp::AtomicLoad { ptr, ordering } => {
                     writeln!(body_buf, "  %v{v} = load atomic {ty}, ptr %v{ptr} {}, align {}", llvm_ordering(*ordering), inst.ty.align_bytes()).unwrap();

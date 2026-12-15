@@ -14,6 +14,13 @@ pub const TAG_STR: i64 = 3;
 pub const TAG_ARRAY: i64 = 4;
 pub const TAG_OBJ: i64 = 5;
 
+pub struct JsonNode {
+    tag: i64,
+    payload: i64,
+    first_child: i64,
+    next_sibling: i64,
+}
+
 pub fn build_json_payload(let records: i64) -> i64;
 pub fn skip_ws(let buf: i64, let len: i64, let pos: i64) -> i64;
 pub fn parse_value(let dom: i64, let buf: i64, let len: i64, let state: i64) -> i64;
