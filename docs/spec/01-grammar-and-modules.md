@@ -1,6 +1,6 @@
 # Specification 01: Grammar, Lexical Structure, and Module System
 
-> **Status:** V0 Specification (`GATE-1`)
+> **Status:** V0 Specification (`GATE-1` — Revision 1)
 > **Invariant Compliance:** Implements `INV-04`, `INV-05`, `INV-06`, `INV-07`, `INV-08`, `INV-09` (cross-module `.arvel.api` `@specialize` rule), `INV-14`, `INV-15`; interoperates with `INV-01`, `INV-02`, `INV-03`, `INV-10`, `INV-13`.
 > **Prohibition Audit:** Zero violations of `P-01`–`P-15` (specifically enforces `P-05`, `P-06`, `P-07`, `P-08`, `P-09`, `P-10`).
 
@@ -58,37 +58,43 @@ Arvel satisfies both formal requirements of `flap` separability:
    - **Zero lexer-to-sema feedback:** No token class depends on symbol-table entries or parser state.
 
 2. **Syntactic Separability (Strict LL(1) / 1-Token Lookahead):**
-   - Every alternation in Section 2 has pairwise-disjoint `FIRST` sets, and every optional (`?` / `*`) construct satisfies $\text{FIRST}(\alpha) \cap \text{FOLLOW}(A) = \emptyset$.
+   - Every alternation in Section 2 has pairwise-disjoint `FIRST` sets, and every nullable (`ε` / `?`) production satisfies `FIRST(α) ∩ FOLLOW(A) = ∅`.
+   - All trailing-comma lists use the right-factored `SepList(X)` / `SepTail(X)` scheme (zero `FIRST("," X) ∩ FIRST(","?)` conflict).
    - No left recursion exists; binary expression precedence uses iterative precedence climbing (isomorphic to right-factored LL(1)).
 
-### 1.4 Formal `FIRST` / `FOLLOW` LL(1) Disambiguation Proof (`[T]` Generics vs. Indexing vs. Arrays/Slices)
+### 1.4 Formal `FIRST` / `FOLLOW` LL(1) Disambiguation Proof
 
-The most subtle ambiguity in `[T]`-generic languages is distinguishing generic type arguments (`foo[i32](x)`), indexing (`arr[i]`), fixed-size array types (`[i32; 4]`), slice types (`Slice[i32]`), and array literals (`[1, 2, 3]`) using **strictly 1-token lookahead** with **zero backtracking** and **zero symbol-table lookup**.
+The table below formally proves 1-token lookahead determinism (zero backtracking, zero symbol-table feedback) across every potential conflict point in the grammar:
 
-Arvel resolves this structurally by **syntactically separating `[` (indexing/array) from `::[` (expression-position generic instantiation)**:
-
-| Nonterminal / Position | Production Alternatives | `FIRST` Set (1 Token) | Disambiguation Guarantee |
+| Nonterminal / Position | Production Alternatives | `FIRST` / `FOLLOW` Sets (1 Token) | LL(1) & `flap` Proof |
 |---|---|---|---|
-| `Type` | `TypePath` (`Vec[i32]`, `Slice[T]`, `Arena[T]`) | `{ IDENT, Self }` | In `Type`, `[` after `TypePath` is unconditionally `GenericArgs`; indexing cannot appear in `Type`. |
-| `Type` | `"[" Type ";" ConstExpr "]"` (fixed-size array) | `{ "[" }` | Disjoint from `IDENT`/`Self`, `(`, `fn`, `*`. |
-| `Type` | `"(" TypeTupleTail? ")"` \| `"fn" ...` \| `"*" ...` | `{ "(" }`, `{ "fn" }`, `{ "*" }` | All 5 `Type` alternatives are pairwise disjoint. |
-| `PrimaryExpr` | `"[" ArrayElemList? "]"` (array literal) | `{ "[" }` | Starts a primary expression; disjoint from `IDENT`, `self`, `(`, `{`, literals, keywords. |
-| `PostfixOp` (after `PrimaryExpr`) | `"[" Expr "]"` (indexing / `arena[h]`) | `{ "[" }` | **Unconditionally indexing.** `arr[i]` NEVER parses as generic args; zero symbol-table check! |
-| `PostfixOp` (after `PrimaryExpr`) | `"::" PostfixColonTail` | `{ "::" }` | Consumes `::`, then dispatches on 1-token lookahead in `PostfixColonTail`: |
-| `PostfixColonTail` | `"[" TypeList? "]"` (explicit generic args) vs `IDENT` (path seg) | `{ "[" }` vs `{ IDENT }` | **`foo::[i32](x)`** is unconditionally generic instantiation; **`Option::Some`** is path segment. Pairwise disjoint! |
-| `PostfixOp` (after `PrimaryExpr`) | `"." PostfixDotTail` | `{ "." }` | Consumes `.`, then dispatches on 1-token lookahead in `PostfixDotTail`: |
-| `PostfixDotTail` | `IDENT` (field/method) vs `INT_LIT` (tuple) vs `"{"` (struct lit) | `{ IDENT }`, `{ INT_LIT }`, `{ "{" }` | **`Point.{ x: 1 }`** never collides with `if cond { ... }` because bare `{` $\notin \text{FIRST}(\text{PostfixOp})$. |
-| `BlockItem` | `LocalDecl` \| `Return` \| `Break` \| `Continue` \| `Yield` \| `While` \| `For` \| `Loop` \| `ExprOrAssignOrTail` | `{ let, var }`, `{ return }`, `{ break }`, `{ continue }`, `{ yield }`, `{ while }`, `{ for }`, `{ loop }`, `FIRST(Expr)` | None of the 9 statement keywords appear in `FIRST(Expr)`. Inside `ExprOrAssignOrTail`, after `Expr`, lookahead is `AssignOp` vs `";"` vs `"}"` — pairwise disjoint! |
-| `ImportTail` | `"::" ImportSeg` \| `"as" IDENT` \| `ε` | `{ "::" }`, `{ "as" }`; `FOLLOW = { ";" }` | Left-factored: consumes `::` first, then `ImportSeg` dispatches on `"{"` vs `IDENT` (1-token lookahead). |
+| `SepTail(X)` (all comma lists) | `"," (X SepTail(X))?` \| `ε` | `FIRST(alt1) = { "," }`; `FOLLOW(SepTail) = { ")", "]", "}" }` (or `where`/`{` for `WhereClause`). Inside `(X SepTail(X))?`: `FIRST(X) ∩ FOLLOW(SepTail) = ∅`. | Consumes `","` first, then dispatches on 1 token between `FIRST(X)` (another element) and closing delimiter (trailing comma). Strictly LL(1) and `flap`-separable. |
+| `Type` | `TypePath` \| `"[" Type ";" ConstExpr "]"` \| `"(" ...` \| `"fn" ...` \| `"*" ...` | `{ IDENT, Self }`, `{ "[" }`, `{ "(" }`, `{ "fn" }`, `{ "*" }` | Pairwise disjoint. In `Type`, `[` after `TypePath` (`Vec[i32]`, `Slice[T]`, `Arena[T]`) is unconditionally `GenericArgs`; indexing cannot appear in `Type`. |
+| `PrimaryNoBlock` | `"[" ArrayElemList? "]"` (array literal) vs literals/idents/etc. | `{ "[" }` vs `{ INT_LIT, ..., IDENT, self, "(", sizeof, alignof, fn }` | Disjoint from all other `PrimaryNoBlock` and `BlockExpr` starts. |
+| `PostfixOp` (after `Primary`) | `"[" Expr "]"` (indexing / `arena[h]`) vs `"::" PostfixColonTail` | `{ "[" }` vs `{ "::" }` (and `{ "(", "?", "." }`) | **Unconditionally indexing** on `[` (`arr[i]`). Zero symbol-table lookup! |
+| `PostfixColonTail` | `"[" SepList(Type)? "]"` (generic args) vs `IDENT` (path seg) | `{ "[" }` vs `{ IDENT }` | **`foo::[i32](x)`** is unconditionally generic instantiation; **`Option::Some`** is path segment. Pairwise disjoint. |
+| `PostfixDotTail` | `IDENT` (field/method) vs `INT_LIT` (tuple) vs `"{"` (struct lit) | `{ IDENT }`, `{ INT_LIT }`, `{ "{" }` | **`Point.{ x: 1 }`** never collides with `if cond { ... }` because bare `{` is NOT in `FIRST(PostfixOp)`. |
+| `BlockItem` | Stmt keywords \| `BlockExpr ";"?` \| `ExprWithoutBlock ...` | Keywords: `{ let, var, return, break, continue, yield, while, for, loop }`; `FIRST(BlockExpr) = { "{", "if", "match", "freeze", "unsafe", "task" }`; `FIRST(ExprWithoutBlock)` = all other expression starters. | All 3 classes are **100% pairwise disjoint**. `BlockExpr` terminates at `}` (optional `;`) with **zero** cross-statement `PostfixOp` continuation, so a subsequent `(x)` or `[i]` statement is never absorbed! |
+| `ExprWithoutBlock` tail in `BlockItem` | `AssignOp Expr ";"` \| `";"` \| `ε` (when peeking `"}"`) | `{ "=", "+=", ... }`, `{ ";" }`, `FOLLOW = { "}" }` | Pairwise disjoint 1-token dispatch between assignment, expr-stmt, and block tail value. |
+| `ImportTail` | `"::" ImportSeg` \| `"as" IDENT` \| `ε` | `{ "::" }`, `{ "as" }`; `FOLLOW = { ";" }` | Consumes `"::"` first, then `ImportSeg` dispatches on `"{"` vs `IDENT` (1-token lookahead). |
 | `FnApiDecl` | `FnSig (";" \| Block)` | After `FnSig`: `{ ";" }` vs `{ "{" }` | 1-token lookahead; semantic check restricts `Block` in `.arvel.api` strictly to `@specialize` generic kernels (`E-MOD-002`). |
 
-**Corollary (Zero Backtracking, Linear Parallel Parse):** Because every nonterminal in Section 2 has disjoint 1-token `FIRST` sets (and disjoint `FOLLOW` sets on nullable productions), a single fused lexer+recursive-descent parser processes every `.arvel.api` and `.arvel.impl` file in $O(\text{bytes})$ time with zero lookahead > 1, zero backtracking, and zero cross-file synchronization.
+**Corollary (Zero Backtracking, Linear Parallel Parse):** Every production in Section 2 has disjoint 1-token `FIRST`/`FOLLOW` sets, allowing a fused lexer+recursive-descent parser to process every `.arvel.api` and `.arvel.impl` file in `O(bytes)` time with zero backtracking and full file-level parallelism.
 
 ---
 
 ## 2. Complete V0 Concrete Grammar (EBNF)
 
-Conventions: `"tok"` = terminal, `A?` = optional, `A*` = zero or more, `A+` = one or more, `(A | B)` = alternation.
+Conventions: `"tok"` = terminal, `A?` = optional, `A*` = zero or more, `ε` = empty.
+
+### 2.0 Canonical Right-Factored List Combinator (Strict LL(1))
+All comma-separated lists with optional trailing commas expand via:
+```ebnf
+SepList(X)      ::= X SepTail(X)
+SepTail(X)      ::= "," (X SepTail(X))?
+                  | ε
+```
+*(In every instantiation `SepList(X)` below, `FIRST(X)` is disjoint from the closing delimiter in `FOLLOW(SepList(X))`.)*
 
 ### 2.1 Compilation Units & Static Top-of-File Imports
 
@@ -104,7 +110,7 @@ ImportDecl      ::= "import" IDENT ImportTail ";"
 ImportTail      ::= "::" ImportSeg
                   | "as" IDENT
                   | ε
-ImportSeg       ::= "{" ImportItem ("," ImportItem)* ","? "}"
+ImportSeg       ::= "{" SepList(ImportItem)? "}"
                   | IDENT ImportTail
 ImportItem      ::= IDENT ("as" IDENT)?
 ```
@@ -113,8 +119,7 @@ ImportItem      ::= IDENT ("as" IDENT)?
 ### 2.2 Attributes & Visibility
 
 ```ebnf
-Attr            ::= "@" IDENT ("(" AttrArgList? ")")?
-AttrArgList     ::= AttrArg ("," AttrArg)* ","?
+Attr            ::= "@" IDENT ("(" SepList(AttrArg)? ")")?
 AttrArg         ::= ConstExpr ("=" ConstExpr)?  (* semantic check: LHS of '=' must be IDENT *)
 
 Vis             ::= "pub" | "pkg" | "priv"
@@ -149,21 +154,19 @@ ImplDecl        ::= StructDecl          (* priv helper struct only *)
 ### 2.4 Data Types, Interfaces, and Signatures
 
 ```ebnf
-GenericParams   ::= "[" GenericParam ("," GenericParam)* ","? "]"
+GenericParams   ::= "[" SepList(GenericParam) "]"
 GenericParam    ::= IDENT (":" BoundList)?
 BoundList       ::= TypePath ("+" TypePath)*
-WhereClause     ::= "where" WherePred ("," WherePred)* ","?
+WhereClause     ::= "where" SepList(WherePred)
 WherePred       ::= IDENT ":" BoundList
 
-StructDecl      ::= "struct" IDENT GenericParams? WhereClause? "{" StructFieldList? "}"
-StructFieldList ::= StructField ("," StructField)* ","?
+StructDecl      ::= "struct" IDENT GenericParams? WhereClause? "{" SepList(StructField)? "}"
 StructField     ::= Vis? IDENT ":" Type
 
-EnumDecl        ::= "enum" IDENT GenericParams? WhereClause? "{" EnumVariantList? "}"
-EnumVariantList ::= EnumVariant ("," EnumVariant)* ","?
+EnumDecl        ::= "enum" IDENT GenericParams? WhereClause? "{" SepList(EnumVariant)? "}"
 EnumVariant     ::= IDENT VariantPayload? ("=" ConstExpr)?
-VariantPayload  ::= "(" TypeList? ")"
-                  | "{" StructFieldList? "}"
+VariantPayload  ::= "(" SepList(Type)? ")"
+                  | "{" SepList(StructField)? "}"
 
 InterfaceDecl   ::= "interface" IDENT GenericParams? (":" BoundList)? WhereClause?
                     "{" InterfaceMember* "}"
@@ -182,10 +185,9 @@ FnApiDecl       ::= FnSig (";" | Block) (* Block allowed ONLY on @specialize gen
 FnDefDecl       ::= FnSig Block
 
 FnSig           ::= FnQualifiers "fn" IDENT GenericParams?
-                    "(" ParamList? ")" ReturnSpec? WhereClause?
+                    "(" SepList(Param)? ")" ReturnSpec? WhereClause?
 FnQualifiers    ::= "unsafe"? "yield"?
 
-ParamList       ::= Param ("," Param)* ","?
 Param           ::= ParamMode? (IDENT | "self") ":" Type
 ParamMode       ::= "let" | "inout" | "sink"
 
@@ -202,27 +204,23 @@ ImplBlockDecl   ::= "impl" GenericParams? TypePath ("for" Type)? WhereClause?
 ImplBlockMember ::= Attr* FnDefDecl
                   | "type" IDENT "=" Type ";"
 ```
-*(Inherent methods `impl Type { ... }` and interface impls `impl Interface for Type { ... }` are left-factored on `"for" Type` after `TypePath` — strictly LL(1).)*
 
 ### 2.6 Type Grammar
 
 ```ebnf
 Type            ::= TypePath
-                  | "(" TypeTupleTail? ")"
+                  | "(" SepList(Type)? ")"
                   | "[" Type ";" ConstExpr "]"      (* fixed-size array *)
-                  | "fn" "(" ParamTypeList? ")" ("->" Type)?
+                  | "fn" "(" SepList(ParamType)? ")" ("->" Type)?
                   | "*" ("const" | "var") Type      (* raw pointer; deref requires unsafe *)
 
 TypePath        ::= (IDENT | "Self") ("::" IDENT)* GenericArgs?
-GenericArgs     ::= "[" TypeList? "]"
-TypeList        ::= Type ("," Type)* ","?
-
-TypeTupleTail   ::= Type ("," Type)* ","?
-ParamTypeList   ::= (ParamMode? Type) ("," ParamMode? Type)* ","?
+GenericArgs     ::= "[" SepList(Type)? "]"
+ParamType       ::= ParamMode? Type
 ```
 *(First-class arena, slice, option/result, and shared types use standard `TypePath` syntax: `Arena[Node]`, `Handle[Node]`, `Slice[T]`, `Result[T, E]`, `Option[T]`, `Shared[State]`.)*
 
-### 2.7 Statements & Blocks
+### 2.7 Statements & Blocks (Separated `BlockExpr` vs. `ExprWithoutBlock`)
 
 ```ebnf
 Block           ::= "{" BlockItem* "}"
@@ -235,7 +233,12 @@ BlockItem       ::= LocalDeclStmt
                   | WhileStmt
                   | ForStmt
                   | LoopStmt
-                  | ExprOrAssignOrTail
+                  | BlockExpr ";"?                  (* no cross-stmt PostfixOp; optional ';' *)
+                  | ExprWithoutBlock ExprStmtTail
+
+ExprStmtTail    ::= AssignOp Expr ";"
+                  | ";"
+                  | ε                               (* peek '}' => block tail value *)
 
 LocalDeclStmt   ::= ("let" | "var") Pattern (":" Type)? "=" Expr ";"
 ReturnStmt      ::= "return" Expr? ";"
@@ -247,16 +250,16 @@ WhileStmt       ::= "while" Expr Block
 ForStmt         ::= "for" Pattern "in" Expr Block
 LoopStmt        ::= "loop" Block
 
-ExprOrAssignOrTail ::= Expr ( AssignOp Expr ";" | ";" | (* peek '}' => tail expr *) )
-
 AssignOp        ::= "=" | "+=" | "-=" | "*=" | "/=" | "%="
                   | "&=" | "|=" | "^=" | "<<=" | ">>="
 ```
+*(If a `BlockExpr` is the final item before `}` with no `;`, it evaluates as the block's tail expression. If followed by another statement, no `;` is required and `PostfixOp` cannot attach across the closing `}`.)*
 
 ### 2.8 Expressions (Precedence-Climbing / LL(1))
 
 ```ebnf
-Expr            ::= OrExpr
+Expr            ::= OrExpr              (* uses PrimaryExpr = PrimaryNoBlock | BlockExpr *)
+ExprWithoutBlock::= OrExprNoBlock       (* identical precedence ladder, using PrimaryNoBlock *)
 
 OrExpr          ::= AndExpr   ( "||" AndExpr )*
 AndExpr         ::= CmpExpr   ( "&&" CmpExpr )*
@@ -275,7 +278,7 @@ UnaryExpr       ::= ("-" | "!" | "~") UnaryExpr
                   | PostfixExpr
 
 PostfixExpr     ::= PrimaryExpr PostfixOp*
-PostfixOp       ::= "(" CallArgList? ")"                    (* call *)
+PostfixOp       ::= "(" SepList(CallArg)? ")"               (* call *)
                   | "[" Expr "]"                            (* index / arena[handle] *)
                   | "?"                                     (* Result/Option propagation *)
                   | "." PostfixDotTail
@@ -283,50 +286,52 @@ PostfixOp       ::= "(" CallArgList? ")"                    (* call *)
 
 PostfixDotTail  ::= IDENT                                   (* field / method *)
                   | INT_LIT                                 (* tuple element *)
-                  | "{" FieldInitList? "}"                  (* struct literal *)
+                  | "{" SepList(FieldInit)? "}"             (* struct literal *)
 
 PostfixColonTail::= IDENT                                   (* path / variant / assoc item *)
-                  | "[" TypeList? "]"                       (* explicit generic args *)
+                  | "[" SepList(Type)? "]"                  (* explicit generic args *)
 
-CallArgList     ::= CallArg ("," CallArg)* ","?
 CallArg         ::= "let" Expr
                   | "inout" Expr
                   | "sink" Expr
                   | Expr
 
-FieldInitList   ::= FieldInit ("," FieldInit)* ","?
 FieldInit       ::= IDENT ":" Expr
 ```
+*(In `ExprWithoutBlock`, `UnaryExprNoBlock` starts with `("-" | "!" | "~")` or `PostfixExprNoBlock ::= PrimaryNoBlock PostfixOp*`; binary RHS operands use full `Expr` so `x = if c { 1 } else { 2 };` and `a + if c { 1 } else { 2 }` parse cleanly.)*
 
-### 2.9 Primary Expressions, Control Flow, `freeze`, `unsafe`, `task.scope`
+### 2.9 Primary Expressions, `BlockExpr`, `freeze`, `unsafe`, `task.scope`
 
 ```ebnf
-PrimaryExpr     ::= INT_LIT | FLOAT_LIT | CHAR_LIT | STRING_LIT | BOOL_LIT
+PrimaryExpr     ::= PrimaryNoBlock | BlockExpr
+
+PrimaryNoBlock  ::= INT_LIT | FLOAT_LIT | CHAR_LIT | STRING_LIT | BOOL_LIT
                   | IDENT
                   | "self"
                   | "(" ParenTail? ")"
                   | "[" ArrayElemList? "]"
-                  | Block
+                  | SizeofExpr
+                  | AlignofExpr
+                  | ClosureExpr
+
+BlockExpr       ::= Block
                   | IfExpr
                   | MatchExpr
                   | FreezeExpr
                   | UnsafeExpr
                   | TaskScopeExpr
-                  | SizeofExpr
-                  | AlignofExpr
-                  | ClosureExpr
 
-ParenTail       ::= Expr ("," (Expr ("," Expr)* ","?)?)?
-ArrayElemList   ::= Expr (";" ConstExpr | ("," Expr)* ","?)
+ParenTail       ::= Expr ("," (SepList(Expr))?)?
+ArrayElemList   ::= Expr (";" ConstExpr | SepTail(Expr))
 
 IfExpr          ::= "if" Expr Block ("else" (IfExpr | Block))?
 
-MatchExpr       ::= "match" Expr "{" MatchArmList? "}"
-MatchArmList    ::= MatchArm ("," MatchArm)* ","?
+MatchExpr       ::= "match" Expr "{" SepList(MatchArm)? "}"
 MatchArm        ::= Pattern ("if" Expr)? "=>" Expr
 
-FreezeExpr      ::= "freeze" "(" FreezeBind ("," FreezeBind)* ","? ")" Block
-FreezeBind      ::= IDENT ("as" IDENT)?
+FreezeExpr      ::= "freeze" "(" SepList(FreezeBind) ")" Block
+FreezeBind      ::= PlacePath ("as" IDENT)?
+PlacePath       ::= ("self" | IDENT) ("." IDENT)*           (* "as IDENT" mandatory if '.' present *)
 
 UnsafeExpr      ::= "unsafe" Block
 
@@ -335,7 +340,7 @@ TaskScopeExpr   ::= "task" "." "scope" "(" IDENT ")" Block  (* parsed in V0; run
 SizeofExpr      ::= "sizeof" "[" Type "]"
 AlignofExpr     ::= "alignof" "[" Type "]"
 
-ClosureExpr     ::= "fn" "(" ParamList? ")" ReturnSpec? Block
+ClosureExpr     ::= "fn" "(" SepList(Param)? ")" ReturnSpec? Block
 ```
 
 ### 2.10 Patterns
@@ -343,17 +348,15 @@ ClosureExpr     ::= "fn" "(" ParamList? ")" ReturnSpec? Block
 ```ebnf
 Pattern         ::= "_"
                   | INT_LIT | FLOAT_LIT | CHAR_LIT | STRING_LIT | BOOL_LIT
-                  | "(" PatternList? ")"
+                  | "(" SepList(Pattern)? ")"
                   | IDENT PatternIdentTail?
 
 PatternIdentTail::= "::" IDENT ("::" IDENT)* PatternPayload?
                   | PatternPayload
 
-PatternPayload  ::= "(" PatternList? ")"
-                  | "." "{" FieldPatList? "}"
+PatternPayload  ::= "(" SepList(Pattern)? ")"
+                  | "." "{" SepList(FieldPat)? "}"
 
-PatternList     ::= Pattern ("," Pattern)* ","?
-FieldPatList    ::= FieldPat ("," FieldPat)* ","?
 FieldPat        ::= IDENT (":" Pattern)?
 ```
 
@@ -375,14 +378,14 @@ ConstUnary      ::= ("-" | "!" | "~") ConstUnary
                   | ConstPrimary
 
 ConstPrimary    ::= INT_LIT | FLOAT_LIT | CHAR_LIT | STRING_LIT | BOOL_LIT
-                  | IDENT ("::" IDENT)* ("." "{" ConstFieldInitList? "}")?
-                  | "(" ConstExpr ("," ConstExpr)* ","? ")"
-                  | "[" ConstExpr (";" ConstExpr | ("," ConstExpr)* ","?) "]"
+                  | IDENT ("::" IDENT)* ("." "{" SepList(ConstFieldInit)? "}")?
+                  | "(" SepList(ConstExpr)? ")"
+                  | "[" (ConstExpr (";" ConstExpr | SepTail(ConstExpr)))? "]"
                   | "sizeof" "[" Type "]"
                   | "alignof" "[" Type "]"
                   | "if" ConstExpr "{" ConstExpr "}" "else" "{" ConstExpr "}"
 
-ConstFieldInitList ::= IDENT ":" ConstExpr ("," IDENT ":" ConstExpr)* ","?
+ConstFieldInit  ::= IDENT ":" ConstExpr
 ```
 *(Function calls `(...)` are syntactically absent from `ConstPrimary`, enforcing `INV-06` at parse time.)*
 
@@ -395,39 +398,55 @@ Every logical module `pkg::a::b` consists of:
 - **Exactly one** interface file: `a/b.arvel.api` starting with `api module pkg::a::b;`.
 - **Zero or more** implementation files: `a/b.arvel.impl` (or `a/b_*.arvel.impl`) starting with `impl module pkg::a::b;`.
 
-**Implicit `.arvel.impl` -> `.arvel.api` Binding:**
-An `.arvel.impl` file declaring `impl module pkg::a::b;` automatically binds to its owning `a/b.arvel.api` without an explicit `import`. All symbols (including `priv` struct fields) declared in `a/b.arvel.api` are in scope inside `a/b.arvel.impl`. Importing any `.arvel.impl` file—directly or via a private symbol—is a hard compile error (`E-MOD-001`).
+**Implicit `.arvel.impl` -> `.arvel.api` Binding & Matching Rules:**
+- An `.arvel.impl` file declaring `impl module pkg::a::b;` automatically binds to its owning `a/b.arvel.api` without an explicit `import`. All symbols (including `priv` struct fields) declared in `a/b.arvel.api` are in scope inside `a/b.arvel.impl`.
+- **Un-prefixed `.arvel.impl` items (`E-MOD-007`):** Any top-level `fn` or `impl` in `.arvel.impl` **without** the `priv` prefix MUST match a corresponding declaration in its owning `.arvel.api` (otherwise hard error `E-MOD-007`). File-local helper functions, types, and constants in `.arvel.impl` MUST be prefixed with `priv`.
+- **Cross-`.arvel.impl` import ban (`E-MOD-001`):** Importing any `.arvel.impl` file or private `.arvel.impl` symbol is a hard compile error (`E-MOD-001`).
+- **`.arvel.api` `@specialize` visibility firewall (`E-MOD-006`):** An opt-in `@specialize` generic body declared in `.arvel.api` **MUST NOT** reference any `priv` declaration from `.arvel.impl` (error `E-MOD-006`). It may reference only symbols declared in `.arvel.api` files; for cross-package `pub @specialize` kernels, it may reference only `pub` items or same-module `.arvel.api` struct fields.
 
 | Construct | `.arvel.api` File | `.arvel.impl` File |
 |---|---|---|
 | `import` of another module's `.arvel.api` | Allowed | Allowed |
 | `import` of any `.arvel.impl` file | **FORBIDDEN** (`E-MOD-001`) | **FORBIDDEN** (`E-MOD-001`) |
 | `pub` / `pkg` `struct`, `enum`, `interface`, `type`, `const` | Allowed | **FORBIDDEN** (`E-MOD-004`) |
-| `priv` `struct` fields (for `Layout` calculation) | Allowed (inaccessible by name outside owning `.arvel.impl`) | Allowed (in `priv` structs) |
-| `priv` top-level helper types / functions / consts | **FORBIDDEN** (`E-MOD-005`) | Allowed (file-local scope) |
+| `priv` `struct` fields (for `Layout` calculation) | Allowed (inaccessible by name outside owning `.arvel.impl` / same-module `.arvel.api` `@specialize`) | Allowed (in `priv` structs) |
+| `priv` top-level helper types / functions / consts | **FORBIDDEN** (`E-MOD-005`) | Allowed (file-local scope; `priv` required) |
 | `fn` signature without body (`fn f(...) -> T;`) | Allowed | **FORBIDDEN** |
-| Non-`@specialize` `fn` definition with body (`{ ... }`) | **FORBIDDEN** (`E-MOD-002`) | Allowed |
-| Opt-in cross-module `@specialize` generic `fn` with body (`{ ... }`) | **REQUIRED** for cross-module specialization (`INV-05`, `INV-09`) | Allowed only for same-module `@specialize` (never read downstream) |
+| Non-`@specialize` `fn` definition with body (`{ ... }`) | **FORBIDDEN** (`E-MOD-002`) | Allowed (must match `.arvel.api` unless `priv`, else `E-MOD-007`) |
+| Opt-in cross-module `@specialize` generic `fn` with body (`{ ... }`) | **REQUIRED** for cross-module specialization (`INV-05`, `INV-09`; subject to `E-MOD-006`) | Allowed only for same-module `@specialize` (never read downstream) |
 | `impl` header (method signatures + associated types) | Required for all `pub`/`pkg` impls | **FORBIDDEN** without body |
-| `impl` block (method bodies) | **FORBIDDEN** (`E-MOD-002`) except opt-in `@specialize` generic methods | Required (must match `.arvel.api` header 1:1) |
+| `impl` block (method bodies) | **FORBIDDEN** (`E-MOD-002`) except opt-in `@specialize` generic methods | Required (must match `.arvel.api` header 1:1, else `E-MOD-007`) |
 
 ### 3.2 Canonical `BLAKE3` Interface Hashing (`ModuleApiHash`)
-To guarantee `INV-05`, `INV-06`, `INV-08`, and **RL-1** (editing any `.arvel.impl` file triggers **0** downstream recomputations in both Debug and Release builds):
+To guarantee `INV-05`, `INV-06`, `INV-08`, and **RL-1** (editing any `.arvel.impl` file triggers **0** downstream recomputations in Debug or Release, and editing an `@specialize` body in `.arvel.api` triggers **0** Debug/Dev invalidations):
 
-1. Every `.arvel.api` file produces `Layout`, `Type`, and `Value` units (plus optional isolated `SpecBodyHash` digests ONLY for opt-in `@specialize` bodies explicitly placed in `.arvel.api`).
-2. Each exported item in `.arvel.api` is hashed canonically via `BLAKE3` over its `InternPool` representation (stripping comments, whitespace, and byte-offset spans):
-   - **`LayoutHash(TypeId)`:** `BLAKE3(tag="LAYOUT" || stable_abi_flag || repr_size || repr_align || field_layouts)`.
-   - **`TypeHash(DeclId)`:** `BLAKE3(tag="TYPE" || symbol_path || generic_param_bounds || param_modes || param_type_hashes || return_mode || return_type_hash || fn_qualifiers || specialize_flag)`.
-   - **`ValueHash(ConstId)`:** `BLAKE3(tag="VALUE" || type_hash || canonical_const_bytes)`.
-   - **`ImplHeaderHash(ImplId)`:** `BLAKE3(tag="IMPL" || interface_type_hash || target_type_hash || sorted_method_type_hashes)`.
-   - **`SpecBodyHash(FnId)` (Release-only, opt-in `.arvel.api` `@specialize` kernels only):** `BLAKE3(tag="SPECBODY" || normalized_zir_bytes)`.
-3. **`ModuleApiHash(ModId)`:**
-   $$\text{ModuleApiHash}(M) = \text{BLAKE3}\big(\text{tag}=\text{"API"} \;\|\; \text{sort}_{name}\{(n, \text{ItemHash}(n))\} \;\|\; \text{sort}_{dep}\{\text{DepApiHash}(d)\}\big)$$
-   where `DepApiHash(d)` includes ONLY the `ItemHash` digests of foreign symbols actually referenced in $M$'s `.arvel.api` signatures/layouts.
-4. **100% `.arvel.impl` Firewall Proof:**
-   - `.arvel.impl` files are **never** inputs to `Layout`, `Type`, `Value`, `SpecBodyHash`, or `ModuleApiHash` — in Debug **or** Release.
-   - Modifying any function `Body` in `.arvel.impl`, adding/removing `priv` helpers, or reformatting `.arvel.impl` leaves `ModuleApiHash` bit-for-bit identical, causing Salsa Red-Green backdating to short-circuit with **0** downstream invalidations.
-   - Editing an opt-in `@specialize` body inside `.arvel.api` updates `SpecBodyHash(FnId)` (invalidating Release specialization consumers of that kernel, while Debug/Dev polymorphic callers depend only on `TypeHash` and remain un-invalidated!).
+1. Every `.arvel.api` file computes granular `BLAKE3` digests over its canonical `InternPool` representation (stripping comments, whitespace, and byte-offset spans):
+   ```text
+   LayoutHash(TypeId)     = BLAKE3("LAYOUT" || stable_abi_flag || size || align || field_layouts)
+   TypeHash(DeclId)       = BLAKE3("TYPE"   || symbol_path || generic_bounds || param_modes
+                                            || param_type_hashes || return_mode || return_type_hash
+                                            || fn_qualifiers || specialize_flag)
+   ValueHash(ConstId)     = BLAKE3("VALUE"  || type_hash || canonical_const_bytes)
+   ImplHeaderHash(ImplId) = BLAKE3("IMPL"   || interface_type_hash || target_type_hash
+                                            || sorted_method_type_hashes)
+   ```
+2. **`ModuleApiHash(ModId)` (Explicitly Excludes `SpecBodyHash`):**
+   ```text
+   ModuleApiHash(M) = BLAKE3(
+       "API"
+       || sort_by_name( (name, LayoutHash | TypeHash | ValueHash | ImplHeaderHash) for item in M.api )
+       || sort_by_path( DepItemHash(d) for foreign symbol d referenced in M.api signatures/layouts )
+   )
+   ```
+3. **Isolated Release-Only `SpecBodyHash(FnId)`:**
+   ```text
+   SpecBodyHash(FnId) = BLAKE3("SPECBODY" || normalized_zir_bytes(FnId))
+   ```
+   - `SpecBodyHash(FnId)` is **NEVER** included in `ModuleApiHash(ModId)`. It is tracked as an isolated per-kernel query digest queried **only** by Release-mode specialization codegen units that instantiate `FnId`.
+4. **100% `.arvel.impl` & Debug/Dev Firewall Proof:**
+   - `.arvel.impl` files are **never** inputs to `LayoutHash`, `TypeHash`, `ValueHash`, `ImplHeaderHash`, `ModuleApiHash`, or `SpecBodyHash` — in Debug **or** Release.
+   - Modifying any function `Body` or `priv` helper in `.arvel.impl` leaves `ModuleApiHash` bit-for-bit identical -> Salsa Red-Green backdates with **0** downstream invalidations.
+   - Modifying the body of an opt-in `@specialize` kernel inside `.arvel.api` (without changing its signature) changes **only** `SpecBodyHash(FnId)`, leaving `ModuleApiHash(M)` bit-for-bit identical -> **0** Debug/Dev invalidations and **0** downstream `Type`/`Layout`/`Value` invalidations.
 
 ### 3.3 Strict Orphan Rules (Modular Coherence)
 An interface implementation `impl[Params] Interface[IArgs] for TargetType` declared in package `P` is valid **iff**:
@@ -443,7 +462,7 @@ Additional coherence rules:
 - Wildcard imports (`import pkg::mod::*;`) and `usingnamespace` are syntax errors (`P-07`).
 - Lookup order for an unqualified `IDENT` is strictly deterministic:
   1. Lexical local scopes (innermost block -> enclosing function parameters -> function generic parameters).
-  2. Current `.arvel.impl` file `priv` declarations (only when resolving inside `.arvel.impl`).
+  2. Current `.arvel.impl` file `priv` declarations (only when resolving inside `.arvel.impl`; never visible to `.arvel.api` `@specialize` bodies per `E-MOD-006`).
   3. Current module `.arvel.api` top-level declarations (and enclosing `struct`/`enum`/`interface`/`impl` generic parameters).
   4. Explicit `import` bindings in the current file (duplicate imported names are a hard error `E-RES-001`; imports never silently shadow each other).
   5. Built-in core prelude (`bool`, `i8`..`i64`, `u8`..`u64`, `isize`, `usize`, `f32`, `f64`, `char`, `str`, `Slice`, `Option`, `Result`, `Arena`, `Handle`, `Shared`, `CancelToken`).
@@ -479,9 +498,9 @@ pub struct Vertex {
 
 ---
 
-## 5. Adversarial Grammar & Module Test Suite (15 Cases)
+## 5. Adversarial Grammar & Module Test Suite (16 Cases)
 
-All 15 cases below are mandatory V0 parser and module-resolver conformance tests.
+All 16 cases below are mandatory V0 parser and module-resolver conformance tests.
 
 ### Case 1: Generic Call Inside Comparison & Logical Expression (VALID)
 ```arvel
@@ -539,7 +558,7 @@ MatchExpr(
     MatchArm(VariantPat(Option::None, []), None, IntLit(0))
   ])
 ```
-*Verifies:* Nested `match`, guards, `.{}` struct-variant patterns, and comma separation parse in 1-token lookahead.
+*Verifies:* Nested `match`, guards, `.{}` struct-variant patterns, and `SepList(MatchArm)` parse in 1-token lookahead.
 
 ### Case 4: Chained `inout` Projection, `sink` Call, and `yield fn` Signature (VALID)
 ```arvel
@@ -585,19 +604,53 @@ pub fn min_of[T: Ord](let a: T, let b: T) -> T {
 **Expected Parse Tree:** `ApiItem([Attr(specialize)], Pub, FnApiDecl(FnSig(min_of, [T: Ord], ...), Block(...)))`.
 *Verifies:* Cross-module `@specialize` kernels declare their body in `.arvel.api`, preserving the 100% `.arvel.impl` firewall (`INV-05`, `INV-09`).
 
-### Case 7: `@stable_abi` Struct with `Arena`/`Handle` & `freeze` Block (VALID)
+### Case 7: `@stable_abi` Struct & Multi-Arena Struct-Field `freeze` (`PlacePath`) (VALID)
 ```arvel
 @stable_abi
 pub struct MeshHeader { pub root: Handle[Node], pub count: u32 }
 
-// Inside .arvel.impl body:
-freeze (nodes as ro_nodes) {
+// Inside .arvel.impl method body:
+freeze (self.nodes as ro_nodes, self.edges as ro_edges) {
     let n = ro_nodes[hdr.root];
+    let e = ro_edges[n.first_edge];
 }
 ```
-**Expected Parse Tree:** `StructDecl` with `Attr(stable_abi)` and `FreezeExpr([FreezeBind(nodes, Some(ro_nodes))], Block(...))`.
+**Expected Parse Tree:**
+```text
+FreezeExpr(
+  binds = [
+    FreezeBind(PlacePath(self, [nodes]), Some(ro_nodes)),
+    FreezeBind(PlacePath(self, [edges]), Some(ro_edges)),
+  ],
+  body = Block([...]))
+```
+*Verifies:* `PlacePath` inside `SepList(FreezeBind)` parses in 1-token lookahead; omitting `as <ident>` on a dotted `PlacePath` fails with `E-SYN-006`.
 
-### Case 8: Braceless `if` / Dangling `else` Attempt (REJECTED — `E-SYN-001`)
+### Case 8: Non-Tail `BlockExpr` Followed by `(` or `[` Without Semicolon (VALID)
+```arvel
+{
+    if ready {
+        warmup(inout state);
+    }
+    freeze (self.nodes as ro_nodes) {
+        inspect(let ro_nodes);
+    }
+    (x + 1).to_u32();
+    [1, 2, 3][0]
+}
+```
+**Expected Parse Tree:**
+```text
+Block([
+  BlockItem(IfExpr(Ident(ready), Block([...]), None), semi = false),
+  BlockItem(FreezeExpr([FreezeBind(PlacePath(self, [nodes]), Some(ro_nodes))], Block([...])), semi = false),
+  BlockItem(ExprStmt(Call(Field(Paren(BinOp(+, Ident(x), IntLit(1))), to_u32), []))),
+  BlockItem(TailExpr(Index(ArrayLit([1, 2, 3]), IntLit(0))))
+])
+```
+*Verifies:* Splitting `BlockExpr` from `ExprWithoutBlock` in `BlockItem` prevents greedy `PostfixOp` absorption of `(x + 1)` or `[1, 2, 3]` after `}` with zero semicolons required (`INV-04`).
+
+### Case 9: Braceless `if` / Dangling `else` Attempt (REJECTED — `E-SYN-001`)
 ```arvel
 if a
     if b
@@ -607,13 +660,13 @@ if a
 ```
 **Rejection Rule:** `E-SYN-001: Expected '{' to start 'if' branch block; braceless control flow is forbidden.` (`INV-04`).
 
-### Case 9: Angle-Bracket Generics (REJECTED — `E-SYN-002` / `P-05`)
+### Case 10: Angle-Bracket Generics (REJECTED — `E-SYN-002` / `P-05`)
 ```arvel
 pub fn make() -> Vec<i32>;
 ```
 **Rejection Rule:** `E-SYN-002: Unexpected token '<' after type 'Vec'; generic arguments must use '[...]' brackets.` (`INV-04`, `P-05`).
 
-### Case 10: `.arvel.impl`-to-`.arvel.impl` Import (REJECTED — `E-MOD-001` / `P-10`)
+### Case 11: `.arvel.impl`-to-`.arvel.impl` Import (REJECTED — `E-MOD-001` / `P-10`)
 ```arvel
 // In net/client.arvel.impl:
 impl module app::net::client;
@@ -623,13 +676,13 @@ import app::net::socket.arvel.impl;
 - Syntactic: `E-SYN-003: Unexpected '.' in module path (expected ';', 'as', or '::').`
 - Resolver (if targeting private `.arvel.impl` symbols via `import app::net::socket::{priv_helper};`): `E-MOD-001: Cannot import '.arvel.impl' unit or private symbol 'priv_helper'; cross-module imports must traverse '.arvel.api' boundaries.` (`INV-05`, `P-10`).
 
-### Case 11: Wildcard Import / Scope Injection (REJECTED — `E-SYN-004` / `P-07`)
+### Case 12: Wildcard Import / Scope Injection (REJECTED — `E-SYN-004` / `P-07`)
 ```arvel
 import std::collections::*;
 ```
 **Rejection Rule:** `E-SYN-004: Wildcard '*' is forbidden in import declarations; list imported symbols explicitly.` (`INV-05`, `P-07`).
 
-### Case 12: Omitted Top-Level Type Signature (REJECTED — `E-SYN-005` / `INV-06`)
+### Case 13: Omitted Top-Level Type Signature (REJECTED — `E-SYN-005` / `INV-06`)
 ```arvel
 pub const MAX_SIZE = 4096;
 pub fn double(x) { x * 2 }
@@ -638,17 +691,22 @@ pub fn double(x) { x * 2 }
 - Line 1: `E-SYN-005: Expected ':' and explicit type annotation on top-level 'const' declaration.`
 - Line 2: `E-SYN-005: Expected ':' and explicit parameter type on 'x' in top-level 'fn' signature.` (`INV-06`).
 
-### Case 13: Non-`@specialize` Function Body Inside `.arvel.api` (REJECTED — `E-MOD-002` / `INV-05`)
+### Case 14: Non-`@specialize` Body in `.arvel.api` & `@specialize` Referencing `.arvel.impl` `priv` (REJECTED — `E-MOD-002`, `E-MOD-006`)
 ```arvel
 // In math/vec.arvel.api:
 api module app::math::vec;
-pub fn dot(let a: Vec3, let b: Vec3) -> f32 {
-    a.x * b.x + a.y * b.y + a.z * b.z
+pub fn dot(let a: Vec3, let b: Vec3) -> f32 { a.x * b.x } // E-MOD-002
+
+@specialize
+pub fn fast_norm[T: Float](let x: T) -> T {
+    impl_priv_helper(let x) // E-MOD-006 (defined as `priv fn` in vec.arvel.impl)
 }
 ```
-**Rejection Rule:** `E-MOD-002: Function bodies are forbidden in '.arvel.api' files unless annotated '@specialize' on a generic kernel; terminate declaration with ';' and place the body in '.arvel.impl'.` (`INV-05`, `INV-06`, `INV-09`).
+**Rejection Rules:**
+- `E-MOD-002: Function bodies are forbidden in '.arvel.api' files unless annotated '@specialize' on a generic kernel.`
+- `E-MOD-006: '@specialize' body in '.arvel.api' cannot reference 'priv' declaration 'impl_priv_helper' from '.arvel.impl'.`
 
-### Case 14: Orphan Interface Implementation (REJECTED — `E-MOD-003` / `P-09`)
+### Case 15: Orphan Interface Implementation (REJECTED — `E-MOD-003` / `P-09`)
 ```arvel
 // In package `my_app`:
 api module my_app::fmt_ext;
@@ -661,7 +719,7 @@ pub impl Display for Uuid {
 ```
 **Rejection Rule:** `E-MOD-003: Orphan impl violation: neither interface 'fmt_pkg::Display' nor target type 'uuid_pkg::Uuid' is defined in package 'my_app'.` (`INV-05`, `P-09`).
 
-### Case 15: Runtime Function Call in `const` Expression (REJECTED — `E-CONST-001` / `INV-06`)
+### Case 16: Runtime Function Call in `const` Expression (REJECTED — `E-CONST-001` / `INV-06`)
 ```arvel
 pub const TABLE_LEN: usize = compute_len(16);
 ```
