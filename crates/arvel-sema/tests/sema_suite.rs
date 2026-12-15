@@ -956,3 +956,35 @@ type_unify_mismatch!(tu_07_unit_i32, Ty::Unit, Ty::I32);
 type_unify_mismatch!(tu_08_tuple_arity, Ty::Tuple(vec![Ty::I32]), Ty::Tuple(vec![Ty::I32, Ty::I32]));
 type_unify_mismatch!(tu_09_array_len, Ty::Array(Box::new(Ty::U8), 4), Ty::Array(Box::new(Ty::U8), 8));
 type_unify_mismatch!(tu_10_named_diff, Ty::Named { name: "A".into(), args: vec![] }, Ty::Named { name: "B".into(), args: vec![] });
+
+// =========================================================================
+// Concrete FieldExpr Type & Offset Resolution Tests (Step 0)
+// =========================================================================
+
+#[test]
+fn field_expr_01_valid_read_and_write() {
+    let api = "api module m;\npub struct Point { pub x: i64, pub y: i64 }\npub fn bump(inout p: Point) -> i64;";
+    let imp = "impl module m;\nfn bump(inout p: Point) -> i64 { let a: i64 = p.x; p.y = a + 1; p.y }";
+    assert_ok(api, imp);
+}
+
+#[test]
+fn field_expr_02_unknown_field_rejected() {
+    let api = "api module m;\npub struct Point { pub x: i64, pub y: i64 }\npub fn bad(let p: Point) -> i64;";
+    let imp = "impl module m;\nfn bad(let p: Point) -> i64 { p.z }";
+    assert_err(api, imp, DiagCode::ETyp003);
+}
+
+#[test]
+fn field_expr_03_field_type_mismatch_read_and_write() {
+    let api = "api module m;\npub struct Point { pub x: i64, pub flag: bool }\npub fn bad_rw(inout p: Point);";
+    let imp = "impl module m;\nfn bad_rw(inout p: Point) { let b: bool = p.x; p.flag = 42; }";
+    assert_err(api, imp, DiagCode::ETyp003);
+}
+
+#[test]
+fn field_expr_04_primitive_field_access_rejected() {
+    let api = "api module m;\npub fn bad_prim(let x: i64) -> i64;";
+    let imp = "impl module m;\nfn bad_prim(let x: i64) -> i64 { x.foo }";
+    assert_err(api, imp, DiagCode::ETyp003);
+}

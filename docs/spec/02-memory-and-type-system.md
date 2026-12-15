@@ -338,7 +338,7 @@ pub fn scale_cell(inout g: Grid, let r: usize, let c: usize, let k: f32) {
 ```arvel
 pub fn sum_edge_weights(let self: Graph, let root: Handle[Node]) -> Option[i64] {
     freeze (self.nodes as ro_nodes, self.edges as ro_edges) {
-        let pinned_root = ro_nodes.pin(let root)?; // 1 generation check -> PinnedHandle[Node]@Skolem(2)
+        let pinned_root = ro_nodes.pin(let root)?; // 1 generation check -> PinnedHandle[Node]@Skolem(2, #0)
         var total: i64 = 0;
         for edge_h in ro_nodes[pinned_root].edge_handles {
             total += ro_edges[edge_h].weight;      // Pre-freeze Handle[Edge] still generation-checked (!invariant.load)
@@ -347,7 +347,7 @@ pub fn sum_edge_weights(let self: Graph, let root: Handle[Node]) -> Option[i64] 
     }
 }
 ```
-- **Checker Trace:** `self.nodes` and `self.edges` enter `Borrowed(R_2, Frozen)` (`Field(nodes) != Field(edges)`). `ro_nodes` and `ro_edges` are `FrozenArena[_]@Skolem(2)` (`SyncRead`, compatible with V1 `task.scope` parallel reads). `pinned_root` is `PinnedHandle[Node]@Skolem(2)` (0% check overhead on `ro_nodes[pinned_root]`). Pre-freeze `edge_h` still undergoes generation validation on `ro_edges[edge_h]` (`INV-02`). Return value `Option[i64]` is `Copy` (no `Skolem(2)` escapes). **PASS.**
+- **Checker Trace:** `self.nodes` and `self.edges` enter `Borrowed(R_2, Frozen)` (`Field(nodes) != Field(edges)`). `ro_nodes` is `FrozenArena[Node]@Skolem(2, #0)` and `ro_edges` is `FrozenArena[Edge]@Skolem(2, #1)` (`SyncRead`, compatible with V1 `task.scope` parallel reads). `pinned_root` is `PinnedHandle[Node]@Skolem(2, #0)` (0% check overhead on `ro_nodes[pinned_root]`). Pre-freeze `edge_h` still undergoes generation validation on `ro_edges[edge_h]` (`INV-02`). Return value `Option[i64]` is `Copy` (no `Skolem(2, #k)` escapes). **PASS.**
 
 ---
 
@@ -378,7 +378,7 @@ pub fn bad_index_swap(inout buf: [i32; 16], let i: usize, let j: usize) {
 }
 ```
 - **Checker Trace:** Access paths abstract to `(Write, buf[*])` and `(Write, buf[*])`. Segment `Index[*]` overlaps `Index[*]` => `overlaps = true`.
-- **Expected Diagnostic:** `E-MEM-003: Exclusivity violation: dynamic index projections 'buf[i]' and 'buf[j]' may alias; use 'split_at_mut' or 'Arena::get2_mut'.`
+- **Expected Diagnostic:** `E-MEM-003: Exclusivity violation: dynamic index projections 'buf[i]' and 'buf[j]' may alias; use 'split_at_mut' or 'Arena::with2_mut'.`
 
 #### `R-04`: Storing a `yield` Projection in a Struct Field — **REJECT (`E-MEM-004`)**
 ```arvel

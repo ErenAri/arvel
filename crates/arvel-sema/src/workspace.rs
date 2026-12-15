@@ -4,7 +4,7 @@
 //! static strong `Shared[T]` cycle lint (`W-MEM-001`), and parallel function-local MVS checking.
 
 use crate::const_eval::{ConstEnv, ConstVal, eval_const_expr};
-use crate::mvs::{BodyChecker, FnSigSummary};
+use crate::mvs::{BodyChecker, FnSigSummary, StructFieldInfo, StructSummary};
 use crate::types::{Ty, TypeLayout};
 use arvel_base::{DiagBag, DiagCode, FileId, InternPool, NodeId, Span, TokenId};
 use arvel_query::{Durability, InvalidationStats, QueryDb, QueryKey, QueryKind};
@@ -25,10 +25,10 @@ pub struct SourceInput {
     pub text: String,
 }
 
+#[derive(Clone)]
 struct BodyTask {
     fid: FileId,
-    mod_path: String,
-    fname: String,
+    bkey: QueryKey,
     sig_node: NodeId,
     body_node: NodeId,
     no_rc: bool,
@@ -72,11 +72,34 @@ pub struct CheckReport {
     pub total_bodies_checked: usize,
 }
 
+struct ImplFileCacheEntry {
+    src_hash: [u8; 32],
+    mod_path: String,
+    body_tasks: Vec<BodyTask>,
+    priv_symbols: FxHashSet<String>,
+    diags: DiagBag,
+}
+
+#[derive(Default)]
+struct CachedApiState {
+    valid: bool,
+    api_modules: FxHashMap<String, ApiModuleSummary>,
+    global_fn_sigs: FxHashMap<String, FnSigSummary>,
+    global_structs: FxHashMap<String, StructSummary>,
+    global_copy_types: FxHashSet<String>,
+    module_api_hashes: FxHashMap<String, [u8; 32]>,
+    api_diags: DiagBag,
+    cached_api_unit_count: usize,
+}
+
 pub struct Workspace {
     pub pool: InternPool,
     pub db: QueryDb,
     files: FxHashMap<FileId, SourceInput>,
     parsed_cache: FxHashMap<FileId, ([u8; 32], ParsedUnit)>,
+    dirty_files: FxHashSet<FileId>,
+    api_state: CachedApiState,
+    impl_cache: FxHashMap<FileId, ImplFileCacheEntry>,
 }
 
 impl Default for Workspace {
@@ -92,21 +115,38 @@ impl Workspace {
             db: QueryDb::new(),
             files: FxHashMap::default(),
             parsed_cache: FxHashMap::default(),
+            dirty_files: FxHashSet::default(),
+            api_state: CachedApiState::default(),
+            impl_cache: FxHashMap::default(),
         }
     }
 
     pub fn set_file(&mut self, input: SourceInput) {
+        let fid = input.file;
+        let is_api = input.kind == FileKind::Api;
         self.db
-            .set_source(input.file, input.text.clone(), input.durability);
-        self.files.insert(input.file, input);
+            .set_source(fid, input.text.clone(), input.durability);
+        self.files.insert(fid, input);
+        self.dirty_files.insert(fid);
+        if is_api {
+            self.api_state.valid = false;
+        }
     }
 
     pub fn update_file_text(&mut self, file: FileId, new_text: String) -> bool {
         let Some(entry) = self.files.get_mut(&file) else {
             return false;
         };
+        let is_api = entry.kind == FileKind::Api;
         entry.text = new_text.clone();
-        self.db.set_source(file, new_text, entry.durability)
+        let changed = self.db.set_source(file, new_text, entry.durability);
+        if changed {
+            self.dirty_files.insert(file);
+            if is_api {
+                self.api_state.valid = false;
+            }
+        }
+        changed
     }
 
     /// Run a full or incremental `arvel check` across all loaded `.arvel.api` and `.arvel.impl` files.
@@ -114,16 +154,19 @@ impl Workspace {
         self.db.reset_stats();
         let mut diags = DiagBag::new();
 
-        // Phase 1: Parallel lex + parse + ZIR lowering ONLY for files whose source hash changed!
+        // Phase 1: Parallel lex + parse + ZIR lowering ONLY for dirty files whose source hash changed!
+        let dirty: Vec<FileId> = self.dirty_files.drain().collect();
         let mut to_parse: Vec<&SourceInput> = Vec::new();
-        for inp in self.files.values() {
-            let src_hash = *blake3::hash(inp.text.as_bytes()).as_bytes();
-            let cached_same = self
-                .parsed_cache
-                .get(&inp.file)
-                .is_some_and(|(h, _)| *h == src_hash);
-            if !cached_same {
-                to_parse.push(inp);
+        for fid in &dirty {
+            if let Some(inp) = self.files.get(fid) {
+                let src_hash = *blake3::hash(inp.text.as_bytes()).as_bytes();
+                let cached_same = self
+                    .parsed_cache
+                    .get(&inp.file)
+                    .is_some_and(|(h, _)| *h == src_hash);
+                if !cached_same {
+                    to_parse.push(inp);
+                }
             }
         }
 
@@ -148,7 +191,13 @@ impl Workspace {
             })
             .collect();
 
+        let mut changed_impl_files: FxHashSet<FileId> = FxHashSet::default();
         for (fid, src_hash, unit) in newly_parsed {
+            if unit.kind == FileKind::Api {
+                self.api_state.valid = false;
+            } else {
+                changed_impl_files.insert(fid);
+            }
             // Register ParseZir query in QueryDb for backdating telemetry
             let dur = self.files[&fid].durability;
             let sem_hash = unit.zir.semantic_blake3;
@@ -164,366 +213,428 @@ impl Workspace {
         let mut file_ids: Vec<FileId> = self.files.keys().copied().collect();
         file_ids.sort_by_key(|f| f.0);
 
-        // Collect syntax diagnostics
+        // Collect syntax diagnostics (O(files), empty slice clone for clean files)
         for &fid in &file_ids {
-            if let Some((_, u)) = self.parsed_cache.get(&fid) {
+            if let Some((_, u)) = self.parsed_cache.get(&fid)
+                && !u.parsed.diags.is_empty()
+            {
                 diags.extend(u.parsed.diags.clone());
             }
         }
 
-        // Phase 2: Analyze `.arvel.api` units (`Type`, `Value`, `Layout`, `ModuleApiHash`, isolated `SpecBodyHash`)
-        let mut api_modules: FxHashMap<String, ApiModuleSummary> = FxHashMap::default();
-        let mut global_fn_sigs: FxHashMap<String, FnSigSummary> = FxHashMap::default();
-        let mut global_copy_types: FxHashSet<String> = FxHashSet::default();
-        let mut global_layouts: FxHashMap<String, TypeLayout> = FxHashMap::default();
-        let mut module_api_hashes: FxHashMap<String, [u8; 32]> = FxHashMap::default();
-        let mut all_type_owners: FxHashMap<String, String> = FxHashMap::default(); // short_name -> package
-        let mut all_iface_owners: FxHashMap<String, String> = FxHashMap::default();
+        // Phase 2: Analyze `.arvel.api` units ONLY when `.arvel.api` files changed (`ApiModuleSummary` cached per `ModuleApiHash`)!
+        let api_recomputed = !self.api_state.valid;
+        if api_recomputed {
+            let mut api_modules: FxHashMap<String, ApiModuleSummary> = FxHashMap::default();
+            let mut global_fn_sigs: FxHashMap<String, FnSigSummary> = FxHashMap::default();
+            let mut global_structs: FxHashMap<String, StructSummary> = FxHashMap::default();
+            let mut global_copy_types: FxHashSet<String> = FxHashSet::default();
+            let mut global_layouts: FxHashMap<String, TypeLayout> = FxHashMap::default();
+            let mut module_api_hashes: FxHashMap<String, [u8; 32]> = FxHashMap::default();
+            let mut all_type_owners: FxHashMap<String, String> = FxHashMap::default();
+            let mut all_iface_owners: FxHashMap<String, String> = FxHashMap::default();
+            let mut api_diags = DiagBag::new();
+            let mut api_unit_count = 0usize;
 
-        // Pass 2a: Index all `.arvel.api` nominal types & interfaces first (for orphan rules & layouts)
-        for &fid in &file_ids {
-            let Some((_, unit)) = self.parsed_cache.get(&fid) else {
-                continue;
-            };
-            if unit.kind != FileKind::Api {
-                continue;
-            }
-            let src = &self.files[&fid].text;
-            let ast = &unit.parsed.ast;
-            let mut summary = ApiModuleSummary {
-                public_symbols: FxHashSet::default(),
-                declared_fns: FxHashSet::default(),
-                declared_impls: FxHashSet::default(),
-                structs: FxHashMap::default(),
-                interfaces: FxHashSet::default(),
-                fn_sigs: FxHashMap::default(),
-                specialize_bodies: Vec::new(),
-            };
+            // Pass 2a: Index all `.arvel.api` nominal types & interfaces first (for orphan rules & layouts)
+            for &fid in &file_ids {
+                let Some((_, unit)) = self.parsed_cache.get(&fid) else {
+                    continue;
+                };
+                if unit.kind != FileKind::Api {
+                    continue;
+                }
+                let src = &self.files[&fid].text;
+                let ast = &unit.parsed.ast;
+                let mut summary = ApiModuleSummary {
+                    public_symbols: FxHashSet::default(),
+                    declared_fns: FxHashSet::default(),
+                    declared_impls: FxHashSet::default(),
+                    structs: FxHashMap::default(),
+                    interfaces: FxHashSet::default(),
+                    fn_sigs: FxHashMap::default(),
+                    specialize_bodies: Vec::new(),
+                };
 
-            let items = root_items(ast);
-            for nid in items {
-                let idx = nid.index();
-                let name = ast.token_slice(src, ast.main_tokens[idx]).to_owned();
-                let span = node_span(ast, nid);
-                match ast.tags[idx] {
-                    NodeTag::StructDecl => {
-                        summary.public_symbols.insert(name.clone());
-                        all_type_owners.insert(name.clone(), unit.package.clone());
-                        let ms = ast.lhs[idx] as usize;
-                        let item_flags = ast.extra_data[ms];
-                        let attrs = ast.extra_slice(ast.extra_data[ms + 1], ast.extra_data[ms + 2]);
-                        let derives = extract_derives(ast, src, attrs, &mut diags);
-                        if derives.iter().any(|d| d == "Copy") {
-                            global_copy_types.insert(name.clone());
+                let items = root_items(ast);
+                for nid in items {
+                    let idx = nid.index();
+                    let name = ast.token_slice(src, ast.main_tokens[idx]).to_owned();
+                    let span = node_span(ast, nid);
+                    match ast.tags[idx] {
+                        NodeTag::StructDecl => {
+                            summary.public_symbols.insert(name.clone());
+                            all_type_owners.insert(name.clone(), unit.package.clone());
+                            let ms = ast.lhs[idx] as usize;
+                            let item_flags = ast.extra_data[ms];
+                            let attrs = ast.extra_slice(ast.extra_data[ms + 1], ast.extra_data[ms + 2]);
+                            let derives = extract_derives(ast, src, attrs, &mut api_diags);
+                            if derives.iter().any(|d| d == "Copy") {
+                                global_copy_types.insert(name.clone());
+                            }
+                            let fields_slice =
+                                ast.extra_slice(ast.extra_data[ms + 5], ast.extra_data[ms + 6]);
+                            let mut fields = Vec::new();
+                            for &fraw in fields_slice {
+                                let fnid = NodeId::new(fraw);
+                                let fname = ast.token_slice(src, ast.main_tokens[fnid.index()]).to_owned();
+                                let fty = lower_type_standalone(ast, src, NodeId::new(ast.rhs[fnid.index()]));
+                                fields.push((fname, fty));
+                            }
+                            summary.structs.insert(
+                                name,
+                                StructInfo {
+                                    fields,
+                                    stable_abi: (item_flags & flags::HAS_STABLE_ABI) != 0,
+                                    derives,
+                                    span,
+                                },
+                            );
                         }
-                        let fields_slice =
-                            ast.extra_slice(ast.extra_data[ms + 5], ast.extra_data[ms + 6]);
-                        let mut fields = Vec::new();
-                        for &fraw in fields_slice {
-                            let fnid = NodeId::new(fraw);
-                            let fname = ast.token_slice(src, ast.main_tokens[fnid.index()]).to_owned();
-                            let fty = lower_type_standalone(ast, src, NodeId::new(ast.rhs[fnid.index()]));
-                            fields.push((fname, fty));
-                        }
-                        summary.structs.insert(
-                            name,
-                            StructInfo {
-                                fields,
-                                stable_abi: (item_flags & flags::HAS_STABLE_ABI) != 0,
-                                derives,
-                                span,
-                            },
-                        );
-                    }
-                    NodeTag::EnumDecl => {
-                        summary.public_symbols.insert(name.clone());
-                        all_type_owners.insert(name.clone(), unit.package.clone());
-                        let ms = ast.lhs[idx] as usize;
-                        let attrs = ast.extra_slice(ast.extra_data[ms + 1], ast.extra_data[ms + 2]);
-                        let derives = extract_derives(ast, src, attrs, &mut diags);
-                        if derives.iter().any(|d| d == "Copy") {
-                            global_copy_types.insert(name);
-                        }
-                    }
-                    NodeTag::InterfaceDecl => {
-                        summary.public_symbols.insert(name.clone());
-                        summary.interfaces.insert(name.clone());
-                        all_iface_owners.insert(name, unit.package.clone());
-                    }
-                    NodeTag::TypeAliasDecl | NodeTag::ConstDecl => {
-                        summary.public_symbols.insert(name);
-                    }
-                    NodeTag::FnDecl => {
-                        summary.public_symbols.insert(name.clone());
-                        summary.declared_fns.insert(name.clone());
-                        let ms = ast.lhs[idx] as usize;
-                        let sig_node = NodeId::new(ast.extra_data[ms + 3]);
-                        let body_node = NodeId::new(ast.extra_data[ms + 4]);
-                        let sig = extract_fn_sig(ast, src, sig_node);
-                        summary.fn_sigs.insert(name.clone(), sig.clone());
-                        global_fn_sigs.insert(name.clone(), sig);
-                        if body_node.is_valid() {
-                            summary
-                                .specialize_bodies
-                                .push((name, fid, sig_node, body_node));
-                        }
-                    }
-                    NodeTag::ImplDecl => {
-                        let ms = ast.lhs[idx] as usize;
-                        let iface_n = NodeId::new(ast.extra_data[ms + 5]);
-                        let target_n = NodeId::new(ast.extra_data[ms + 6]);
-                        let key = impl_signature_key(ast, src, iface_n, target_n);
-                        summary.declared_impls.insert(key);
-                        // Also register impl methods
-                        let members = ast.extra_slice(ast.extra_data[ms + 7], ast.extra_data[ms + 8]);
-                        for &mraw in members {
-                            let mn = NodeId::new(mraw);
-                            if ast.tags[mn.index()] == NodeTag::FnDecl {
-                                let mname = ast.token_slice(src, ast.main_tokens[mn.index()]).to_owned();
-                                let mms = ast.lhs[mn.index()] as usize;
-                                let sig = extract_fn_sig(ast, src, NodeId::new(ast.extra_data[mms + 3]));
-                                summary.fn_sigs.insert(mname.clone(), sig.clone());
-                                global_fn_sigs.insert(mname, sig);
+                        NodeTag::EnumDecl => {
+                            summary.public_symbols.insert(name.clone());
+                            all_type_owners.insert(name.clone(), unit.package.clone());
+                            let ms = ast.lhs[idx] as usize;
+                            let attrs = ast.extra_slice(ast.extra_data[ms + 1], ast.extra_data[ms + 2]);
+                            let derives = extract_derives(ast, src, attrs, &mut api_diags);
+                            if derives.iter().any(|d| d == "Copy") {
+                                global_copy_types.insert(name);
                             }
                         }
-                    }
-                    _ => {}
-                }
-            }
-            api_modules.insert(unit.mod_path.clone(), summary);
-        }
-
-        // Pass 2b: Check `.arvel.api` imports, orphan rules, @derive(Copy), Shared[T] cycles, ConstExpr, Layouts, and ModuleApiHash!
-        for &fid in &file_ids {
-            let Some((_, unit)) = self.parsed_cache.get(&fid) else {
-                continue;
-            };
-            if unit.kind != FileKind::Api {
-                continue;
-            }
-            let src = self.files[&fid].text.clone();
-            let ast = unit.parsed.ast.clone();
-            let dur = self.files[&fid].durability;
-            let mod_path = unit.mod_path.clone();
-            let package = unit.package.clone();
-            let zir_key = QueryKey::new(QueryKind::ParseZir, format!("zir:{}", fid.0));
-
-            // Check duplicate imports (E-RES-001) & cross-module private import attempts (E-MOD-001)
-            check_imports(&ast, &src, &api_modules, &mut diags);
-
-            let mut item_keys: Vec<QueryKey> = Vec::new();
-            let mut local_consts: FxHashMap<String, ConstVal> = FxHashMap::default();
-            let mut local_layouts: FxHashMap<String, TypeLayout> = FxHashMap::default();
-
-            // Check ConstDecl (`Value` unit)
-            for nid in root_items(&ast) {
-                if ast.tags[nid.index()] == NodeTag::ConstDecl {
-                    let cname = ast.token_slice(&src, ast.main_tokens[nid.index()]).to_owned();
-                    let ms = ast.lhs[nid.index()] as usize;
-                    let expr_node = NodeId::new(ast.extra_data[ms + 2]);
-                    let mut visiting = FxHashSet::default();
-                    visiting.insert(cname.clone());
-                    let env = ConstEnv {
-                        known_consts: &local_consts,
-                        known_layouts: &global_layouts,
-                        visiting,
-                    };
-                    let val = eval_const_expr(&ast, &src, expr_node, &env, &mut diags);
-                    if let Some(v) = val {
-                        local_consts.insert(cname.clone(), v);
-                        let vbytes = v.to_bytes();
-                        let vkey = QueryKey::new(QueryKind::Value, format!("{mod_path}::{cname}"));
-                        let zk = zir_key.clone();
-                        self.db.execute_query(vkey.clone(), dur, |db| {
-                            let _ = db.source_text(fid);
-                            let _ = zk;
-                            let mut h = blake3::Hasher::new();
-                            h.update(b"VALUE");
-                            h.update(&vbytes);
-                            (*h.finalize().as_bytes(), vbytes)
-                        });
-                        item_keys.push(vkey);
+                        NodeTag::InterfaceDecl => {
+                            summary.public_symbols.insert(name.clone());
+                            summary.interfaces.insert(name.clone());
+                            all_iface_owners.insert(name, unit.package.clone());
+                        }
+                        NodeTag::TypeAliasDecl | NodeTag::ConstDecl => {
+                            summary.public_symbols.insert(name);
+                        }
+                        NodeTag::FnDecl => {
+                            summary.public_symbols.insert(name.clone());
+                            summary.declared_fns.insert(name.clone());
+                            let ms = ast.lhs[idx] as usize;
+                            let sig_node = NodeId::new(ast.extra_data[ms + 3]);
+                            let body_node = NodeId::new(ast.extra_data[ms + 4]);
+                            let sig = extract_fn_sig(ast, src, sig_node);
+                            summary.fn_sigs.insert(name.clone(), sig.clone());
+                            global_fn_sigs.insert(name.clone(), sig);
+                            if body_node.is_valid() {
+                                summary
+                                    .specialize_bodies
+                                    .push((name, fid, sig_node, body_node));
+                            }
+                        }
+                        NodeTag::ImplDecl => {
+                            let ms = ast.lhs[idx] as usize;
+                            let iface_n = NodeId::new(ast.extra_data[ms + 5]);
+                            let target_n = NodeId::new(ast.extra_data[ms + 6]);
+                            let key = impl_signature_key(ast, src, iface_n, target_n);
+                            summary.declared_impls.insert(key);
+                            let members = ast.extra_slice(ast.extra_data[ms + 7], ast.extra_data[ms + 8]);
+                            for &mraw in members {
+                                let mn = NodeId::new(mraw);
+                                if ast.tags[mn.index()] == NodeTag::FnDecl {
+                                    let mname = ast.token_slice(src, ast.main_tokens[mn.index()]).to_owned();
+                                    let mms = ast.lhs[mn.index()] as usize;
+                                    let sig = extract_fn_sig(ast, src, NodeId::new(ast.extra_data[mms + 3]));
+                                    summary.fn_sigs.insert(mname.clone(), sig.clone());
+                                    global_fn_sigs.insert(mname, sig);
+                                }
+                            }
+                        }
+                        _ => {}
                     }
                 }
+                api_modules.insert(unit.mod_path.clone(), summary);
             }
 
-            // Check StructDecl (`Layout` + `Type` + `@derive(Copy)` + `W-MEM-001` Shared cycle lint)
-            if let Some(summary) = api_modules.get(&mod_path) {
-                let mut struct_names: Vec<String> = summary.structs.keys().cloned().collect();
-                struct_names.sort();
-                for sname in struct_names {
-                    let sinfo = &summary.structs[&sname];
-                    // @derive(Copy) validation (E-DRV-001)
-                    if sinfo.derives.iter().any(|d| d == "Copy") {
+            // Pass 2b: Check `.arvel.api` imports, orphan rules, @derive(Copy), Shared[T] cycles, ConstExpr, Layouts, and ModuleApiHash!
+            for &fid in &file_ids {
+                let Some((_, unit)) = self.parsed_cache.get(&fid) else {
+                    continue;
+                };
+                if unit.kind != FileKind::Api {
+                    continue;
+                }
+                let src = self.files[&fid].text.clone();
+                let ast = unit.parsed.ast.clone();
+                let dur = self.files[&fid].durability;
+                let mod_path = unit.mod_path.clone();
+                let package = unit.package.clone();
+                let zir_key = QueryKey::new(QueryKind::ParseZir, format!("zir:{}", fid.0));
+
+                check_imports(&ast, &src, &api_modules, &mut api_diags);
+
+                let mut item_keys: Vec<QueryKey> = Vec::new();
+                let mut local_consts: FxHashMap<String, ConstVal> = FxHashMap::default();
+                let mut local_layouts: FxHashMap<String, TypeLayout> = FxHashMap::default();
+
+                // Check ConstDecl (`Value` unit)
+                for nid in root_items(&ast) {
+                    if ast.tags[nid.index()] == NodeTag::ConstDecl {
+                        let cname = ast.token_slice(&src, ast.main_tokens[nid.index()]).to_owned();
+                        let ms = ast.lhs[nid.index()] as usize;
+                        let expr_node = NodeId::new(ast.extra_data[ms + 2]);
+                        let mut visiting = FxHashSet::default();
+                        visiting.insert(cname.clone());
+                        let env = ConstEnv {
+                            known_consts: &local_consts,
+                            known_layouts: &global_layouts,
+                            visiting,
+                        };
+                        let val = eval_const_expr(&ast, &src, expr_node, &env, &mut api_diags);
+                        if let Some(v) = val {
+                            local_consts.insert(cname.clone(), v);
+                            let vbytes = v.to_bytes();
+                            let vkey = QueryKey::new(QueryKind::Value, format!("{mod_path}::{cname}"));
+                            let zk = zir_key.clone();
+                            self.db.execute_query(vkey.clone(), dur, |db| {
+                                let _ = db.source_text(fid);
+                                let _ = zk;
+                                let mut h = blake3::Hasher::new();
+                                h.update(b"VALUE");
+                                h.update(&vbytes);
+                                (*h.finalize().as_bytes(), vbytes)
+                            });
+                            api_unit_count += 1;
+                            item_keys.push(vkey);
+                        }
+                    }
+                }
+
+                // Check StructDecl (`Layout` + `Type` + `@derive(Copy)` + `W-MEM-001` Shared cycle lint)
+                if let Some(summary) = api_modules.get(&mod_path) {
+                    let mut struct_names: Vec<String> = summary.structs.keys().cloned().collect();
+                    struct_names.sort();
+                    for sname in struct_names {
+                        let sinfo = &summary.structs[&sname];
+                        if sinfo.derives.iter().any(|d| d == "Copy") {
+                            for (fname, fty) in &sinfo.fields {
+                                let is_copy = fty.is_copy_builtin()
+                                    || matches!(fty, Ty::Named { name, .. } if global_copy_types.contains(name.rsplit("::").next().unwrap_or(name)));
+                                if !is_copy {
+                                    api_diags.push(
+                                        DiagCode::EDrv001,
+                                        sinfo.span,
+                                        format!("cannot @derive(Copy) on '{sname}': field '{fname}' is non-Copy"),
+                                    );
+                                }
+                            }
+                        }
+
                         for (fname, fty) in &sinfo.fields {
-                            let is_copy = fty.is_copy_builtin()
-                                || matches!(fty, Ty::Named { name, .. } if global_copy_types.contains(name.rsplit("::").next().unwrap_or(name)));
-                            if !is_copy {
-                                diags.push(
-                                    DiagCode::EDrv001,
+                            if fty.contains_shared() && type_mentions_name(fty, &sname) {
+                                api_diags.push(
+                                    DiagCode::WMem001,
                                     sinfo.span,
-                                    format!("cannot @derive(Copy) on '{sname}': field '{fname}' is non-Copy"),
+                                    format!("potential strong Shared[T] reference cycle in '{sname}.{fname}'; use Arena[T]/Handle[T] or Weak[T]"),
+                                );
+                            }
+                        }
+
+                        let field_layouts: Vec<TypeLayout> = sinfo
+                            .fields
+                            .iter()
+                            .map(|(_, fty)| {
+                                TypeLayout::builtin_layout(fty)
+                                    .or_else(|| {
+                                        if let Ty::Named { name, .. } = fty {
+                                            let short = name.rsplit("::").next().unwrap_or(name);
+                                            local_layouts.get(short).or_else(|| global_layouts.get(short)).copied()
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                    .unwrap_or(TypeLayout::new(8, 8))
+                            })
+                            .collect();
+                        let layout = TypeLayout::compute_struct(&field_layouts, sinfo.stable_abi);
+                        local_layouts.insert(sname.clone(), layout);
+                        global_layouts.insert(sname.clone(), layout);
+
+                        // Compute concrete field byte offsets for M2/M3 `FieldExpr` & `arvel-abi`
+                        let mut concrete_fields = Vec::with_capacity(sinfo.fields.len());
+                        let mut cur_off: u64 = 0;
+                        let mut order: Vec<usize> = (0..sinfo.fields.len()).collect();
+                        if !sinfo.stable_abi {
+                            order.sort_by(|&a, &b| field_layouts[b].align.cmp(&field_layouts[a].align));
+                        }
+                        for fi in order {
+                            let fl = field_layouts[fi];
+                            let al = fl.align.max(1);
+                            cur_off = (cur_off + al - 1) & !(al - 1);
+                            concrete_fields.push(StructFieldInfo {
+                                name: sinfo.fields[fi].0.clone(),
+                                ty: sinfo.fields[fi].1.clone(),
+                                offset: cur_off,
+                            });
+                            cur_off = cur_off.saturating_add(fl.size);
+                        }
+                        global_structs.insert(
+                            sname.clone(),
+                            StructSummary {
+                                fields: concrete_fields,
+                                size: layout.size,
+                                align: layout.align,
+                                stable_abi: sinfo.stable_abi,
+                            },
+                        );
+
+                        let lkey = QueryKey::new(QueryKind::Layout, format!("{mod_path}::{sname}"));
+                        let mut lh = blake3::Hasher::new();
+                        lh.update(b"LAYOUT");
+                        lh.update(&[sinfo.stable_abi as u8]);
+                        lh.update(&layout.size.to_le_bytes());
+                        lh.update(&layout.align.to_le_bytes());
+                        for fl in &field_layouts {
+                            lh.update(&fl.size.to_le_bytes());
+                            lh.update(&fl.align.to_le_bytes());
+                        }
+                        let lhash = *lh.finalize().as_bytes();
+                        self.db.execute_query(lkey.clone(), dur, |db| {
+                            let _ = db.source_text(fid);
+                            (lhash, Vec::new())
+                        });
+                        api_unit_count += 1;
+                        item_keys.push(lkey);
+
+                        let tkey = QueryKey::new(QueryKind::Type, format!("{mod_path}::{sname}"));
+                        let mut th = blake3::Hasher::new();
+                        th.update(b"TYPE_STRUCT");
+                        th.update(sname.as_bytes());
+                        for (fnm, fty) in &sinfo.fields {
+                            th.update(fnm.as_bytes());
+                            th.update(&fty.structural_hash());
+                        }
+                        let thash = *th.finalize().as_bytes();
+                        self.db.execute_query(tkey.clone(), dur, |db| {
+                            let _ = db.source_text(fid);
+                            (thash, Vec::new())
+                        });
+                        api_unit_count += 1;
+                        item_keys.push(tkey);
+                    }
+
+                    // FnDecl `Type` units
+                    let mut fn_names: Vec<String> = summary.fn_sigs.keys().cloned().collect();
+                    fn_names.sort();
+                    for fname in fn_names {
+                        let sig = &summary.fn_sigs[&fname];
+                        let fkey = QueryKey::new(QueryKind::Type, format!("{mod_path}::fn::{fname}"));
+                        let mut fh = blake3::Hasher::new();
+                        fh.update(b"TYPE_FN");
+                        fh.update(fname.as_bytes());
+                        fh.update(&[sig.is_yield as u8, sig.ret_is_inout as u8]);
+                        for (m, pt) in &sig.params {
+                            fh.update(&m.to_le_bytes());
+                            fh.update(&pt.structural_hash());
+                        }
+                        fh.update(&sig.ret_ty.structural_hash());
+                        let fhash = *fh.finalize().as_bytes();
+                        self.db.execute_query(fkey.clone(), dur, |db| {
+                            let _ = db.source_text(fid);
+                            (fhash, Vec::new())
+                        });
+                        api_unit_count += 1;
+                        item_keys.push(fkey);
+                    }
+
+                    // Isolated Release-only SpecBodyHash (NEVER added to item_keys / ModuleApiHash!)
+                    for (sname, sfid, _, sbody) in &summary.specialize_bodies {
+                        let skey = QueryKey::new(QueryKind::SpecBodyHash, format!("{mod_path}::{sname}"));
+                        let shash = *blake3::hash(format!("{sname}:{}", sbody.0).as_bytes()).as_bytes();
+                        let target_fid = *sfid;
+                        self.db.execute_query(skey, dur, |db| {
+                            let _ = db.source_text(target_fid);
+                            (shash, Vec::new())
+                        });
+                        api_unit_count += 1;
+                    }
+                }
+
+                // Check strict local orphan rules (E-MOD-003) on all `.arvel.api` ImplDecls
+                let mut seen_impls: FxHashSet<String> = FxHashSet::default();
+                for nid in root_items(&ast) {
+                    if ast.tags[nid.index()] == NodeTag::ImplDecl {
+                        let ms = ast.lhs[nid.index()] as usize;
+                        let iface_n = NodeId::new(ast.extra_data[ms + 5]);
+                        let target_n = NodeId::new(ast.extra_data[ms + 6]);
+                        let span = node_span(&ast, nid);
+                        let key = impl_signature_key(&ast, &src, iface_n, target_n);
+                        if !seen_impls.insert(key.clone()) {
+                            api_diags.push(
+                                DiagCode::EMod003,
+                                span,
+                                format!("overlapping/duplicate impl declaration '{key}'"),
+                            );
+                        }
+                        if iface_n.is_valid() {
+                            let iface_name = ast.token_slice(&src, ast.main_tokens[iface_n.index()]);
+                            let target_name = ast.token_slice(&src, ast.main_tokens[target_n.index()]);
+                            let iface_local = all_iface_owners.get(iface_name).is_some_and(|p| p == &package);
+                            let target_local = all_type_owners.get(target_name).is_some_and(|p| p == &package);
+                            if !iface_local && !target_local {
+                                api_diags.push(
+                                    DiagCode::EMod003,
+                                    span,
+                                    format!(
+                                        "orphan impl violation: neither interface '{iface_name}' nor target type '{target_name}' is defined in package '{package}'"
+                                    ),
                                 );
                             }
                         }
                     }
-
-                    // Static strong Shared[T] cycle lint (W-MEM-001)
-                    for (fname, fty) in &sinfo.fields {
-                        if fty.contains_shared() && type_mentions_name(fty, &sname) {
-                            diags.push(
-                                DiagCode::WMem001,
-                                sinfo.span,
-                                format!("potential strong Shared[T] reference cycle in '{sname}.{fname}'; use Arena[T]/Handle[T] or Weak[T]"),
-                            );
-                        }
-                    }
-
-                    // Compute Layout unit
-                    let field_layouts: Vec<TypeLayout> = sinfo
-                        .fields
-                        .iter()
-                        .map(|(_, fty)| {
-                            TypeLayout::builtin_layout(fty)
-                                .or_else(|| {
-                                    if let Ty::Named { name, .. } = fty {
-                                        let short = name.rsplit("::").next().unwrap_or(name);
-                                        local_layouts.get(short).or_else(|| global_layouts.get(short)).copied()
-                                    } else {
-                                        None
-                                    }
-                                })
-                                .unwrap_or(TypeLayout::new(8, 8))
-                        })
-                        .collect();
-                    let layout = TypeLayout::compute_struct(&field_layouts, sinfo.stable_abi);
-                    local_layouts.insert(sname.clone(), layout);
-                    global_layouts.insert(sname.clone(), layout);
-
-                    let lkey = QueryKey::new(QueryKind::Layout, format!("{mod_path}::{sname}"));
-                    let mut lh = blake3::Hasher::new();
-                    lh.update(b"LAYOUT");
-                    lh.update(&[sinfo.stable_abi as u8]);
-                    lh.update(&layout.size.to_le_bytes());
-                    lh.update(&layout.align.to_le_bytes());
-                    for fl in &field_layouts {
-                        lh.update(&fl.size.to_le_bytes());
-                        lh.update(&fl.align.to_le_bytes());
-                    }
-                    let lhash = *lh.finalize().as_bytes();
-                    self.db.execute_query(lkey.clone(), dur, |db| {
-                        let _ = db.source_text(fid);
-                        (lhash, Vec::new())
-                    });
-                    item_keys.push(lkey);
-
-                    // Compute Type unit
-                    let tkey = QueryKey::new(QueryKind::Type, format!("{mod_path}::{sname}"));
-                    let mut th = blake3::Hasher::new();
-                    th.update(b"TYPE_STRUCT");
-                    th.update(sname.as_bytes());
-                    for (fnm, fty) in &sinfo.fields {
-                        th.update(fnm.as_bytes());
-                        th.update(&fty.structural_hash());
-                    }
-                    let thash = *th.finalize().as_bytes();
-                    self.db.execute_query(tkey.clone(), dur, |db| {
-                        let _ = db.source_text(fid);
-                        (thash, Vec::new())
-                    });
-                    item_keys.push(tkey);
                 }
 
-                // FnDecl `Type` units
-                let mut fn_names: Vec<String> = summary.fn_sigs.keys().cloned().collect();
-                fn_names.sort();
-                for fname in fn_names {
-                    let sig = &summary.fn_sigs[&fname];
-                    let fkey = QueryKey::new(QueryKind::Type, format!("{mod_path}::fn::{fname}"));
-                    let mut fh = blake3::Hasher::new();
-                    fh.update(b"TYPE_FN");
-                    fh.update(fname.as_bytes());
-                    fh.update(&[sig.is_yield as u8, sig.ret_is_inout as u8]);
-                    for (m, pt) in &sig.params {
-                        fh.update(&m.to_le_bytes());
-                        fh.update(&pt.structural_hash());
-                    }
-                    fh.update(&sig.ret_ty.structural_hash());
-                    let fhash = *fh.finalize().as_bytes();
-                    self.db.execute_query(fkey.clone(), dur, |db| {
-                        let _ = db.source_text(fid);
-                        (fhash, Vec::new())
-                    });
-                    item_keys.push(fkey);
-                }
-
-                // Isolated Release-only SpecBodyHash (NEVER added to item_keys / ModuleApiHash!)
-                for (sname, sfid, _, sbody) in &summary.specialize_bodies {
-                    let skey = QueryKey::new(QueryKind::SpecBodyHash, format!("{mod_path}::{sname}"));
-                    let shash = *blake3::hash(format!("{sname}:{}", sbody.0).as_bytes()).as_bytes();
-                    let target_fid = *sfid;
-                    self.db.execute_query(skey, dur, |db| {
-                        let _ = db.source_text(target_fid);
-                        (shash, Vec::new())
-                    });
-                }
+                let api_hash = self.db.compute_module_api_hash(fid, &mod_path, &item_keys, &[]);
+                api_unit_count += 1;
+                module_api_hashes.insert(mod_path, api_hash);
             }
 
-            // Check strict local orphan rules (E-MOD-003) on all `.arvel.api` ImplDecls
-            let mut seen_impls: FxHashSet<String> = FxHashSet::default();
-            for nid in root_items(&ast) {
-                if ast.tags[nid.index()] == NodeTag::ImplDecl {
-                    let ms = ast.lhs[nid.index()] as usize;
-                    let iface_n = NodeId::new(ast.extra_data[ms + 5]);
-                    let target_n = NodeId::new(ast.extra_data[ms + 6]);
-                    let span = node_span(&ast, nid);
-                    let key = impl_signature_key(&ast, &src, iface_n, target_n);
-                    if !seen_impls.insert(key.clone()) {
-                        diags.push(
-                            DiagCode::EMod003,
-                            span,
-                            format!("overlapping/duplicate impl declaration '{key}'"),
-                        );
-                    }
-                    if iface_n.is_valid() {
-                        let iface_name = ast.token_slice(&src, ast.main_tokens[iface_n.index()]);
-                        let target_name = ast.token_slice(&src, ast.main_tokens[target_n.index()]);
-                        let iface_local = all_iface_owners.get(iface_name).is_some_and(|p| p == &package);
-                        let target_local = all_type_owners.get(target_name).is_some_and(|p| p == &package);
-                        if !iface_local && !target_local {
-                            diags.push(
-                                DiagCode::EMod003,
-                                span,
-                                format!(
-                                    "orphan impl violation: neither interface '{iface_name}' nor target type '{target_name}' is defined in package '{package}'"
-                                ),
-                            );
-                        }
-                    }
-                }
-            }
-
-            let api_hash = self.db.compute_module_api_hash(fid, &mod_path, &item_keys, &[]);
-            module_api_hashes.insert(mod_path, api_hash);
+            self.api_state = CachedApiState {
+                valid: true,
+                api_modules,
+                global_fn_sigs,
+                global_structs,
+                global_copy_types,
+                module_api_hashes,
+                api_diags,
+                cached_api_unit_count: api_unit_count,
+            };
+        } else {
+            // Zero `.arvel.api` files changed -> O(1) ApiModuleSummary cache hit across all modules!
+            self.db.stats.cache_hits += self.api_state.cached_api_unit_count;
         }
 
-        // Phase 3: Check `.arvel.impl` firewall rules (`E-MOD-001`, `E-MOD-006`, `E-MOD-007`) and leaf `Body` units!
-        let mut impl_priv_symbols: FxHashMap<String, FxHashSet<String>> = FxHashMap::default();
-        let mut body_tasks: Vec<BodyTask> = Vec::new();
+        if !self.api_state.api_diags.is_empty() {
+            diags.extend(self.api_state.api_diags.clone());
+        }
 
+        // Phase 3: Check `.arvel.impl` firewall rules ONLY for changed impl files (or all if API changed)!
         for &fid in &file_ids {
-            let Some((_, unit)) = self.parsed_cache.get(&fid) else {
+            let Some((src_hash, unit)) = self.parsed_cache.get(&fid) else {
                 continue;
             };
             if unit.kind != FileKind::Impl {
                 continue;
             }
+            let needs_reindex = api_recomputed
+                || self
+                    .impl_cache
+                    .get(&fid)
+                    .is_none_or(|e| e.src_hash != *src_hash);
+            if !needs_reindex {
+                continue;
+            }
+            changed_impl_files.insert(fid);
             let src = &self.files[&fid].text;
             let ast = &unit.parsed.ast;
-            check_imports(ast, src, &api_modules, &mut diags);
+            let mut file_diags = DiagBag::new();
+            check_imports(ast, src, &self.api_state.api_modules, &mut file_diags);
 
-            let owner_api = api_modules.get(&unit.mod_path);
-            let priv_set = impl_priv_symbols.entry(unit.mod_path.clone()).or_default();
+            let owner_api = self.api_state.api_modules.get(&unit.mod_path);
+            let mut priv_set = FxHashSet::default();
+            let mut file_body_tasks = Vec::new();
 
             for (pos, nid) in root_items(ast).into_iter().enumerate() {
                 let idx = nid.index();
@@ -541,7 +652,7 @@ impl Workspace {
                         } else if let Some(api) = owner_api
                             && !api.declared_fns.contains(&name)
                         {
-                            diags.push(
+                            file_diags.push(
                                 DiagCode::EMod007,
                                 span,
                                 format!(
@@ -558,10 +669,9 @@ impl Workspace {
                             .get(pos)
                             .map(|d| d.semantic_blake3)
                             .unwrap_or(unit.zir.semantic_blake3);
-                        body_tasks.push(BodyTask {
+                        file_body_tasks.push(BodyTask {
                             fid,
-                            mod_path: unit.mod_path.clone(),
-                            fname: name,
+                            bkey: QueryKey::new(QueryKind::Body, format!("{}::{name}", unit.mod_path)),
                             sig_node,
                             body_node,
                             no_rc,
@@ -580,7 +690,7 @@ impl Workspace {
                         {
                             let key = impl_signature_key(ast, src, iface_n, target_n);
                             if !api.declared_impls.contains(&key) {
-                                diags.push(
+                                file_diags.push(
                                     DiagCode::EMod007,
                                     span,
                                     format!("un-prefixed impl '{key}' in '.arvel.impl' has no matching header in owning '.arvel.api'"),
@@ -605,10 +715,9 @@ impl Workspace {
                                     .get(pos)
                                     .map(|d| d.semantic_blake3)
                                     .unwrap_or(unit.zir.semantic_blake3);
-                                body_tasks.push(BodyTask {
+                                file_body_tasks.push(BodyTask {
                                     fid,
-                                    mod_path: unit.mod_path.clone(),
-                                    fname: format!("{name}::{mname}"),
+                                    bkey: QueryKey::new(QueryKind::Body, format!("{}::{name}::{mname}", unit.mod_path)),
                                     sig_node,
                                     body_node,
                                     no_rc,
@@ -624,52 +733,100 @@ impl Workspace {
                     _ => {}
                 }
             }
+
+            self.impl_cache.insert(
+                fid,
+                ImplFileCacheEntry {
+                    src_hash: *src_hash,
+                    mod_path: unit.mod_path.clone(),
+                    body_tasks: file_body_tasks,
+                    priv_symbols: priv_set,
+                    diags: file_diags,
+                },
+            );
         }
 
-        // Check E-MOD-006: `.arvel.api @specialize` bodies MUST NOT reference `.arvel.impl priv` symbols!
-        for (mod_path, api) in &api_modules {
-            let Some(privs) = impl_priv_symbols.get(mod_path) else {
-                continue;
-            };
-            for (fname, sfid, _, sbody) in &api.specialize_bodies {
-                if let Some((_, u)) = self.parsed_cache.get(sfid) {
-                    let src = &self.files[sfid].text;
-                    let ast = &u.parsed.ast;
-                    // Scan identifiers inside the `.arvel.api` `@specialize` body
-                    for idx in 0..ast.node_count() {
-                        if ast.tags[idx] == NodeTag::IdentExpr {
-                            let ident = ast.token_slice(src, ast.main_tokens[idx]);
-                            if privs.contains(ident) {
-                                diags.push(
-                                    DiagCode::EMod006,
-                                    node_span(ast, NodeId::new(idx as u32)),
-                                    format!(
-                                        "'@specialize' body '{fname}' in '.arvel.api' cannot reference 'priv' declaration '{ident}' from '.arvel.impl'"
-                                    ),
-                                );
-                            }
+        // Collect cached impl firewall diagnostics
+        for &fid in &file_ids {
+            if let Some(entry) = self.impl_cache.get(&fid)
+                && !entry.diags.is_empty()
+            {
+                diags.extend(entry.diags.clone());
+            }
+        }
+
+        // Check E-MOD-006 ONLY for modules where API or matching impl changed!
+        if api_recomputed || !changed_impl_files.is_empty() {
+            let changed_mods: FxHashSet<&str> = changed_impl_files
+                .iter()
+                .filter_map(|fid| self.impl_cache.get(fid).map(|e| e.mod_path.as_str()))
+                .collect();
+            for (mod_path, api) in &self.api_state.api_modules {
+                if api.specialize_bodies.is_empty() {
+                    continue;
+                }
+                if !api_recomputed && !changed_mods.contains(mod_path.as_str()) {
+                    continue;
+                }
+                let mut privs: FxHashSet<&str> = FxHashSet::default();
+                for entry in self.impl_cache.values() {
+                    if &entry.mod_path == mod_path {
+                        for p in &entry.priv_symbols {
+                            privs.insert(p.as_str());
                         }
                     }
-                    let _ = sbody;
+                }
+                if privs.is_empty() {
+                    continue;
+                }
+                for (fname, sfid, _, sbody) in &api.specialize_bodies {
+                    if let Some((_, u)) = self.parsed_cache.get(sfid) {
+                        let src = &self.files[sfid].text;
+                        let ast = &u.parsed.ast;
+                        for idx in 0..ast.node_count() {
+                            if ast.tags[idx] == NodeTag::IdentExpr {
+                                let ident = ast.token_slice(src, ast.main_tokens[idx]);
+                                if privs.contains(ident) {
+                                    diags.push(
+                                        DiagCode::EMod006,
+                                        node_span(ast, NodeId::new(idx as u32)),
+                                        format!(
+                                            "'@specialize' body '{fname}' in '.arvel.api' cannot reference 'priv' declaration '{ident}' from '.arvel.impl'"
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                        let _ = sbody;
+                    }
                 }
             }
         }
 
         // Phase 4: Execute strict leaf `Body` queries with incremental backdating + Rayon parallelism!
         let mut bodies_to_run: Vec<BodyTask> = Vec::new();
-        for task in body_tasks {
-            let bkey = QueryKey::new(QueryKind::Body, format!("{}::{}", task.mod_path, task.fname));
-            let dur = self.files[&task.fid].durability;
-            let backdated_before = self.db.stats.backdated;
-            let mut ran_query = false;
-            self.db.execute_query(bkey, dur, |db| {
-                let _ = db.source_text(task.fid);
-                ran_query = true;
-                (task.decl_hash, Vec::new())
-            });
-            let was_backdated = self.db.stats.backdated > backdated_before;
-            if ran_query && !was_backdated {
-                bodies_to_run.push(task);
+        for &fid in &file_ids {
+            let Some(entry) = self.impl_cache.get(&fid) else {
+                continue;
+            };
+            if !api_recomputed && !changed_impl_files.contains(&fid) {
+                // Unchanged `.arvel.impl` file with unchanged API -> O(1) cache hit for all its Body units!
+                self.db.stats.cache_hits += entry.body_tasks.len();
+                continue;
+            }
+            let dur = self.files[&fid].durability;
+            for task in &entry.body_tasks {
+                let backdated_before = self.db.stats.backdated;
+                let mut ran_query = false;
+                self.db.execute_query(task.bkey.clone(), dur, |db| {
+                    let _ = db.source_text(task.fid);
+                    ran_query = true;
+                    (task.decl_hash, Vec::new())
+                });
+                let was_backdated = self.db.stats.backdated > backdated_before;
+                if ran_query && !was_backdated {
+                    bodies_to_run.push(task.clone());
+                }
             }
         }
 
@@ -683,8 +840,9 @@ impl Workspace {
                 let mut checker = BodyChecker::new(
                     ast,
                     src,
-                    &global_fn_sigs,
-                    &global_copy_types,
+                    &self.api_state.global_fn_sigs,
+                    &self.api_state.global_structs,
+                    &self.api_state.global_copy_types,
                     task.no_rc,
                     task.is_yield,
                 );
@@ -711,7 +869,7 @@ impl Workspace {
         CheckReport {
             diags,
             stats: self.db.stats.clone(),
-            module_api_hashes,
+            module_api_hashes: self.api_state.module_api_hashes.clone(),
             total_files: self.files.len(),
             total_bodies_checked,
         }

@@ -75,6 +75,28 @@ struct ActiveLock {
     mode: AccessMode,
 }
 
+/// Concrete struct field layout & type summary from `.arvel.api`.
+#[derive(Clone, Debug)]
+pub struct StructFieldInfo {
+    pub name: String,
+    pub ty: Ty,
+    pub offset: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct StructSummary {
+    pub fields: Vec<StructFieldInfo>,
+    pub size: u64,
+    pub align: u64,
+    pub stable_abi: bool,
+}
+
+impl StructSummary {
+    pub fn field(&self, name: &str) -> Option<&StructFieldInfo> {
+        self.fields.iter().find(|f| f.name == name)
+    }
+}
+
 /// Function signature summary from `.arvel.api` (NEVER from callee Body).
 #[derive(Clone, Debug)]
 pub struct FnSigSummary {
@@ -88,6 +110,7 @@ pub struct BodyChecker<'a> {
     pub ast: &'a Ast,
     pub src: &'a str,
     pub fn_sigs: &'a FxHashMap<String, FnSigSummary>,
+    pub structs: &'a FxHashMap<String, StructSummary>,
     pub copy_types: &'a FxHashSet<String>,
     pub no_rc: bool,
     pub is_yield_fn: bool,
@@ -105,6 +128,7 @@ impl<'a> BodyChecker<'a> {
         ast: &'a Ast,
         src: &'a str,
         fn_sigs: &'a FxHashMap<String, FnSigSummary>,
+        structs: &'a FxHashMap<String, StructSummary>,
         copy_types: &'a FxHashSet<String>,
         no_rc: bool,
         is_yield_fn: bool,
@@ -113,6 +137,7 @@ impl<'a> BodyChecker<'a> {
             ast,
             src,
             fn_sigs,
+            structs,
             copy_types,
             no_rc,
             is_yield_fn,
@@ -435,11 +460,16 @@ impl<'a> BodyChecker<'a> {
                     } else {
                         self.check_access(&path, AccessMode::Write, span);
                     }
-                    if path.segs.is_empty()
-                        && let Some(b) = self.lookup(&path.root)
-                    {
-                        let lhs_ty = b.ty.clone();
-                        let _ = self.infer.unify(&lhs_ty, &rhs_ty, span, &mut self.diags);
+                    if path.segs.is_empty() {
+                        if let Some(b) = self.lookup(&path.root) {
+                            let lhs_ty = b.ty.clone();
+                            let _ = self.infer.unify(&lhs_ty, &rhs_ty, span, &mut self.diags);
+                        }
+                    } else if self.ast.tags[lhs.index()] == NodeTag::FieldExpr {
+                        let lhs_ty = self.resolve_field_expr_type(lhs, span);
+                        if !matches!(lhs_ty, Ty::Error) {
+                            let _ = self.infer.unify(&lhs_ty, &rhs_ty, span, &mut self.diags);
+                        }
                     }
                 }
                 Ty::Unit
@@ -571,11 +601,7 @@ impl<'a> BodyChecker<'a> {
                 let _ = self.synth_expr(NodeId::new(self.ast.lhs[idx]));
                 self.lower_type_node(NodeId::new(self.ast.rhs[idx]))
             }
-            NodeTag::FieldExpr => {
-                let base = NodeId::new(self.ast.lhs[idx]);
-                let _ = self.synth_expr(base);
-                self.infer.fresh_meta(self.depth)
-            }
+            NodeTag::FieldExpr => self.resolve_field_expr_type(expr, span),
             NodeTag::IndexExpr => {
                 let base = NodeId::new(self.ast.lhs[idx]);
                 let index = NodeId::new(self.ast.rhs[idx]);
@@ -958,6 +984,56 @@ impl<'a> BodyChecker<'a> {
             return sig.ret_ty.clone();
         }
         self.infer.fresh_meta(self.depth)
+    }
+
+    fn resolve_field_expr_type(&mut self, expr: NodeId, span: Span) -> Ty {
+        let idx = expr.index();
+        let base = NodeId::new(self.ast.lhs[idx]);
+        let field_name = self.ast.token_slice(self.src, self.ast.main_tokens[idx]);
+        let base_raw = self.synth_expr(base);
+        let base_ty = self.infer.resolve(&base_raw);
+        match &base_ty {
+            Ty::Named { name, .. } => {
+                let short = name.rsplit("::").next().unwrap_or(name);
+                if let Some(sinfo) = self.structs.get(short).or_else(|| self.structs.get(name)) {
+                    if let Some(f) = sinfo.field(field_name) {
+                        f.ty.clone()
+                    } else {
+                        self.diags.push(
+                            DiagCode::ETyp003,
+                            span,
+                            format!("unknown field '{field_name}' on struct '{short}'"),
+                        );
+                        Ty::Error
+                    }
+                } else {
+                    self.infer.fresh_meta(self.depth)
+                }
+            }
+            Ty::I8
+            | Ty::I16
+            | Ty::I32
+            | Ty::I64
+            | Ty::Isize
+            | Ty::U8
+            | Ty::U16
+            | Ty::U32
+            | Ty::U64
+            | Ty::Usize
+            | Ty::F32
+            | Ty::F64
+            | Ty::Bool
+            | Ty::Char
+            | Ty::Unit => {
+                self.diags.push(
+                    DiagCode::ETyp003,
+                    span,
+                    format!("cannot access field '{field_name}' on primitive type '{base_ty:?}'"),
+                );
+                Ty::Error
+            }
+            _ => self.infer.fresh_meta(self.depth),
+        }
     }
 
     pub fn lower_type_node(&self, node: NodeId) -> Ty {
