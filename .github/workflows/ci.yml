@@ -28,27 +28,27 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - name: Install LLVM 20, Clang 20, CMake, Ninja, and mold
+      - name: Install LLVM 22, Clang 22, CMake, Ninja, and mold
         run: |
           sudo apt-get update
-          sudo apt-get install -y wget lsb-release software-properties-common gnupg cmake ninja-build mold libzstd-dev
+          sudo apt-get install -y wget lsb-release software-properties-common gnupg cmake ninja-build mold libzstd-dev libedit-dev libcurl4-openssl-dev
           wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh
           chmod +x /tmp/llvm.sh
-          sudo /tmp/llvm.sh 20
-          sudo apt-get install -y llvm-20-dev clang-20 lld-20
-          sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-20 100
-          sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-20 100
+          sudo /tmp/llvm.sh 22
+          sudo apt-get install -y llvm-22-dev clang-22 lld-22
+          sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-22 100
+          sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-22 100
           clang --version
           mold --version
-          llvm-config-20 --version --cmakedir
+          llvm-config-22 --version --cmakedir
       - name: Clone and Build TPDE-LLVM + C++20 arvel_llvm_bridge (-DARVEL_ENABLE_TPDE=ON)
         run: |
           git clone --depth 1 --recurse-submodules https://github.com/tpde2/tpde.git /tmp/tpde
           cmake -S crates/arvel-llvm-bridge/cpp -B build-bridge -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER=clang-20 \
-            -DCMAKE_CXX_COMPILER=clang++-20 \
-            -DLLVM_DIR=/usr/lib/llvm-20/lib/cmake/llvm \
+            -DCMAKE_C_COMPILER=clang-22 \
+            -DCMAKE_CXX_COMPILER=clang++-22 \
+            -DLLVM_DIR=/usr/lib/llvm-22/lib/cmake/llvm \
             -DARVEL_ENABLE_TPDE=ON \
             -DARVEL_TPDE_SOURCE_DIR=/tmp/tpde
           cmake --build build-bridge -j$(nproc)
@@ -63,11 +63,11 @@ jobs:
           target/release/arvel build /tmp/arvel_100k/arvel --tier1 --timings --out /tmp/arvel_100k_dev
       - name: Live TPDE-LLVM vs LLVM -O0 vs LLVM -O3 Speedup & mold Parity Benchmark
         run: |
-          clang-20 -std=c11 -O3 -c runtime/arvel_rt.c -o /tmp/arvel_rt.o
+          clang-22 -std=c11 -O3 -c runtime/arvel_rt.c -o /tmp/arvel_rt.o
           # 1. 100K LOC (20 CGU .ll modules emitted by `arvel build`)
           ./build-bridge/arvel_tpde_bench 100K_LOC /tmp/tpde_100k /tmp/arvel_build_dev_tier1/*.ll
-          time clang-20 -fuse-ld=mold /tmp/tpde_100k/tpde/*.o /tmp/arvel_rt.o -lm -o /tmp/100k_tpde
-          time clang-20 -fuse-ld=mold /tmp/tpde_100k/o3/*.o /tmp/arvel_rt.o -lm -o /tmp/100k_o3
+          time clang-22 -fuse-ld=mold /tmp/tpde_100k/tpde/*.o /tmp/arvel_rt.o -lm -o /tmp/100k_tpde
+          time clang-22 -fuse-ld=mold /tmp/tpde_100k/o3/*.o /tmp/arvel_rt.o -lm -o /tmp/100k_o3
           CHK_TPDE=$(/tmp/100k_tpde)
           CHK_O3=$(/tmp/100k_o3)
           echo "100K_LOC PARITY: TPDE=$CHK_TPDE O3=$CHK_O3"
@@ -78,8 +78,8 @@ jobs:
             rm -rf /tmp/arvel_build_dev_tier1
             target/release/arvel build bench/real-world/$prog/arvel --tier1 --out /tmp/rw_${prog}_cli
             ./build-bridge/arvel_tpde_bench "$prog" "/tmp/tpde_${prog}" /tmp/arvel_build_dev_tier1/*.ll
-            clang-20 -fuse-ld=mold /tmp/tpde_${prog}/tpde/*.o /tmp/arvel_rt.o -lm -o /tmp/rw_${prog}_tpde
-            clang-20 -fuse-ld=mold /tmp/tpde_${prog}/o3/*.o /tmp/arvel_rt.o -lm -o /tmp/rw_${prog}_o3
+            clang-22 -fuse-ld=mold /tmp/tpde_${prog}/tpde/*.o /tmp/arvel_rt.o -lm -o /tmp/rw_${prog}_tpde
+            clang-22 -fuse-ld=mold /tmp/tpde_${prog}/o3/*.o /tmp/arvel_rt.o -lm -o /tmp/rw_${prog}_o3
             C1=$(/tmp/rw_${prog}_tpde)
             C2=$(/tmp/rw_${prog}_o3)
             echo "REALWORLD [$prog] LINUX ELF PARITY: TPDE=$C1 O3=$C2"

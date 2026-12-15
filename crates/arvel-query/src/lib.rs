@@ -158,8 +158,8 @@ impl QueryDb {
         self.curr_rev.0 += 1;
         let rev = self.curr_rev;
         // A change at durability D invalidates queries with durability <= D.
-        for d in 0..=(durability as usize) {
-            self.last_changed[d] = rev;
+        for slot in self.last_changed.iter_mut().take(durability as usize + 1) {
+            *slot = rev;
         }
         self.sources.insert(file, (text, durability, hash, rev));
         // Mirror into memo table so Red-Green dep checking handles SourceFile uniformly

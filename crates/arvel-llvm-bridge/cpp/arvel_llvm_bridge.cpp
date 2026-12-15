@@ -63,7 +63,11 @@ extern "C" ArvelBridgeResult arvel_bridge_compile_ir(const ArvelBridgeRequest* r
 
     std::string triple_str = (req->target_triple && req->target_triple[0] != '\0')
         ? std::string(req->target_triple)
+#if LLVM_VERSION_MAJOR >= 21
+        : mod->getTargetTriple().str();
+#else
         : mod->getTargetTriple();
+#endif
     llvm::Triple triple(triple_str);
 
 #ifdef ARVEL_ENABLE_TPDE
@@ -93,7 +97,11 @@ extern "C" ArvelBridgeResult arvel_bridge_compile_ir(const ArvelBridgeRequest* r
 
     // Tier-2 Release (-O2/-O3) OR Windows/macOS/full-debug Tier-1 LLVM FastISel fallback (INV-11)
     std::string lookup_err;
+#if LLVM_VERSION_MAJOR >= 21
+    const llvm::Target* target = llvm::TargetRegistry::lookupTarget(triple, lookup_err);
+#else
     const llvm::Target* target = llvm::TargetRegistry::lookupTarget(triple_str, lookup_err);
+#endif
     if (!target) {
         set_err(res, "TargetRegistry lookup failed: " + lookup_err);
         return res;
@@ -109,7 +117,11 @@ extern "C" ArvelBridgeResult arvel_bridge_compile_ir(const ArvelBridgeRequest* r
                                                    : llvm::CodeGenOptLevel::Default);
 
     std::unique_ptr<llvm::TargetMachine> tm(
+#if LLVM_VERSION_MAJOR >= 21
+        target->createTargetMachine(triple, "generic", "", opts, llvm::Reloc::PIC_, std::nullopt, cg_opt));
+#else
         target->createTargetMachine(triple_str, "generic", "", opts, llvm::Reloc::PIC_, std::nullopt, cg_opt));
+#endif
     if (!tm) {
         set_err(res, "createTargetMachine returned null");
         return res;
