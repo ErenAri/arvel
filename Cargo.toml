@@ -6,6 +6,10 @@ members = [
     "crates/arvel-zir",
     "crates/arvel-query",
     "crates/arvel-sema",
+    "crates/arvel-air",
+    "crates/arvel-abi",
+    "crates/arvel-llvm-bridge",
+    "crates/arvel-link",
     "crates/arvel-cli",
     "bench/synth-100k",
 ]
@@ -26,6 +30,10 @@ arvel-syntax = { path = "crates/arvel-syntax" }
 arvel-zir = { path = "crates/arvel-zir" }
 arvel-query = { path = "crates/arvel-query" }
 arvel-sema = { path = "crates/arvel-sema" }
+arvel-air = { path = "crates/arvel-air" }
+arvel-abi = { path = "crates/arvel-abi" }
+arvel-llvm-bridge = { path = "crates/arvel-llvm-bridge" }
+arvel-link = { path = "crates/arvel-link" }
 
 [profile.release]
 opt-level = 3

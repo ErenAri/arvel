@@ -1,0 +1,381 @@
+//! End-to-End ARVEL Native Compilation Pipeline (M1+M2 -> M3 Braun SSA & CanonIr -> M4 LLVM/TPDE & Linker).
+
+use arvel_abi::{CanonBlock, CanonFn, CanonInst, CanonModule, CanonOp, CanonTy, lower_air_to_canon};
+use arvel_air::lower_fn_body_to_air;
+use arvel_base::{FileId, NodeId};
+use arvel_link::{LinkProfile, LinkRequest, host_linker, measure_text_section_bytes};
+use arvel_llvm_bridge::{
+    CodegenConfig, CodegenTier, compile_canon_module_to_obj, compile_runtime_obj,
+};
+use arvel_query::Durability;
+use arvel_sema::{SourceInput, Workspace};
+use arvel_syntax::{Ast, FileKind, NodeTag};
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::time::Instant;
+
+pub struct BuildOptions {
+    pub tier: CodegenTier,
+    pub release: bool,
+    pub timings: bool,
+    pub inc_stats: bool,
+    pub bench_edit: bool,
+    pub out_exe: Option<PathBuf>,
+}
+
+pub struct BuildSummary {
+    pub exe_path: PathBuf,
+}
+
+fn find_runtime_c() -> Option<PathBuf> {
+    for cand in [
+        PathBuf::from("runtime/arvel_rt.c"),
+        PathBuf::from("../runtime/arvel_rt.c"),
+        PathBuf::from("../../runtime/arvel_rt.c"),
+    ] {
+        if cand.exists() {
+            return Some(cand);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        for up in [dir, dir.parent().unwrap_or(dir), dir.parent().and_then(|p| p.parent()).unwrap_or(dir)] {
+            let p = up.join("runtime/arvel_rt.c");
+            if p.exists() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+/// Lower a set of `.arvel.impl` files belonging to one package CGU into a single `CanonModule`.
+fn lower_package_to_canon(
+    pkg_name: &str,
+    files: &[(FileId, String)],
+    all_fn_arities: &FxHashMap<String, usize>,
+) -> CanonModule {
+    let mut functions: Vec<CanonFn> = Vec::new();
+    let mut defined_names: FxHashSet<String> = FxHashSet::default();
+    let mut called_names: FxHashSet<String> = FxHashSet::default();
+
+    for &(fid, ref src) in files {
+        let parsed = arvel_syntax::parse_file(fid, src);
+        let ast = &parsed.ast;
+        for nid in top_level_items(ast) {
+            if ast.tags[nid.index()] == NodeTag::FnDecl {
+                let fname = ast.token_slice(src, ast.main_tokens[nid.index()]).to_owned();
+                let ms = ast.lhs[nid.index()] as usize;
+                let sig_node = NodeId::new(ast.extra_data[ms + 3]);
+                let body_node = NodeId::new(ast.extra_data[ms + 4]);
+                if !body_node.is_valid() {
+                    continue;
+                }
+                let air = lower_fn_body_to_air(ast, src, &fname, sig_node, body_node);
+                let param_count = count_sig_params(ast, sig_node);
+                let params: Vec<(String, CanonTy)> = (0..param_count)
+                    .map(|i| (format!("p{i}"), CanonTy::I64))
+                    .collect();
+                let ret_ty = if fname == "main" {
+                    CanonTy::I32
+                } else {
+                    CanonTy::I64
+                };
+                let mut cfn = lower_air_to_canon(&air, params, CanonTy::I64);
+                if fname == "main" {
+                    // Wrap `main` to return i32 0 (after printing checksum if computed)
+                    cfn.name = "arvel_user_main".into();
+                    defined_names.insert("arvel_user_main".into());
+                } else {
+                    defined_names.insert(fname.clone());
+                }
+                for b in &cfn.blocks {
+                    for inst in &b.insts {
+                        if let CanonOp::Call { callee, .. } = &inst.op {
+                            called_names.insert(callee.clone());
+                        }
+                    }
+                }
+                let _ = ret_ty;
+                functions.push(cfn);
+            }
+        }
+    }
+
+    // If this CGU defines `arvel_user_main`, emit C-ABI `int main()` entrypoint calling it and printing hex checksum!
+    if defined_names.contains("arvel_user_main") {
+        functions.push(CanonFn {
+            name: "main".into(),
+            params: Vec::new(),
+            ret_ty: CanonTy::I32,
+            blocks: vec![CanonBlock {
+                id: 0,
+                insts: vec![
+                    CanonInst {
+                        id: 0,
+                        ty: CanonTy::I64,
+                        op: CanonOp::Call {
+                            callee: "arvel_user_main".into(),
+                            args: Vec::new(),
+                        },
+                    },
+                    CanonInst {
+                        id: 1,
+                        ty: CanonTy::Void,
+                        op: CanonOp::Call {
+                            callee: "arvel_print_u64_hex".into(),
+                            args: vec![0],
+                        },
+                    },
+                    CanonInst {
+                        id: 2,
+                        ty: CanonTy::I32,
+                        op: CanonOp::ConstI64(0),
+                    },
+                    CanonInst {
+                        id: 3,
+                        ty: CanonTy::Void,
+                        op: CanonOp::Ret { val: Some(2) },
+                    },
+                ],
+            }],
+            is_exported: true,
+        });
+    }
+
+    let mut extern_decls = Vec::new();
+    let mut sorted_calls: Vec<String> = called_names.into_iter().collect();
+    sorted_calls.sort();
+    for callee in sorted_calls {
+        if defined_names.contains(&callee) || callee.starts_with("arvel_") {
+            continue;
+        }
+        let arity = all_fn_arities.get(&callee).copied().unwrap_or(1);
+        extern_decls.push((callee, vec![CanonTy::I64; arity], CanonTy::I64));
+    }
+
+    CanonModule {
+        name: pkg_name.replace(['/', '\\', ':', '-'], "_"),
+        functions,
+        extern_decls,
+    }
+}
+
+fn top_level_items(ast: &Ast) -> Vec<NodeId> {
+    if !ast.root.is_valid() {
+        return Vec::new();
+    }
+    let meta_s = ast.lhs[ast.root.index()] as usize;
+    if meta_s + 5 > ast.extra_data.len() {
+        return Vec::new();
+    }
+    ast.extra_slice(ast.extra_data[meta_s + 3], ast.extra_data[meta_s + 4])
+        .iter()
+        .map(|&n| NodeId::new(n))
+        .collect()
+}
+
+fn count_sig_params(ast: &Ast, sig_node: NodeId) -> usize {
+    if !sig_node.is_valid() {
+        return 0;
+    }
+    let sms = ast.lhs[sig_node.index()] as usize;
+    ast.extra_data[sms + 4] as usize
+}
+
+pub fn run_build_pipeline(
+    loaded: Vec<(FileId, PathBuf, String, FileKind, String)>,
+    total_lines: usize,
+    read_ms: f64,
+    opts: &BuildOptions,
+) -> Result<BuildSummary, String> {
+    let t_total = Instant::now();
+    let mut ws = Workspace::new();
+    let mut first_impl: Option<(FileId, String, String)> = None; // (fid, pkg, text)
+    let mut pkg_impl_files: BTreeMap<String, Vec<(FileId, String)>> = BTreeMap::new();
+    let mut all_fn_arities: FxHashMap<String, usize> = FxHashMap::default();
+
+    for (fid, p, pkg, kind, txt) in loaded {
+        if kind == FileKind::Impl {
+            if first_impl.is_none() {
+                first_impl = Some((fid, pkg.clone(), txt.clone()));
+            }
+            pkg_impl_files
+                .entry(pkg.clone())
+                .or_default()
+                .push((fid, txt.clone()));
+            // Quick arity scan for cross-package extern declarations
+            let parsed = arvel_syntax::parse_file(fid, &txt);
+            for nid in top_level_items(&parsed.ast) {
+                if parsed.ast.tags[nid.index()] == NodeTag::FnDecl {
+                    let fname = parsed
+                        .ast
+                        .token_slice(&txt, parsed.ast.main_tokens[nid.index()])
+                        .to_owned();
+                    let ms = parsed.ast.lhs[nid.index()] as usize;
+                    let sig = NodeId::new(parsed.ast.extra_data[ms + 3]);
+                    all_fn_arities.insert(fname, count_sig_params(&parsed.ast, sig));
+                }
+            }
+        }
+        let dur = if kind == FileKind::Api {
+            Durability::Medium
+        } else {
+            Durability::Low
+        };
+        ws.set_file(SourceInput {
+            file: fid,
+            package: pkg,
+            path: p.to_string_lossy().into_owned(),
+            kind,
+            durability: dur,
+            text: txt,
+        });
+    }
+
+    let t_check = Instant::now();
+    let report = ws.check();
+    let check_ms = t_check.elapsed().as_secs_f64() * 1000.0;
+    if report.diags.has_errors() {
+        let mut msg = String::from("semantic check failed:\n");
+        for d in report.diags.items().iter().take(20) {
+            msg.push_str(&format!("  {d}\n"));
+        }
+        return Err(msg);
+    }
+
+    let tier_tag = match opts.tier {
+        CodegenTier::Tier1Dev => "dev_tier1",
+        CodegenTier::Tier2Release => "rel_tier2",
+    };
+    let build_dir = std::env::temp_dir().join(format!("arvel_build_{tier_tag}"));
+    std::fs::create_dir_all(&build_dir).map_err(|e| format!("mkdir failed: {e}"))?;
+
+    let rt_c = find_runtime_c().ok_or_else(|| "could not locate runtime/arvel_rt.c".to_owned())?;
+    let rt_ext = if cfg!(target_os = "windows") { "obj" } else { "o" };
+    let rt_obj = build_dir.join(format!("arvel_rt.{rt_ext}"));
+    compile_runtime_obj(&rt_c, &rt_obj, opts.tier)?;
+
+    let cg_cfg = if opts.release || opts.tier == CodegenTier::Tier2Release {
+        CodegenConfig::release()
+    } else {
+        CodegenConfig::dev()
+    };
+
+    // Parallel per-package CGU lowering (AIR -> CanonIr -> Legalized LLVM IR -> Native .obj)
+    let t_cg = Instant::now();
+    let pkg_entries: Vec<(String, Vec<(FileId, String)>)> = pkg_impl_files.clone().into_iter().collect();
+    let cg_results: Result<Vec<(String, PathBuf)>, String> = pkg_entries
+        .par_iter()
+        .map(|(pkg, files)| {
+            let cmod = lower_package_to_canon(pkg, files, &all_fn_arities);
+            let res = compile_canon_module_to_obj(&cmod, &build_dir, &cg_cfg)?;
+            Ok((pkg.clone(), res.obj_path))
+        })
+        .collect();
+    let pkg_objs = cg_results?;
+    let codegen_ms = t_cg.elapsed().as_secs_f64() * 1000.0;
+
+    let exe_path = opts.out_exe.clone().unwrap_or_else(|| {
+        let ext = if cfg!(target_os = "windows") { "exe" } else { "out" };
+        build_dir.join(format!("arvel_app.{ext}"))
+    });
+
+    let mut all_objs: Vec<PathBuf> = pkg_objs.iter().map(|(_, p)| p.clone()).collect();
+    all_objs.push(rt_obj.clone());
+
+    let linker = host_linker();
+    let link_rep = linker.link(&LinkRequest {
+        objects: all_objs.clone(),
+        output_exe: exe_path.clone(),
+        profile: if opts.release {
+            LinkProfile::Release
+        } else {
+            LinkProfile::Dev
+        },
+        split_dwarf: cg_cfg.split_dwarf,
+        dynamic_components: Vec::new(),
+    })?;
+    let total_ms = t_total.elapsed().as_secs_f64() * 1000.0;
+    let text_bytes = measure_text_section_bytes(&exe_path);
+
+    if opts.timings || opts.inc_stats {
+        println!(
+            "arvel build ({tier_tag}): files={} loc={} cgus={} read_ms={:.2} check_ms={:.2} codegen_ms={:.2} link_ms={:.2} total_ms={:.2} linker={} text_bytes={}",
+            report.total_files,
+            total_lines,
+            pkg_objs.len(),
+            read_ms,
+            check_ms,
+            codegen_ms,
+            link_rep.link_ms,
+            total_ms,
+            link_rep.driver_name,
+            text_bytes.unwrap_or(0)
+        );
+    }
+
+    // Optional in-process 1-line `.arvel.impl` Body edit -> incremental check + 1-CGU codegen + relink!
+    if opts.bench_edit
+        && let Some((fid, edited_pkg, orig_txt)) = first_impl
+    {
+        let edited = orig_txt.replacen(" + 1", " + 2", 1);
+        let mutated = if edited == orig_txt {
+            format!("{orig_txt}\n// inc edit\n")
+        } else {
+            edited
+        };
+        let t_inc_total = Instant::now();
+        let t_inc_check = Instant::now();
+        ws.update_file_text(fid, mutated.clone());
+        let inc_report = ws.check();
+        let inc_check_ms = t_inc_check.elapsed().as_secs_f64() * 1000.0;
+
+        // Recompile ONLY the 1 edited package CGU!
+        let t_inc_cg = Instant::now();
+        if let Some(files) = pkg_impl_files.get_mut(&edited_pkg) {
+            for (f, txt) in files.iter_mut() {
+                if *f == fid {
+                    *txt = mutated.clone();
+                }
+            }
+            let cmod = lower_package_to_canon(&edited_pkg, files, &all_fn_arities);
+            let _ = compile_canon_module_to_obj(&cmod, &build_dir, &cg_cfg)?;
+        }
+        let inc_cg_ms = t_inc_cg.elapsed().as_secs_f64() * 1000.0;
+
+        // Relink using cached 19 unchanged .obj files + 1 recompiled .obj + runtime .obj!
+        let inc_link = linker.link(&LinkRequest {
+            objects: all_objs,
+            output_exe: exe_path.clone(),
+            profile: if opts.release {
+                LinkProfile::Release
+            } else {
+                LinkProfile::Dev
+            },
+            split_dwarf: cg_cfg.split_dwarf,
+            dynamic_components: Vec::new(),
+        })?;
+        let inc_total_ms = t_inc_total.elapsed().as_secs_f64() * 1000.0;
+        let s = &inc_report.stats;
+        println!(
+            "arvel build (1-line .arvel.impl edit): check_ms={:.2} codegen_1cgu_ms={:.2} relink_ms={:.2} total_ms={:.2} bodies_rechecked={} Layout={} Type={} Value={} ModuleApiHash={} Body={} Backdated={}",
+            inc_check_ms,
+            inc_cg_ms,
+            inc_link.link_ms,
+            inc_total_ms,
+            inc_report.total_bodies_checked,
+            s.layout,
+            s.ty,
+            s.value,
+            s.module_api_hash,
+            s.body,
+            s.backdated
+        );
+    }
+
+    Ok(BuildSummary { exe_path })
+}

@@ -1,0 +1,719 @@
+//! Strict Canonical IR (`CanonIr`) with Zero Implicit UB and Zero `undef` (`INV-10`).
+//!
+//! Every integer arithmetic op carries an explicit `ArithMode` (`Wrap`, `Trap`, `Sat`).
+//! Every FP op uses strict IEEE-754 (`FpMode::StrictIeee754`, explicit `Fma`/`FMin`/`FMax`/`CanonNan`).
+//! Every atomic op carries an explicit `AtomicOrdering` validated by `verify_canon_module`.
+//! `Undef` / `Poison` nodes are forbidden and rejected by `verify_canon_module`.
+
+use arvel_air::{AirBody, AirOp, air::air_flags};
+use rustc_hash::FxHashMap;
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum CanonTy {
+    Void,
+    Bool,
+    I8,
+    I16,
+    I32,
+    I64,
+    U8,
+    U16,
+    U32,
+    U64,
+    F32,
+    F64,
+    Ptr,
+    Handle64,
+    Pinned32,
+}
+
+impl CanonTy {
+    pub const fn size_bytes(self) -> u64 {
+        match self {
+            Self::Void => 0,
+            Self::Bool | Self::I8 | Self::U8 => 1,
+            Self::I16 | Self::U16 => 2,
+            Self::I32 | Self::U32 | Self::F32 | Self::Pinned32 => 4,
+            Self::I64 | Self::U64 | Self::F64 | Self::Ptr | Self::Handle64 => 8,
+        }
+    }
+
+    pub const fn align_bytes(self) -> u64 {
+        let s = self.size_bytes();
+        if s == 0 { 1 } else { s }
+    }
+
+    pub const fn is_int(self) -> bool {
+        matches!(
+            self,
+            Self::I8 | Self::I16 | Self::I32 | Self::I64 | Self::U8 | Self::U16 | Self::U32 | Self::U64
+        )
+    }
+
+    pub const fn is_float(self) -> bool {
+        matches!(self, Self::F32 | Self::F64)
+    }
+
+    pub const fn llvm_name(self) -> &'static str {
+        match self {
+            Self::Void => "void",
+            Self::Bool => "i1",
+            Self::I8 | Self::U8 => "i8",
+            Self::I16 | Self::U16 => "i16",
+            Self::I32 | Self::U32 | Self::Pinned32 => "i32",
+            Self::I64 | Self::U64 | Self::Handle64 => "i64",
+            Self::F32 => "float",
+            Self::F64 => "double",
+            Self::Ptr => "ptr",
+        }
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ArithMode {
+    /// Default checked arithmetic: traps deterministically via `@arvel_trap_overflow` (`INV-10`).
+    Trap,
+    /// Explicit two's-complement wrapping arithmetic (NEVER emits `nsw`/`nuw`).
+    Wrap,
+    /// Explicit saturating arithmetic (clamps to MIN/MAX).
+    Sat,
+    /// Forbidden untagged sentinel — always rejected by `verify_canon_module`!
+    UntaggedForbidden,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum FpMode {
+    /// Strict IEEE-754: no implicit FMA contraction, no `fast`/`nnan`/`ninf`/`reassoc`.
+    StrictIeee754,
+    /// Forbidden fast-math sentinel — rejected by `verify_canon_module`!
+    FastMathForbidden,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum AtomicOrdering {
+    Relaxed,
+    Acquire,
+    Release,
+    AcqRel,
+    SeqCst,
+    /// Forbidden unordered atomic sentinel — rejected by `verify_canon_module`!
+    UnorderedForbidden,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum CmpPred {
+    Eq,
+    Ne,
+    Slt,
+    Sle,
+    Sgt,
+    Sge,
+    Ult,
+    Ule,
+    Ugt,
+    Uge,
+    Oeq,
+    One,
+    Olt,
+    Ole,
+    Ogt,
+    Oge,
+}
+
+pub type ValId = u32;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum CanonOp {
+    ConstI64(i64),
+    ConstF64(f64),
+    ConstBool(bool),
+    Param(u32),
+
+    // Explicit integer arithmetic
+    Add { mode: ArithMode, lhs: ValId, rhs: ValId },
+    Sub { mode: ArithMode, lhs: ValId, rhs: ValId },
+    Mul { mode: ArithMode, lhs: ValId, rhs: ValId },
+    SDivTrap { lhs: ValId, rhs: ValId },
+    SRemTrap { lhs: ValId, rhs: ValId },
+    BitAnd { lhs: ValId, rhs: ValId },
+    BitOr { lhs: ValId, rhs: ValId },
+    BitXor { lhs: ValId, rhs: ValId },
+    ShlWrap { lhs: ValId, rhs: ValId },
+    AShrWrap { lhs: ValId, rhs: ValId },
+
+    // Strict IEEE-754 FP
+    FAdd { mode: FpMode, lhs: ValId, rhs: ValId },
+    FSub { mode: FpMode, lhs: ValId, rhs: ValId },
+    FMul { mode: FpMode, lhs: ValId, rhs: ValId },
+    FDiv { mode: FpMode, lhs: ValId, rhs: ValId },
+    Fma { mode: FpMode, a: ValId, b: ValId, c: ValId },
+    FMin { mode: FpMode, lhs: ValId, rhs: ValId },
+    FMax { mode: FpMode, lhs: ValId, rhs: ValId },
+    CanonNan { src: ValId },
+
+    // Comparisons
+    ICmp { pred: CmpPred, lhs: ValId, rhs: ValId },
+    FCmp { pred: CmpPred, lhs: ValId, rhs: ValId },
+
+    // Memory & Explicit Freeze (ZERO `undef`)
+    Alloca { size_bytes: u64, align_bytes: u64 },
+    Load { ptr: ValId },
+    Store { ptr: ValId, val: ValId },
+    FieldAddr { base: ValId, byte_offset: u64 },
+    FreezeZeroInit { size_bytes: u64 },
+
+    // Atomics
+    AtomicLoad { ptr: ValId, ordering: AtomicOrdering },
+    AtomicStore { ptr: ValId, val: ValId, ordering: AtomicOrdering },
+    Fence { ordering: AtomicOrdering },
+
+    // Built-in Generational Arena intrinsics
+    ArenaNew { elem_size: u32, initial_cap: u32, tag: u8 },
+    ArenaDrop { arena: ValId },
+    ArenaInsert { arena: ValId, elem_ptr: ValId },
+    ArenaRemove { arena: ValId, handle: ValId, out_ptr: ValId },
+    ArenaContains { arena: ValId, handle: ValId },
+    ArenaGetChecked { arena: ValId, handle: ValId },
+    ArenaPin { arena: ValId, handle: ValId },
+    ArenaGetPinned { arena: ValId, pinned: ValId },
+
+    // Calls & Control Flow
+    Call { callee: String, args: Vec<ValId> },
+    Phi { incoming: Vec<(u32, ValId)> },
+    Br { target: u32 },
+    CondBr { cond: ValId, then_blk: u32, else_blk: u32 },
+    Ret { val: Option<ValId> },
+
+    // Deterministic traps
+    TrapOverflow,
+    TrapDivZero,
+    TrapArenaStale,
+    TrapUnreachable,
+
+    // Forbidden UB/undef sentinel (ALWAYS rejected by verifier!)
+    UndefForbidden,
+    PoisonForbidden,
+}
+
+impl CanonOp {
+    pub fn is_terminator(&self) -> bool {
+        matches!(
+            self,
+            Self::Br { .. }
+                | Self::CondBr { .. }
+                | Self::Ret { .. }
+                | Self::TrapOverflow
+                | Self::TrapDivZero
+                | Self::TrapArenaStale
+                | Self::TrapUnreachable
+        )
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct CanonInst {
+    pub id: ValId,
+    pub ty: CanonTy,
+    pub op: CanonOp,
+}
+
+#[derive(Clone, Debug)]
+pub struct CanonBlock {
+    pub id: u32,
+    pub insts: Vec<CanonInst>,
+}
+
+#[derive(Clone, Debug)]
+pub struct CanonFn {
+    pub name: String,
+    pub params: Vec<(String, CanonTy)>,
+    pub ret_ty: CanonTy,
+    pub blocks: Vec<CanonBlock>,
+    pub is_exported: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CanonModule {
+    pub name: String,
+    pub functions: Vec<CanonFn>,
+    pub extern_decls: Vec<(String, Vec<CanonTy>, CanonTy)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CanonVerifyError {
+    UndefOrPoisonForbidden { fn_name: String, inst: ValId },
+    UntaggedArithmetic { fn_name: String, inst: ValId },
+    FastMathForbidden { fn_name: String, inst: ValId },
+    InvalidAtomicOrdering { fn_name: String, inst: ValId, detail: String },
+    MissingTerminator { fn_name: String, block: u32 },
+    DuplicateValueId { fn_name: String, inst: ValId },
+    UndefinedValueUse { fn_name: String, inst: ValId, used: ValId },
+    InvalidBranchTarget { fn_name: String, block: u32, target: u32 },
+    PhiAfterNonPhi { fn_name: String, block: u32, inst: ValId },
+    PhiInvalidPredecessor { fn_name: String, block: u32, pred: u32 },
+    EmptyFunction { fn_name: String },
+}
+
+/// Strictly verify `CanonModule` invariants (`INV-10`: zero UB, zero `undef`, explicit modes, valid CFG).
+pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyError>> {
+    let mut errs = Vec::new();
+    for f in &module.functions {
+        if f.blocks.is_empty() {
+            errs.push(CanonVerifyError::EmptyFunction {
+                fn_name: f.name.clone(),
+            });
+            continue;
+        }
+        let num_blocks = f.blocks.len() as u32;
+        let mut defined: FxHashMap<ValId, CanonTy> = FxHashMap::default();
+        let mut preds: Vec<Vec<u32>> = vec![Vec::new(); f.blocks.len()];
+
+        // Pass 1: register all defined ValIds and CFG edges
+        for blk in &f.blocks {
+            if blk.insts.is_empty() || !blk.insts.last().unwrap().op.is_terminator() {
+                errs.push(CanonVerifyError::MissingTerminator {
+                    fn_name: f.name.clone(),
+                    block: blk.id,
+                });
+            }
+            let mut seen_non_phi = false;
+            for inst in &blk.insts {
+                if defined.insert(inst.id, inst.ty).is_some() {
+                    errs.push(CanonVerifyError::DuplicateValueId {
+                        fn_name: f.name.clone(),
+                        inst: inst.id,
+                    });
+                }
+                match &inst.op {
+                    CanonOp::Phi { .. } => {
+                        if seen_non_phi {
+                            errs.push(CanonVerifyError::PhiAfterNonPhi {
+                                fn_name: f.name.clone(),
+                                block: blk.id,
+                                inst: inst.id,
+                            });
+                        }
+                    }
+                    _ => seen_non_phi = true,
+                }
+                match &inst.op {
+                    CanonOp::Br { target } => {
+                        if *target >= num_blocks {
+                            errs.push(CanonVerifyError::InvalidBranchTarget {
+                                fn_name: f.name.clone(),
+                                block: blk.id,
+                                target: *target,
+                            });
+                        } else {
+                            preds[*target as usize].push(blk.id);
+                        }
+                    }
+                    CanonOp::CondBr {
+                        then_blk, else_blk, ..
+                    } => {
+                        for &t in &[*then_blk, *else_blk] {
+                            if t >= num_blocks {
+                                errs.push(CanonVerifyError::InvalidBranchTarget {
+                                    fn_name: f.name.clone(),
+                                    block: blk.id,
+                                    target: t,
+                                });
+                            } else {
+                                preds[t as usize].push(blk.id);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        // Pass 2: validate instruction semantics & uses
+        for blk in &f.blocks {
+            for inst in &blk.insts {
+                let mut used_vals: Vec<ValId> = Vec::new();
+                match &inst.op {
+                    CanonOp::UndefForbidden | CanonOp::PoisonForbidden => {
+                        errs.push(CanonVerifyError::UndefOrPoisonForbidden {
+                            fn_name: f.name.clone(),
+                            inst: inst.id,
+                        });
+                    }
+                    CanonOp::Add { mode, lhs, rhs }
+                    | CanonOp::Sub { mode, lhs, rhs }
+                    | CanonOp::Mul { mode, lhs, rhs } => {
+                        if *mode == ArithMode::UntaggedForbidden {
+                            errs.push(CanonVerifyError::UntaggedArithmetic {
+                                fn_name: f.name.clone(),
+                                inst: inst.id,
+                            });
+                        }
+                        used_vals.push(*lhs);
+                        used_vals.push(*rhs);
+                    }
+                    CanonOp::SDivTrap { lhs, rhs }
+                    | CanonOp::SRemTrap { lhs, rhs }
+                    | CanonOp::BitAnd { lhs, rhs }
+                    | CanonOp::BitOr { lhs, rhs }
+                    | CanonOp::BitXor { lhs, rhs }
+                    | CanonOp::ShlWrap { lhs, rhs }
+                    | CanonOp::AShrWrap { lhs, rhs }
+                    | CanonOp::ICmp { lhs, rhs, .. }
+                    | CanonOp::FCmp { lhs, rhs, .. } => {
+                        used_vals.push(*lhs);
+                        used_vals.push(*rhs);
+                    }
+                    CanonOp::FAdd { mode, lhs, rhs }
+                    | CanonOp::FSub { mode, lhs, rhs }
+                    | CanonOp::FMul { mode, lhs, rhs }
+                    | CanonOp::FDiv { mode, lhs, rhs }
+                    | CanonOp::FMin { mode, lhs, rhs }
+                    | CanonOp::FMax { mode, lhs, rhs } => {
+                        if *mode == FpMode::FastMathForbidden {
+                            errs.push(CanonVerifyError::FastMathForbidden {
+                                fn_name: f.name.clone(),
+                                inst: inst.id,
+                            });
+                        }
+                        used_vals.push(*lhs);
+                        used_vals.push(*rhs);
+                    }
+                    CanonOp::Fma { mode, a, b, c } => {
+                        if *mode == FpMode::FastMathForbidden {
+                            errs.push(CanonVerifyError::FastMathForbidden {
+                                fn_name: f.name.clone(),
+                                inst: inst.id,
+                            });
+                        }
+                        used_vals.push(*a);
+                        used_vals.push(*b);
+                        used_vals.push(*c);
+                    }
+                    CanonOp::CanonNan { src } => used_vals.push(*src),
+                    CanonOp::Load { ptr } => used_vals.push(*ptr),
+                    CanonOp::Store { ptr, val } => {
+                        used_vals.push(*ptr);
+                        used_vals.push(*val);
+                    }
+                    CanonOp::FieldAddr { base, .. } => used_vals.push(*base),
+                    CanonOp::AtomicLoad { ptr, ordering } => {
+                        if matches!(
+                            ordering,
+                            AtomicOrdering::Release
+                                | AtomicOrdering::AcqRel
+                                | AtomicOrdering::UnorderedForbidden
+                        ) {
+                            errs.push(CanonVerifyError::InvalidAtomicOrdering {
+                                fn_name: f.name.clone(),
+                                inst: inst.id,
+                                detail: format!("AtomicLoad cannot use {ordering:?}"),
+                            });
+                        }
+                        used_vals.push(*ptr);
+                    }
+                    CanonOp::AtomicStore { ptr, val, ordering } => {
+                        if matches!(
+                            ordering,
+                            AtomicOrdering::Acquire
+                                | AtomicOrdering::AcqRel
+                                | AtomicOrdering::UnorderedForbidden
+                        ) {
+                            errs.push(CanonVerifyError::InvalidAtomicOrdering {
+                                fn_name: f.name.clone(),
+                                inst: inst.id,
+                                detail: format!("AtomicStore cannot use {ordering:?}"),
+                            });
+                        }
+                        used_vals.push(*ptr);
+                        used_vals.push(*val);
+                    }
+                    CanonOp::Fence { ordering } => {
+                        if matches!(
+                            ordering,
+                            AtomicOrdering::Relaxed | AtomicOrdering::UnorderedForbidden
+                        ) {
+                            errs.push(CanonVerifyError::InvalidAtomicOrdering {
+                                fn_name: f.name.clone(),
+                                inst: inst.id,
+                                detail: format!("Fence cannot use {ordering:?}"),
+                            });
+                        }
+                    }
+                    CanonOp::ArenaDrop { arena } => used_vals.push(*arena),
+                    CanonOp::ArenaInsert { arena, elem_ptr } => {
+                        used_vals.push(*arena);
+                        used_vals.push(*elem_ptr);
+                    }
+                    CanonOp::ArenaRemove {
+                        arena,
+                        handle,
+                        out_ptr,
+                    } => {
+                        used_vals.push(*arena);
+                        used_vals.push(*handle);
+                        used_vals.push(*out_ptr);
+                    }
+                    CanonOp::ArenaContains { arena, handle }
+                    | CanonOp::ArenaGetChecked { arena, handle }
+                    | CanonOp::ArenaPin { arena, handle } => {
+                        used_vals.push(*arena);
+                        used_vals.push(*handle);
+                    }
+                    CanonOp::ArenaGetPinned { arena, pinned } => {
+                        used_vals.push(*arena);
+                        used_vals.push(*pinned);
+                    }
+                    CanonOp::Call { args, .. } => {
+                        used_vals.extend_from_slice(args);
+                    }
+                    CanonOp::Phi { incoming } => {
+                        for &(pred_blk, val) in incoming {
+                            if !preds[blk.id as usize].contains(&pred_blk) {
+                                errs.push(CanonVerifyError::PhiInvalidPredecessor {
+                                    fn_name: f.name.clone(),
+                                    block: blk.id,
+                                    pred: pred_blk,
+                                });
+                            }
+                            used_vals.push(val);
+                        }
+                    }
+                    CanonOp::CondBr { cond, .. } => used_vals.push(*cond),
+                    CanonOp::Ret { val: Some(v) } => used_vals.push(*v),
+                    _ => {}
+                }
+                for u in used_vals {
+                    if !defined.contains_key(&u) {
+                        errs.push(CanonVerifyError::UndefinedValueUse {
+                            fn_name: f.name.clone(),
+                            inst: inst.id,
+                            used: u,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    if errs.is_empty() { Ok(()) } else { Err(errs) }
+}
+
+/// Lower a Braun SSA `AirBody` directly into a verified `CanonFn`.
+pub fn lower_air_to_canon(air: &AirBody, params: Vec<(String, CanonTy)>, ret_ty: CanonTy) -> CanonFn {
+    let mut blocks: Vec<CanonBlock> = air
+        .cfg_blocks
+        .iter()
+        .map(|b| CanonBlock {
+            id: b.id.0 as u32,
+            insts: Vec::new(),
+        })
+        .collect();
+
+    for i in 0..air.inst_count() {
+        let op = air.ops[i];
+        if op == AirOp::Nop {
+            continue;
+        }
+        let blk = air.blocks[i].0 as usize;
+        let id = i as ValId;
+        let mode = match air.flags[i] {
+            air_flags::ARITH_WRAP => ArithMode::Wrap,
+            air_flags::ARITH_SAT => ArithMode::Sat,
+            _ => ArithMode::Trap,
+        };
+        let (ty, cop) = match op {
+            AirOp::ConstInt => (
+                CanonTy::I64,
+                CanonOp::ConstI64(air.int_consts[air.lhs[i] as usize]),
+            ),
+            AirOp::ConstFloat => (
+                CanonTy::F64,
+                CanonOp::ConstF64(air.float_consts[air.lhs[i] as usize]),
+            ),
+            AirOp::ConstBool => (CanonTy::Bool, CanonOp::ConstBool(air.lhs[i] != 0)),
+            AirOp::Param => (CanonTy::I64, CanonOp::Param(air.lhs[i])),
+            AirOp::Add => (
+                CanonTy::I64,
+                CanonOp::Add {
+                    mode,
+                    lhs: air.lhs[i],
+                    rhs: air.rhs[i],
+                },
+            ),
+            AirOp::Sub => (
+                CanonTy::I64,
+                CanonOp::Sub {
+                    mode,
+                    lhs: air.lhs[i],
+                    rhs: air.rhs[i],
+                },
+            ),
+            AirOp::Mul => (
+                CanonTy::I64,
+                CanonOp::Mul {
+                    mode,
+                    lhs: air.lhs[i],
+                    rhs: air.rhs[i],
+                },
+            ),
+            AirOp::Div => (
+                CanonTy::I64,
+                CanonOp::SDivTrap {
+                    lhs: air.lhs[i],
+                    rhs: air.rhs[i],
+                },
+            ),
+            AirOp::Rem => (
+                CanonTy::I64,
+                CanonOp::SRemTrap {
+                    lhs: air.lhs[i],
+                    rhs: air.rhs[i],
+                },
+            ),
+            AirOp::BitAnd => (
+                CanonTy::I64,
+                CanonOp::BitAnd {
+                    lhs: air.lhs[i],
+                    rhs: air.rhs[i],
+                },
+            ),
+            AirOp::BitOr => (
+                CanonTy::I64,
+                CanonOp::BitOr {
+                    lhs: air.lhs[i],
+                    rhs: air.rhs[i],
+                },
+            ),
+            AirOp::BitXor => (
+                CanonTy::I64,
+                CanonOp::BitXor {
+                    lhs: air.lhs[i],
+                    rhs: air.rhs[i],
+                },
+            ),
+            AirOp::Shl => (
+                CanonTy::I64,
+                CanonOp::ShlWrap {
+                    lhs: air.lhs[i],
+                    rhs: air.rhs[i],
+                },
+            ),
+            AirOp::Shr => (
+                CanonTy::I64,
+                CanonOp::AShrWrap {
+                    lhs: air.lhs[i],
+                    rhs: air.rhs[i],
+                },
+            ),
+            AirOp::CmpEq => (
+                CanonTy::Bool,
+                CanonOp::ICmp {
+                    pred: CmpPred::Eq,
+                    lhs: air.lhs[i],
+                    rhs: air.rhs[i],
+                },
+            ),
+            AirOp::CmpNe => (
+                CanonTy::Bool,
+                CanonOp::ICmp {
+                    pred: CmpPred::Ne,
+                    lhs: air.lhs[i],
+                    rhs: air.rhs[i],
+                },
+            ),
+            AirOp::CmpLt => (
+                CanonTy::Bool,
+                CanonOp::ICmp {
+                    pred: CmpPred::Slt,
+                    lhs: air.lhs[i],
+                    rhs: air.rhs[i],
+                },
+            ),
+            AirOp::CmpLe => (
+                CanonTy::Bool,
+                CanonOp::ICmp {
+                    pred: CmpPred::Sle,
+                    lhs: air.lhs[i],
+                    rhs: air.rhs[i],
+                },
+            ),
+            AirOp::CmpGt => (
+                CanonTy::Bool,
+                CanonOp::ICmp {
+                    pred: CmpPred::Sgt,
+                    lhs: air.lhs[i],
+                    rhs: air.rhs[i],
+                },
+            ),
+            AirOp::CmpGe => (
+                CanonTy::Bool,
+                CanonOp::ICmp {
+                    pred: CmpPred::Sge,
+                    lhs: air.lhs[i],
+                    rhs: air.rhs[i],
+                },
+            ),
+            AirOp::Phi => {
+                let start = air.lhs[i] as usize;
+                let count = air.rhs[i] as usize;
+                let mut incoming = Vec::with_capacity(count);
+                for k in 0..count {
+                    let pb = air.extra_u32[start + k * 2];
+                    let vi = air.extra_u32[start + k * 2 + 1];
+                    incoming.push((pb, vi));
+                }
+                (CanonTy::I64, CanonOp::Phi { incoming })
+            }
+            AirOp::Call => {
+                let start = air.lhs[i] as usize;
+                let argc = air.rhs[i] as usize;
+                let sym_id = air.extra_u32[start] as usize;
+                let callee = air.symbols[sym_id].clone();
+                let mut args = Vec::with_capacity(argc);
+                for k in 0..argc {
+                    args.push(air.extra_u32[start + 1 + k]);
+                }
+                (CanonTy::I64, CanonOp::Call { callee, args })
+            }
+            AirOp::Br => (CanonTy::Void, CanonOp::Br { target: air.lhs[i] }),
+            AirOp::CondBr => {
+                let then_blk = air.rhs[i] & 0xFFFF;
+                let else_blk = (air.rhs[i] >> 16) & 0xFFFF;
+                (
+                    CanonTy::Void,
+                    CanonOp::CondBr {
+                        cond: air.lhs[i],
+                        then_blk,
+                        else_blk,
+                    },
+                )
+            }
+            AirOp::Ret => (
+                CanonTy::Void,
+                CanonOp::Ret {
+                    val: if ret_ty == CanonTy::Void {
+                        None
+                    } else {
+                        Some(air.lhs[i])
+                    },
+                },
+            ),
+            AirOp::UnreachableTrap => (CanonTy::Void, CanonOp::TrapUnreachable),
+            _ => (CanonTy::Void, CanonOp::TrapUnreachable),
+        };
+        blocks[blk].insts.push(CanonInst { id, ty, op: cop });
+    }
+
+    // Ensure Phis are ordered first in each block
+    for b in &mut blocks {
+        b.insts
+            .sort_by_key(|inst| !matches!(inst.op, CanonOp::Phi { .. }));
+    }
+
+    CanonFn {
+        name: air.name.clone(),
+        params,
+        ret_ty,
+        blocks,
+        is_exported: true,
+    }
+}

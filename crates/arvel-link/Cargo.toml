@@ -1,0 +1,8 @@
+[package]
+name = "arvel-link"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+arvel-llvm-bridge.workspace = true

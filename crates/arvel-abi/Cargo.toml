@@ -1,0 +1,11 @@
+[package]
+name = "arvel-abi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+arvel-base.workspace = true
+arvel-sema.workspace = true
+arvel-air.workspace = true
+rustc-hash.workspace = true

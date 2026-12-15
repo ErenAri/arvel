@@ -1,14 +1,18 @@
-//! Unified ARVEL CLI (V0 M1/M2: `arvel parse` and `arvel check` with `--timings` & `--incremental-stats`).
+//! Unified ARVEL CLI (V0 M1–M4: `parse`, `check`, `build`, `run`, `test`).
+
+mod pipeline;
 
 use arvel_base::FileId;
+use arvel_llvm_bridge::CodegenTier;
 use arvel_query::Durability;
 use arvel_sema::{SourceInput, Workspace};
 use arvel_syntax::FileKind;
 use arvel_zir::lower_files_parallel;
+use pipeline::{BuildOptions, run_build_pipeline};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 use std::time::Instant;
 
 fn collect_arvel_files(root: &Path, out: &mut Vec<PathBuf>) {
@@ -47,14 +51,20 @@ fn main() -> ExitCode {
         eprintln!("Usage:");
         eprintln!("  arvel parse <dir-or-file> [--timings] [--threads N]");
         eprintln!("  arvel check <dir-or-file> [--timings] [--incremental-stats] [--bench-edit] [--threads N]");
+        eprintln!("  arvel build <dir-or-file> [--release] [--tier1|--tier2] [--timings] [--incremental-stats] [--bench-edit] [--out <exe>] [--threads N]");
+        eprintln!("  arvel run   <dir-or-file> [--release] [--tier1|--tier2] [--timings]");
+        eprintln!("  arvel test  <dir-or-file> [--release]");
         return ExitCode::SUCCESS;
     }
 
     let cmd = args[0].as_str();
     let mut target: Option<PathBuf> = None;
+    let mut out_exe: Option<PathBuf> = None;
     let mut timings = false;
     let mut inc_stats = false;
     let mut bench_edit = false;
+    let mut release = false;
+    let mut tier_override: Option<CodegenTier> = None;
     let mut threads: Option<usize> = None;
 
     let mut i = 1;
@@ -63,6 +73,15 @@ fn main() -> ExitCode {
             "--timings" => timings = true,
             "--incremental-stats" => inc_stats = true,
             "--bench-edit" => bench_edit = true,
+            "--release" => release = true,
+            "--tier1" => tier_override = Some(CodegenTier::Tier1Dev),
+            "--tier2" => tier_override = Some(CodegenTier::Tier2Release),
+            "--out" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    out_exe = Some(PathBuf::from(v));
+                }
+            }
             "--threads" => {
                 i += 1;
                 if let Some(v) = args.get(i) {
@@ -255,6 +274,42 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             } else {
                 ExitCode::SUCCESS
+            }
+        }
+        "build" | "run" | "test" => {
+            let tier = tier_override.unwrap_or(if release {
+                CodegenTier::Tier2Release
+            } else {
+                CodegenTier::Tier1Dev
+            });
+            let opts = BuildOptions {
+                tier,
+                release,
+                timings,
+                inc_stats,
+                bench_edit,
+                out_exe,
+            };
+            match run_build_pipeline(loaded, total_lines, read_ms, &opts) {
+                Ok(summary) => {
+                    if cmd == "run" || cmd == "test" {
+                        let status = Command::new(&summary.exe_path).status();
+                        match status {
+                            Ok(st) if st.success() => ExitCode::SUCCESS,
+                            Ok(st) => ExitCode::from(st.code().unwrap_or(1) as u8),
+                            Err(e) => {
+                                eprintln!("failed to run {}: {e}", summary.exe_path.display());
+                                ExitCode::FAILURE
+                            }
+                        }
+                    } else {
+                        ExitCode::SUCCESS
+                    }
+                }
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::FAILURE
+                }
             }
         }
         other => {

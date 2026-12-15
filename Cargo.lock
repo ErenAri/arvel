@@ -9,6 +9,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
+name = "arvel-abi"
+version = "0.1.0"
+dependencies = [
+ "arvel-air",
+ "arvel-base",
+ "arvel-sema",
+ "rustc-hash",
+]
+
+[[package]]
+name = "arvel-air"
+version = "0.1.0"
+dependencies = [
+ "arvel-base",
+ "arvel-sema",
+ "arvel-syntax",
+ "blake3",
+ "rustc-hash",
+]
+
+[[package]]
 name = "arvel-base"
 version = "0.1.0"
 dependencies = [
@@ -21,11 +42,35 @@ dependencies = [
 name = "arvel-cli"
 version = "0.1.0"
 dependencies = [
+ "arvel-abi",
+ "arvel-air",
  "arvel-base",
+ "arvel-link",
+ "arvel-llvm-bridge",
  "arvel-query",
  "arvel-sema",
  "arvel-syntax",
  "arvel-zir",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "arvel-link"
+version = "0.1.0"
+dependencies = [
+ "arvel-llvm-bridge",
+]
+
+[[package]]
+name = "arvel-llvm-bridge"
+version = "0.1.0"
+dependencies = [
+ "arvel-abi",
+ "arvel-air",
+ "arvel-base",
+ "arvel-link",
+ "arvel-syntax",
  "rayon",
 ]
 

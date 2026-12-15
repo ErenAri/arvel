@@ -1,0 +1,407 @@
+//! Single Legalized LLVM IR Emitter from Verified `CanonModule` (`INV-10`, `P-12`).
+//!
+//! Guarantees:
+//! - Zero `undef` and zero `poison` ever emitted.
+//! - Zero `nsw`/`nuw` on wrapping arithmetic; checked overflow intrinsics + `@arvel_trap_overflow` on `Trap`.
+//! - Explicit div-by-zero (`@arvel_trap_div_zero`) and `INT64_MIN / -1` (`@arvel_trap_overflow`) guards.
+//! - Strict IEEE-754 floating-point (zero `fast`/`nnan`/`ninf`/`reassoc`), explicit `@llvm.fma.f64` & `CanonNan`.
+
+use arvel_abi::{
+    ArithMode, AtomicOrdering, CanonFn, CanonModule, CanonOp, CanonTy, CmpPred, verify_canon_module,
+};
+use std::fmt::Write;
+
+/// Emit one single legalized LLVM IR text module from a verified `CanonModule`.
+pub fn emit_llvm_ir(module: &CanonModule) -> Result<String, String> {
+    if let Err(errs) = verify_canon_module(module) {
+        return Err(format!("CanonIr verification failed: {errs:?}"));
+    }
+
+    let mut ir = String::with_capacity(4096);
+    writeln!(ir, "; ModuleID = '{}'", module.name).unwrap();
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    writeln!(ir, "target triple = \"x86_64-pc-windows-msvc\"").unwrap();
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    writeln!(ir, "target triple = \"x86_64-unknown-linux-gnu\"").unwrap();
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    writeln!(ir, "target triple = \"arm64-apple-darwin\"").unwrap();
+    writeln!(ir).unwrap();
+
+    // Standard V0 runtime & LLVM intrinsic declarations
+    writeln!(ir, "; ---- ARVEL V0 Minimal Runtime Declarations (RL-5) ----").unwrap();
+    writeln!(ir, "declare void @arvel_trap_overflow() noreturn").unwrap();
+    writeln!(ir, "declare void @arvel_trap_div_zero() noreturn").unwrap();
+    writeln!(ir, "declare void @arvel_trap_arena_stale() noreturn").unwrap();
+    writeln!(ir, "declare void @arvel_trap_unreachable() noreturn").unwrap();
+    writeln!(ir, "declare ptr @arvel_arena_new(i32, i32, i8)").unwrap();
+    writeln!(ir, "declare void @arvel_arena_drop(ptr)").unwrap();
+    writeln!(ir, "declare i64 @arvel_arena_insert(ptr, ptr)").unwrap();
+    writeln!(ir, "declare i1 @arvel_arena_remove(ptr, i64, ptr)").unwrap();
+    writeln!(ir, "declare i1 @arvel_arena_contains(ptr, i64)").unwrap();
+    writeln!(ir, "declare ptr @arvel_arena_get_checked(ptr, i64)").unwrap();
+    writeln!(ir, "declare i32 @arvel_arena_pin(ptr, i64)").unwrap();
+    writeln!(ir, "declare ptr @arvel_arena_get_pinned(ptr, i32)").unwrap();
+    writeln!(ir, "declare void @arvel_print_i64(i64)").unwrap();
+    writeln!(ir, "declare void @arvel_print_u64_hex(i64)").unwrap();
+    writeln!(ir, "declare void @arvel_print_f64(double)").unwrap();
+    writeln!(ir, "declare {{ i64, i1 }} @llvm.sadd.with.overflow.i64(i64, i64)").unwrap();
+    writeln!(ir, "declare {{ i64, i1 }} @llvm.ssub.with.overflow.i64(i64, i64)").unwrap();
+    writeln!(ir, "declare {{ i64, i1 }} @llvm.smul.with.overflow.i64(i64, i64)").unwrap();
+    writeln!(ir, "declare i64 @llvm.sadd.sat.i64(i64, i64)").unwrap();
+    writeln!(ir, "declare i64 @llvm.ssub.sat.i64(i64, i64)").unwrap();
+    writeln!(ir, "declare double @llvm.fma.f64(double, double, double)").unwrap();
+    writeln!(ir, "declare double @llvm.minnum.f64(double, double)").unwrap();
+    writeln!(ir, "declare double @llvm.maxnum.f64(double, double)").unwrap();
+    writeln!(ir).unwrap();
+
+    for (ename, eparams, eret) in &module.extern_decls {
+        let pstr: Vec<&str> = eparams.iter().map(|t| t.llvm_name()).collect();
+        writeln!(ir, "declare {} @{}({})", eret.llvm_name(), ename, pstr.join(", ")).unwrap();
+    }
+    if !module.extern_decls.is_empty() {
+        writeln!(ir).unwrap();
+    }
+
+    for f in &module.functions {
+        emit_fn(&mut ir, f);
+        writeln!(ir).unwrap();
+    }
+
+    Ok(ir)
+}
+
+fn llvm_ordering(o: AtomicOrdering) -> &'static str {
+    match o {
+        AtomicOrdering::Relaxed => "monotonic",
+        AtomicOrdering::Acquire => "acquire",
+        AtomicOrdering::Release => "release",
+        AtomicOrdering::AcqRel => "acq_rel",
+        AtomicOrdering::SeqCst => "seq_cst",
+        AtomicOrdering::UnorderedForbidden => unreachable!("verified"),
+    }
+}
+
+fn emit_fn(ir: &mut String, f: &CanonFn) {
+    let params_str: Vec<String> = f
+        .params
+        .iter()
+        .enumerate()
+        .map(|(i, (_, ty))| format!("{} %arg{i}", ty.llvm_name()))
+        .collect();
+    let linkage = if f.is_exported { "" } else { "internal " };
+    writeln!(
+        ir,
+        "define {linkage}{} @{}({}) {{",
+        f.ret_ty.llvm_name(),
+        f.name,
+        params_str.join(", ")
+    )
+    .unwrap();
+
+    let mut tmp_counter = 0u32;
+    let mut next_tmp = || {
+        let t = tmp_counter;
+        tmp_counter += 1;
+        t
+    };
+
+    // Map each ValId to its CanonTy for typed call/store/load emission
+    let mut val_tys = std::collections::HashMap::new();
+    for b in &f.blocks {
+        for inst in &b.insts {
+            val_tys.insert(inst.id, inst.ty);
+        }
+    }
+
+    let mut body_buf = String::with_capacity(1024);
+    let mut final_labels: std::collections::HashMap<u32, String> = std::collections::HashMap::new();
+
+    for b in &f.blocks {
+        let mut cur_label = format!("bb{}", b.id);
+        writeln!(body_buf, "{cur_label}:").unwrap();
+        for inst in &b.insts {
+            let v = inst.id;
+            let ty = inst.ty.llvm_name();
+            match &inst.op {
+                CanonOp::ConstI64(c) => {
+                    writeln!(body_buf, "  %v{v} = add {ty} 0, {c}").unwrap();
+                }
+                CanonOp::ConstF64(c) => {
+                    let bits = c.to_bits();
+                    writeln!(body_buf, "  %v{v} = bitcast i64 {bits} to double").unwrap();
+                }
+                CanonOp::ConstBool(c) => {
+                    writeln!(body_buf, "  %v{v} = or i1 false, {}", if *c { "true" } else { "false" }).unwrap();
+                }
+                CanonOp::Param(idx) => {
+                    match inst.ty {
+                        CanonTy::Ptr => writeln!(body_buf, "  %v{v} = getelementptr i8, ptr %arg{idx}, i64 0").unwrap(),
+                        CanonTy::F64 => writeln!(body_buf, "  %v{v} = fadd double %arg{idx}, -0.0").unwrap(),
+                        CanonTy::F32 => writeln!(body_buf, "  %v{v} = fadd float %arg{idx}, -0.0").unwrap(),
+                        CanonTy::Bool => writeln!(body_buf, "  %v{v} = or i1 %arg{idx}, false").unwrap(),
+                        _ => writeln!(body_buf, "  %v{v} = add {ty} %arg{idx}, 0").unwrap(),
+                    }
+                }
+                CanonOp::Add { mode, lhs, rhs } => emit_checked_int_op(&mut body_buf, v, "sadd", "add", *mode, *lhs, *rhs, &mut next_tmp, &mut cur_label),
+                CanonOp::Sub { mode, lhs, rhs } => emit_checked_int_op(&mut body_buf, v, "ssub", "sub", *mode, *lhs, *rhs, &mut next_tmp, &mut cur_label),
+                CanonOp::Mul { mode, lhs, rhs } => emit_checked_int_op(&mut body_buf, v, "smul", "mul", *mode, *lhs, *rhs, &mut next_tmp, &mut cur_label),
+                CanonOp::SDivTrap { lhs, rhs } => {
+                    let t0 = next_tmp();
+                    let t1 = next_tmp();
+                    let t2 = next_tmp();
+                    let t3 = next_tmp();
+                    writeln!(body_buf, "  %t{t0} = icmp eq i64 %v{rhs}, 0").unwrap();
+                    writeln!(body_buf, "  br i1 %t{t0}, label %divz_{t0}, label %divok1_{t0}").unwrap();
+                    writeln!(body_buf, "divz_{t0}:").unwrap();
+                    writeln!(body_buf, "  call void @arvel_trap_div_zero()").unwrap();
+                    writeln!(body_buf, "  unreachable").unwrap();
+                    writeln!(body_buf, "divok1_{t0}:").unwrap();
+                    writeln!(body_buf, "  %t{t1} = icmp eq i64 %v{lhs}, -9223372036854775808").unwrap();
+                    writeln!(body_buf, "  %t{t2} = icmp eq i64 %v{rhs}, -1").unwrap();
+                    writeln!(body_buf, "  %t{t3} = and i1 %t{t1}, %t{t2}").unwrap();
+                    writeln!(body_buf, "  br i1 %t{t3}, label %divovf_{t0}, label %divok2_{t0}").unwrap();
+                    writeln!(body_buf, "divovf_{t0}:").unwrap();
+                    writeln!(body_buf, "  call void @arvel_trap_overflow()").unwrap();
+                    writeln!(body_buf, "  unreachable").unwrap();
+                    writeln!(body_buf, "divok2_{t0}:").unwrap();
+                    cur_label = format!("divok2_{t0}");
+                    writeln!(body_buf, "  %v{v} = sdiv i64 %v{lhs}, %v{rhs}").unwrap();
+                }
+                CanonOp::SRemTrap { lhs, rhs } => {
+                    let t0 = next_tmp();
+                    writeln!(body_buf, "  %t{t0} = icmp eq i64 %v{rhs}, 0").unwrap();
+                    writeln!(body_buf, "  br i1 %t{t0}, label %remz_{t0}, label %remok_{t0}").unwrap();
+                    writeln!(body_buf, "remz_{t0}:").unwrap();
+                    writeln!(body_buf, "  call void @arvel_trap_div_zero()").unwrap();
+                    writeln!(body_buf, "  unreachable").unwrap();
+                    writeln!(body_buf, "remok_{t0}:").unwrap();
+                    cur_label = format!("remok_{t0}");
+                    writeln!(body_buf, "  %v{v} = srem i64 %v{lhs}, %v{rhs}").unwrap();
+                }
+                CanonOp::BitAnd { lhs, rhs } => writeln!(body_buf, "  %v{v} = and i64 %v{lhs}, %v{rhs}").unwrap(),
+                CanonOp::BitOr { lhs, rhs } => writeln!(body_buf, "  %v{v} = or i64 %v{lhs}, %v{rhs}").unwrap(),
+                CanonOp::BitXor { lhs, rhs } => writeln!(body_buf, "  %v{v} = xor i64 %v{lhs}, %v{rhs}").unwrap(),
+                CanonOp::ShlWrap { lhs, rhs } => {
+                    let t = next_tmp();
+                    writeln!(body_buf, "  %t{t} = and i64 %v{rhs}, 63").unwrap();
+                    writeln!(body_buf, "  %v{v} = shl i64 %v{lhs}, %t{t}").unwrap();
+                }
+                CanonOp::AShrWrap { lhs, rhs } => {
+                    let t = next_tmp();
+                    writeln!(body_buf, "  %t{t} = and i64 %v{rhs}, 63").unwrap();
+                    writeln!(body_buf, "  %v{v} = ashr i64 %v{lhs}, %t{t}").unwrap();
+                }
+                CanonOp::FAdd { lhs, rhs, .. } => writeln!(body_buf, "  %v{v} = fadd double %v{lhs}, %v{rhs}").unwrap(),
+                CanonOp::FSub { lhs, rhs, .. } => writeln!(body_buf, "  %v{v} = fsub double %v{lhs}, %v{rhs}").unwrap(),
+                CanonOp::FMul { lhs, rhs, .. } => writeln!(body_buf, "  %v{v} = fmul double %v{lhs}, %v{rhs}").unwrap(),
+                CanonOp::FDiv { lhs, rhs, .. } => writeln!(body_buf, "  %v{v} = fdiv double %v{lhs}, %v{rhs}").unwrap(),
+                CanonOp::Fma { a, b, c, .. } => {
+                    writeln!(body_buf, "  %v{v} = call double @llvm.fma.f64(double %v{a}, double %v{b}, double %v{c})").unwrap();
+                }
+                CanonOp::FMin { lhs, rhs, .. } => {
+                    writeln!(body_buf, "  %v{v} = call double @llvm.minnum.f64(double %v{lhs}, double %v{rhs})").unwrap();
+                }
+                CanonOp::FMax { lhs, rhs, .. } => {
+                    writeln!(body_buf, "  %v{v} = call double @llvm.maxnum.f64(double %v{lhs}, double %v{rhs})").unwrap();
+                }
+                CanonOp::CanonNan { src } => {
+                    let t0 = next_tmp();
+                    let t1 = next_tmp();
+                    writeln!(body_buf, "  %t{t0} = fcmp uno double %v{src}, %v{src}").unwrap();
+                    writeln!(body_buf, "  %t{t1} = bitcast i64 9221120237041090560 to double").unwrap();
+                    writeln!(body_buf, "  %v{v} = select i1 %t{t0}, double %t{t1}, double %v{src}").unwrap();
+                }
+                CanonOp::ICmp { pred, lhs, rhs } => {
+                    let p = match pred {
+                        CmpPred::Eq => "eq",
+                        CmpPred::Ne => "ne",
+                        CmpPred::Slt => "slt",
+                        CmpPred::Sle => "sle",
+                        CmpPred::Sgt => "sgt",
+                        CmpPred::Sge => "sge",
+                        CmpPred::Ult => "ult",
+                        CmpPred::Ule => "ule",
+                        CmpPred::Ugt => "ugt",
+                        CmpPred::Uge => "uge",
+                        _ => "eq",
+                    };
+                    writeln!(body_buf, "  %v{v} = icmp {p} i64 %v{lhs}, %v{rhs}").unwrap();
+                }
+                CanonOp::FCmp { pred, lhs, rhs } => {
+                    let p = match pred {
+                        CmpPred::Oeq => "oeq",
+                        CmpPred::One => "one",
+                        CmpPred::Olt => "olt",
+                        CmpPred::Ole => "ole",
+                        CmpPred::Ogt => "ogt",
+                        CmpPred::Oge => "oge",
+                        _ => "oeq",
+                    };
+                    writeln!(body_buf, "  %v{v} = fcmp {p} double %v{lhs}, %v{rhs}").unwrap();
+                }
+                CanonOp::Alloca { size_bytes, align_bytes } => {
+                    let sz = (*size_bytes).max(1);
+                    let al = (*align_bytes).max(1);
+                    writeln!(body_buf, "  %v{v} = alloca [{sz} x i8], align {al}").unwrap();
+                }
+                CanonOp::Load { ptr } => {
+                    writeln!(body_buf, "  %v{v} = load {ty}, ptr %v{ptr}, align {}", inst.ty.align_bytes()).unwrap();
+                }
+                CanonOp::Store { ptr, val } => {
+                    let vty = val_tys.get(val).copied().unwrap_or(CanonTy::I64);
+                    writeln!(body_buf, "  store {} %v{val}, ptr %v{ptr}, align {}", vty.llvm_name(), vty.align_bytes()).unwrap();
+                }
+                CanonOp::FieldAddr { base, byte_offset } => {
+                    writeln!(body_buf, "  %v{v} = getelementptr inbounds i8, ptr %v{base}, i64 {byte_offset}").unwrap();
+                }
+                CanonOp::FreezeZeroInit { .. } => {
+                    writeln!(body_buf, "  %v{v} = add i64 0, 0").unwrap();
+                }
+                CanonOp::AtomicLoad { ptr, ordering } => {
+                    writeln!(body_buf, "  %v{v} = load atomic {ty}, ptr %v{ptr} {}, align {}", llvm_ordering(*ordering), inst.ty.align_bytes()).unwrap();
+                }
+                CanonOp::AtomicStore { ptr, val, ordering } => {
+                    let vty = val_tys.get(val).copied().unwrap_or(CanonTy::I64);
+                    writeln!(body_buf, "  store atomic {} %v{val}, ptr %v{ptr} {}, align {}", vty.llvm_name(), llvm_ordering(*ordering), vty.align_bytes()).unwrap();
+                }
+                CanonOp::Fence { ordering } => {
+                    writeln!(body_buf, "  fence {}", llvm_ordering(*ordering)).unwrap();
+                }
+                CanonOp::ArenaNew { elem_size, initial_cap, tag } => {
+                    writeln!(body_buf, "  %v{v} = call ptr @arvel_arena_new(i32 {elem_size}, i32 {initial_cap}, i8 {tag})").unwrap();
+                }
+                CanonOp::ArenaDrop { arena } => {
+                    writeln!(body_buf, "  call void @arvel_arena_drop(ptr %v{arena})").unwrap();
+                }
+                CanonOp::ArenaInsert { arena, elem_ptr } => {
+                    writeln!(body_buf, "  %v{v} = call i64 @arvel_arena_insert(ptr %v{arena}, ptr %v{elem_ptr})").unwrap();
+                }
+                CanonOp::ArenaRemove { arena, handle, out_ptr } => {
+                    writeln!(body_buf, "  %v{v} = call i1 @arvel_arena_remove(ptr %v{arena}, i64 %v{handle}, ptr %v{out_ptr})").unwrap();
+                }
+                CanonOp::ArenaContains { arena, handle } => {
+                    writeln!(body_buf, "  %v{v} = call i1 @arvel_arena_contains(ptr %v{arena}, i64 %v{handle})").unwrap();
+                }
+                CanonOp::ArenaGetChecked { arena, handle } => {
+                    writeln!(body_buf, "  %v{v} = call ptr @arvel_arena_get_checked(ptr %v{arena}, i64 %v{handle})").unwrap();
+                }
+                CanonOp::ArenaPin { arena, handle } => {
+                    writeln!(body_buf, "  %v{v} = call i32 @arvel_arena_pin(ptr %v{arena}, i64 %v{handle})").unwrap();
+                }
+                CanonOp::ArenaGetPinned { arena, pinned } => {
+                    writeln!(body_buf, "  %v{v} = call ptr @arvel_arena_get_pinned(ptr %v{arena}, i32 %v{pinned})").unwrap();
+                }
+                CanonOp::Call { callee, args } => {
+                    let astr: Vec<String> = args
+                        .iter()
+                        .map(|a| {
+                            let aty = val_tys.get(a).copied().unwrap_or(CanonTy::I64);
+                            format!("{} %v{a}", aty.llvm_name())
+                        })
+                        .collect();
+                    if inst.ty == CanonTy::Void {
+                        writeln!(body_buf, "  call void @{callee}({})", astr.join(", ")).unwrap();
+                    } else {
+                        writeln!(body_buf, "  %v{v} = call {ty} @{callee}({})", astr.join(", ")).unwrap();
+                    }
+                }
+                CanonOp::Phi { incoming } => {
+                    let inc: Vec<String> = incoming
+                        .iter()
+                        .map(|(pb, vi)| format!("[ %v{vi}, %__PRED_BB{pb}__ ]"))
+                        .collect();
+                    writeln!(body_buf, "  %v{v} = phi {ty} {}", inc.join(", ")).unwrap();
+                }
+                CanonOp::Br { target } => {
+                    writeln!(body_buf, "  br label %bb{target}").unwrap();
+                }
+                CanonOp::CondBr { cond, then_blk, else_blk } => {
+                    writeln!(body_buf, "  br i1 %v{cond}, label %bb{then_blk}, label %bb{else_blk}").unwrap();
+                }
+                CanonOp::Ret { val } => match val {
+                    Some(rv) => writeln!(body_buf, "  ret {} %v{rv}", f.ret_ty.llvm_name()).unwrap(),
+                    None => writeln!(body_buf, "  ret void").unwrap(),
+                },
+                CanonOp::TrapOverflow => {
+                    writeln!(body_buf, "  call void @arvel_trap_overflow()").unwrap();
+                    writeln!(body_buf, "  unreachable").unwrap();
+                }
+                CanonOp::TrapDivZero => {
+                    writeln!(body_buf, "  call void @arvel_trap_div_zero()").unwrap();
+                    writeln!(body_buf, "  unreachable").unwrap();
+                }
+                CanonOp::TrapArenaStale => {
+                    writeln!(body_buf, "  call void @arvel_trap_arena_stale()").unwrap();
+                    writeln!(body_buf, "  unreachable").unwrap();
+                }
+                CanonOp::TrapUnreachable => {
+                    writeln!(body_buf, "  call void @arvel_trap_unreachable()").unwrap();
+                    writeln!(body_buf, "  unreachable").unwrap();
+                }
+                CanonOp::UndefForbidden | CanonOp::PoisonForbidden => {
+                    unreachable!("rejected by verify_canon_module")
+                }
+            }
+        }
+        final_labels.insert(b.id, cur_label);
+    }
+    for (bid, lbl) in &final_labels {
+        body_buf = body_buf.replace(&format!("__PRED_BB{bid}__"), lbl);
+    }
+    ir.push_str(&body_buf);
+    writeln!(ir, "}}").unwrap();
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_checked_int_op<F: FnMut() -> u32>(
+    ir: &mut String,
+    v: u32,
+    ovf_intr: &str,
+    plain_op: &str,
+    mode: ArithMode,
+    lhs: u32,
+    rhs: u32,
+    next_tmp: &mut F,
+    cur_label: &mut String,
+) {
+    match mode {
+        ArithMode::Wrap => {
+            // Explicitly ZERO `nsw`/`nuw`!
+            writeln!(ir, "  %v{v} = {plain_op} i64 %v{lhs}, %v{rhs}").unwrap();
+        }
+        ArithMode::Sat => {
+            if ovf_intr == "sadd" || ovf_intr == "ssub" {
+                writeln!(ir, "  %v{v} = call i64 @llvm.{ovf_intr}.sat.i64(i64 %v{lhs}, i64 %v{rhs})").unwrap();
+            } else {
+                // Saturating signed mul via overflow intrinsic + sign select
+                let t0 = next_tmp();
+                let t1 = next_tmp();
+                let t2 = next_tmp();
+                let t3 = next_tmp();
+                let t4 = next_tmp();
+                let t5 = next_tmp();
+                writeln!(ir, "  %t{t0} = call {{ i64, i1 }} @llvm.smul.with.overflow.i64(i64 %v{lhs}, i64 %v{rhs})").unwrap();
+                writeln!(ir, "  %t{t1} = extractvalue {{ i64, i1 }} %t{t0}, 0").unwrap();
+                writeln!(ir, "  %t{t2} = extractvalue {{ i64, i1 }} %t{t0}, 1").unwrap();
+                writeln!(ir, "  %t{t3} = xor i64 %v{lhs}, %v{rhs}").unwrap();
+                writeln!(ir, "  %t{t4} = icmp slt i64 %t{t3}, 0").unwrap();
+                writeln!(ir, "  %t{t5} = select i1 %t{t4}, i64 -9223372036854775808, i64 9223372036854775807").unwrap();
+                writeln!(ir, "  %v{v} = select i1 %t{t2}, i64 %t{t5}, i64 %t{t1}").unwrap();
+            }
+        }
+        ArithMode::Trap => {
+            let t0 = next_tmp();
+            let t1 = next_tmp();
+            writeln!(ir, "  %t{t0} = call {{ i64, i1 }} @llvm.{ovf_intr}.with.overflow.i64(i64 %v{lhs}, i64 %v{rhs})").unwrap();
+            writeln!(ir, "  %t{t1} = extractvalue {{ i64, i1 }} %t{t0}, 1").unwrap();
+            writeln!(ir, "  br i1 %t{t1}, label %ovf_{t0}, label %ok_{t0}").unwrap();
+            writeln!(ir, "ovf_{t0}:").unwrap();
+            writeln!(ir, "  call void @arvel_trap_overflow()").unwrap();
+            writeln!(ir, "  unreachable").unwrap();
+            writeln!(ir, "ok_{t0}:").unwrap();
+            *cur_label = format!("ok_{t0}");
+            writeln!(ir, "  %v{v} = extractvalue {{ i64, i1 }} %t{t0}, 0").unwrap();
+        }
+        ArithMode::UntaggedForbidden => unreachable!("rejected by verifier"),
+    }
+}

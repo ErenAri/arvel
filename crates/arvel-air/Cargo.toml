@@ -1,0 +1,12 @@
+[package]
+name = "arvel-air"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+arvel-base.workspace = true
+arvel-syntax.workspace = true
+arvel-sema.workspace = true
+blake3.workspace = true
+rustc-hash.workspace = true

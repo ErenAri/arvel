@@ -1,0 +1,41 @@
+name: ARVEL V0 CI & Anti-Divergence Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  windows-msvc-clang:
+    name: Windows (x86-64 COFF, LLVM FastISel Tier-1 + LLVM -O3 Tier-2 + lld-link)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Full Workspace & Cross-Tier Differential Tests
+        run: cargo test --workspace
+
+  linux-elf-tpde-mold:
+    name: Linux ELF (x86-64, C++20 TPDE-LLVM Tier-1 + LLVM -O3 Tier-2 + mold + Split DWARF)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Install LLVM, Clang, CMake, and mold
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm-dev cmake ninja-build mold
+      - name: Build C++20 arvel-llvm-bridge (LLVM In-Memory Bridge)
+        run: |
+          cmake -S crates/arvel-llvm-bridge/cpp -B build-bridge -G Ninja
+          cmake --build build-bridge
+      - name: Clippy & Full Workspace Tests
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
