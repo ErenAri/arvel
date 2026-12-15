@@ -546,8 +546,8 @@ impl InferCtx {
 
     /// Body-exit completeness: default numeric vars, reject any unresolved `?α` (`E-TYP-002`).
     pub fn finalize_body(&mut self, span: Span, diags: &mut DiagBag) {
-        for i in 0..self.solutions.len() {
-            if self.solutions[i].is_none() {
+        for sol in &self.solutions {
+            if sol.is_none() {
                 diags.push(
                     DiagCode::ETyp002,
                     span,
