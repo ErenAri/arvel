@@ -755,15 +755,15 @@ int main(void) {
     let clang = arvel_llvm_bridge::detect_clang().expect("clang");
     let exe_ext = if cfg!(target_os = "windows") { "exe" } else { "out" };
     let exe_path = dir.join(format!("arena_bench.{exe_ext}"));
-    let status = Command::new(&clang)
-        .args(["-std=c11", "-O3", "-I"])
+    let mut cmd = Command::new(&clang);
+    cmd.args(["-std=c11", "-O3", "-I"])
         .arg(&rt_dir)
         .arg(&bench_c)
-        .arg(runtime_c_path())
-        .arg("-o")
-        .arg(&exe_path)
-        .status()
-        .unwrap();
+        .arg(runtime_c_path());
+    if cfg!(target_os = "linux") {
+        cmd.arg("-lm");
+    }
+    let status = cmd.arg("-o").arg(&exe_path).status().unwrap();
     assert!(status.success(), "arena_bench compile failed");
 
     let out = Command::new(&exe_path).output().unwrap();
