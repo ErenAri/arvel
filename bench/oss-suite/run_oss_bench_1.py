@@ -93,7 +93,10 @@ def run_timed(cmd: list[str], env: dict[str, str], iters: int = 3) -> tuple[floa
 
 def compile_timed(cmd: list[str], env: dict[str, str] | None = None) -> float:
     t0 = time.perf_counter()
-    subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+    p = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if p.returncode != 0:
+        sys.stderr.write(f"COMPILE FAILED ({cmd}):\n{p.stderr.decode('utf-8', 'replace')}\n")
+        raise subprocess.CalledProcessError(p.returncode, cmd, p.stdout, p.stderr)
     return (time.perf_counter() - t0) * 1000.0
 
 
@@ -128,6 +131,8 @@ def build_all(
             src = wdir / ("cpp/main.cpp" if cpp_mode else "c/main.c")
             cc = "clang++" if cpp_mode else "clang"
             extra = ["-std=c++23"] if cpp_mode else ["-std=c11", "-ffp-contract=off"]
+            if IS_WIN and cpp_mode:
+                extra.append("-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH")
             libs = [] if IS_WIN else ["-lm", "-pthread"]
             dev_ms = compile_timed([cc, *extra, "-O0", str(src), "-o", str(out_dev), *libs])
             rel_ms = compile_timed([cc, *extra, "-O3", str(src), "-o", str(out_rel), *libs])

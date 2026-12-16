@@ -214,5 +214,5 @@ pub fn main() !void {
         try fmtTenths(&out, alloc, r.mx);
     }
     try out.appendSlice(alloc, "}\n");
-    try std.fs.File.stdout().writeAll(out.items);
+    try std.io.getStdOut().writeAll(out.items);
 }

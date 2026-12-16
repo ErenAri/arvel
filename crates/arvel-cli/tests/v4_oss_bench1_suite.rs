@@ -243,7 +243,11 @@ fn v4_13_1brc_arvel_matches_cpp_sha256_on_100k_rows() {
     let cpp_exe = dir.join(if cfg!(windows) { "cpp.exe" } else { "cpp" });
     let mut c = Command::new("clang++");
     c.args(["-std=c++23", "-O3"]).arg(root.join("bench/oss-suite/1brc/cpp/main.cpp")).arg("-o").arg(&cpp_exe);
-    if !cfg!(windows) { c.arg("-pthread"); }
+    if cfg!(windows) {
+        c.arg("-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH");
+    } else {
+        c.arg("-pthread");
+    }
     assert!(c.status().unwrap().success());
 
     let arvel_exe = dir.join(if cfg!(windows) { "arvel.exe" } else { "arvel" });

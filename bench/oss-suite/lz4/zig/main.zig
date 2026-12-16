@@ -188,6 +188,6 @@ pub fn main() !void {
     const mb = @as(f64, @floatFromInt(in_buf.len)) / (1024.0 * 1024.0);
     var linebuf: [128]u8 = undefined;
     const line = std.fmt.bufPrint(&linebuf, "LZ4: comp_bytes={d} comp_mb_s={d:.2} decomp_mb_s={d:.2} ok={d}\n", .{ clen, mb / best_c, mb / best_d, @as(u8, if (ok) 1 else 0) }) catch unreachable;
-    try std.fs.File.stdout().writeAll(line);
+    try std.io.getStdOut().writeAll(line);
     if (!ok) return error.Mismatch;
 }

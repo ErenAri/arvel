@@ -213,5 +213,5 @@ pub fn main() !void {
     }
     const tail = std.fmt.bufPrint(&numbuf, "\nLOGITS_Q1000: {d}\n", .{lsum}) catch unreachable;
     try out.appendSlice(alloc, tail);
-    try std.fs.File.stdout().writeAll(out.items);
+    try std.io.getStdOut().writeAll(out.items);
 }
