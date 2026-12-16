@@ -232,6 +232,22 @@ jobs:
           OSS_1BRC_FILE=/tmp/m_tsan.txt /tmp/1brc_arvel_tsan > /tmp/1brc_tsan.out
           test -s /tmp/1brc_tsan.out
           echo "V4_1BRC_TSAN_VERIFIED: OK"
+      - name: V4-OSS-BENCH-2 5-Language OSS Suite Part 2 (nativejson/simdjson-data + redis-resp2) + RESP2 TSan
+        run: |
+          ZIG_VER=0.14.1
+          export PATH="/tmp/zig-x86_64-linux-${ZIG_VER}:$PATH"
+          python3 bench/oss-suite/run_oss_bench_2.py --arvel "$PWD/target/release/arvel" --json-iters 5 --resp2-clients 16 --resp2-reqs 3200 --work-dir /tmp/arvel_oss_bench2
+          # TSan 0-race verification of concurrent Redis RESP2 server (ArvelTaskScope + CancelToken + epoll + Mutex)
+          ARVEL_BUILD_DIR=/tmp/arvel_resp2_tsan target/release/arvel build bench/oss-suite/redis-resp2/arvel --release --out /tmp/arvel_resp2_rel
+          clang-22 -x ir -O2 -fsanitize=thread -Wno-override-module -c /tmp/arvel_resp2_tsan/arvel_build_rel_tier2/*.ll -o /tmp/resp2_main_tsan.o
+          clang-22 -fsanitize=thread /tmp/resp2_main_tsan.o /tmp/arvel_rt_tsan.o -pthread -lm -o /tmp/resp2_arvel_tsan
+          OSS_RESP2_PORT=19379 /tmp/resp2_arvel_tsan > /tmp/resp2_tsan.out &
+          SRV_PID=$!
+          sleep 0.5
+          /tmp/arvel_oss_bench2/bench_driver 19379 8 400
+          wait $SRV_PID
+          grep -q "RESP2_DONE open_sockets=0" /tmp/resp2_tsan.out
+          echo "V4_RESP2_TSAN_VERIFIED: OK"
       - name: V3-BATCH-3 Self-Contained Release Bundle + Smoke Test
         run: |
           cargo build --release --bin arvel-lsp

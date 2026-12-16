@@ -1,0 +1,10 @@
+api module oss::nativejson;
+
+pub struct JsonNode {
+    pub tag: i64,
+    pub payload: i64,
+    pub first_child: i64,
+    pub next_sibling: i64,
+}
+
+pub fn main() -> i64;

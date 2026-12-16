@@ -75,12 +75,14 @@ pub struct CodegenResult {
     pub obj_bytes: u64,
 }
 
-/// Locate `clang` on `$PATH` or standard Windows LLVM install path.
+/// Locate `clang-22` or `clang` on `$PATH` or standard Windows LLVM install path.
 pub fn detect_clang() -> Option<PathBuf> {
-    if let Ok(out) = Command::new("clang").arg("--version").output()
-        && out.status.success()
-    {
-        return Some(PathBuf::from("clang"));
+    for candidate in ["clang-22", "clang"] {
+        if let Ok(out) = Command::new(candidate).arg("--version").output()
+            && out.status.success()
+        {
+            return Some(PathBuf::from(candidate));
+        }
     }
     let win_default = PathBuf::from(r"C:\Program Files\LLVM\bin\clang.exe");
     if win_default.exists() {
@@ -89,7 +91,69 @@ pub fn detect_clang() -> Option<PathBuf> {
     None
 }
 
-/// Compile `runtime/arvel_rt.c` into a cached native object file (`arvel_rt.obj` / `arvel_rt.o`).
+fn fnv1a_update(mut h: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+/// Compute a deterministic content hash key for `runtime/*.c` + `runtime/*.h` + clang version + tier.
+pub fn runtime_cache_key(runtime_c_path: &Path, tier: CodegenTier) -> Result<String, String> {
+    let clang = detect_clang().ok_or_else(|| "clang not found on host".to_owned())?;
+    let opt = match tier {
+        CodegenTier::Tier1Dev => "O0",
+        CodegenTier::Tier2Release => "O3",
+    };
+    let ver_line = Command::new(&clang)
+        .arg("--version")
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .and_then(|s| s.lines().next().map(str::to_owned))
+        .unwrap_or_else(|| "unknown-clang".to_owned());
+
+    let mut h1: u64 = 0xcbf29ce484222325;
+    let mut h2: u64 = 0x84222325cbf29ce4;
+    for meta in [std::env::consts::OS, std::env::consts::ARCH, opt, &ver_line] {
+        h1 = fnv1a_update(h1, meta.as_bytes());
+        h2 = fnv1a_update(h2, meta.as_bytes());
+        h1 = fnv1a_update(h1, b"\0");
+        h2 = fnv1a_update(h2, b"\xff");
+    }
+
+    // Hash all `.c` and `.h` files in the runtime directory sorted by filename so any header/source edit invalidates cache.
+    let mut files: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = runtime_c_path.parent()
+        && let Ok(rd) = fs::read_dir(dir)
+    {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if let Some(ext) = p.extension().and_then(|e| e.to_str())
+                && (ext == "c" || ext == "h")
+            {
+                files.push(p);
+            }
+        }
+    }
+    if files.is_empty() {
+        files.push(runtime_c_path.to_path_buf());
+    }
+    files.sort();
+    for p in files {
+        if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+            h1 = fnv1a_update(h1, name.as_bytes());
+            h2 = fnv1a_update(h2, name.as_bytes());
+        }
+        let bytes = fs::read(&p).map_err(|e| format!("failed to read {}: {e}", p.display()))?;
+        h1 = fnv1a_update(h1, &bytes);
+        h2 = fnv1a_update(h2, &bytes);
+    }
+    Ok(format!("{opt}_{h1:016x}{h2:016x}"))
+}
+
+/// Compile `runtime/arvel_rt.c` into a content-addressed cached native object file (`libarvel_rt_<key>.o`/`.obj`).
 pub fn compile_runtime_obj(runtime_c_path: &Path, out_obj: &Path, tier: CodegenTier) -> Result<PathBuf, String> {
     let clang = detect_clang().ok_or_else(|| "clang not found on host".to_owned())?;
     if let Some(parent) = out_obj.parent() {
@@ -99,6 +163,61 @@ pub fn compile_runtime_obj(runtime_c_path: &Path, out_obj: &Path, tier: CodegenT
         CodegenTier::Tier1Dev => "-O0",
         CodegenTier::Tier2Release => "-O3",
     };
+
+    let disable_cache = std::env::var_os("ARVEL_RT_NO_CACHE")
+        .map(|v| v == "1" || v == "true")
+        .unwrap_or(false);
+
+    if !disable_cache
+        && let Ok(key) = runtime_cache_key(runtime_c_path, tier)
+    {
+        let cache_dir = match std::env::var_os("ARVEL_RT_CACHE_DIR") {
+            Some(d) if !d.is_empty() => PathBuf::from(d),
+            _ => std::env::temp_dir().join("arvel_rt_cache"),
+        };
+        let ext = if cfg!(target_os = "windows") { "obj" } else { "o" };
+        let cached_obj = cache_dir.join(format!("libarvel_rt_{key}.{ext}"));
+        if cached_obj.exists() {
+            if out_obj != cached_obj {
+                fs::copy(&cached_obj, out_obj)
+                    .map_err(|e| format!("copy cached runtime obj failed: {e}"))?;
+            }
+            return Ok(out_obj.to_path_buf());
+        }
+        if fs::create_dir_all(&cache_dir).is_ok() {
+            let tmp_obj = cache_dir.join(format!(
+                "libarvel_rt_{key}.tmp.{}.{ext}",
+                std::process::id()
+            ));
+            let out = Command::new(&clang)
+                .args(["-std=c11", opt, "-c"])
+                .arg(runtime_c_path)
+                .arg("-o")
+                .arg(&tmp_obj)
+                .output()
+                .map_err(|e| format!("failed to spawn clang for runtime: {e}"))?;
+            if !out.status.success() {
+                let _ = fs::remove_file(&tmp_obj);
+                return Err(format!(
+                    "clang runtime build failed:\n{}",
+                    String::from_utf8_lossy(&out.stderr)
+                ));
+            }
+            // Atomic publish into cache (ignore AlreadyExists race from parallel builders).
+            if fs::rename(&tmp_obj, &cached_obj).is_err() {
+                if !cached_obj.exists() {
+                    let _ = fs::copy(&tmp_obj, &cached_obj);
+                }
+                let _ = fs::remove_file(&tmp_obj);
+            }
+            if out_obj != cached_obj {
+                fs::copy(&cached_obj, out_obj)
+                    .map_err(|e| format!("copy cached runtime obj failed: {e}"))?;
+            }
+            return Ok(out_obj.to_path_buf());
+        }
+    }
+
     let out = Command::new(&clang)
         .args(["-std=c11", opt, "-c"])
         .arg(runtime_c_path)

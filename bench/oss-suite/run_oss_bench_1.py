@@ -42,6 +42,12 @@ def find_arvel(explicit: str | None) -> str:
     return "arvel"
 
 
+def detect_cc(cpp_mode: bool = False) -> str:
+    if cpp_mode:
+        return "clang++-22" if shutil.which("clang++-22") else "clang++"
+    return "clang-22" if shutil.which("clang-22") else "clang"
+
+
 def tool_version(cmd: list[str]) -> str:
     try:
         out = subprocess.check_output(cmd, stderr=subprocess.STDOUT, text=True).strip()
@@ -129,7 +135,7 @@ def build_all(
             inc_ms = compile_timed([arvel, "build", str(inc_dir), "--tier1", "--out", str(out_dev)], env)
         elif lang in ("c", "cpp"):
             src = wdir / ("cpp/main.cpp" if cpp_mode else "c/main.c")
-            cc = "clang++" if cpp_mode else "clang"
+            cc = detect_cc(cpp_mode)
             extra = ["-std=c++23"] if cpp_mode else ["-std=c11", "-ffp-contract=off"]
             if IS_WIN and cpp_mode:
                 extra.append("-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH")
@@ -180,7 +186,7 @@ def main() -> None:
     # 0. Log exact versions of all 5 toolchains
     print("=== V4_OSS_BENCH_1 TOOLCHAIN VERSIONS ===")
     print(f"arvel : {arvel}")
-    print(f"clang : {tool_version(['clang', '--version'])}")
+    print(f"clang : {tool_version([detect_cc(False), '--version'])}")
     print(f"rustc : {tool_version(['rustc', '--version'])}")
     print(f"zig   : {tool_version(['zig', 'version'])}")
     print(f"go    : {tool_version(['go', 'version'])}")
@@ -190,7 +196,7 @@ def main() -> None:
 
     # 1. Generate deterministic datasets
     gen_exe = work_dir / f"gen_data{EXE}"
-    compile_timed(["clang", "-O3", str(SUITE / "gen_data.c"), "-o", str(gen_exe)])
+    compile_timed([detect_cc(False), "-O3", str(SUITE / "gen_data.c"), "-o", str(gen_exe)])
     brc_file = work_dir / "measurements.txt"
     llama_file = work_dir / "llama2.bin"
     lz4_file = work_dir / "corpus.bin"

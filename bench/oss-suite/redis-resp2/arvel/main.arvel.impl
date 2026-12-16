@@ -1,0 +1,511 @@
+impl module oss::resp2;
+
+// Open-addressed hash table (fixed 16384 slots, 64-byte inline key/val buffers)
+// Slot layout (144 bytes):
+//   +0   : state (i64: 0=empty, 1=occupied, 2=tombstone)
+//   +8   : key_len (i64)
+//   +16  : val_len (i64)
+//   +24  : key_bytes[56]
+//   +80  : val_bytes[64]
+priv fn hash_bytes(let p: i64, let n: i64) -> i64 {
+    var h: i64 = 2166136261;
+    var i: i64 = 0;
+    while i < n {
+        let b = pal_load_u8(let p + i);
+        h = ((h ^ b) *% 16777619) & 281474976710655;
+        i = i + 1;
+    }
+    return h;
+}
+
+priv fn bytes_eq(let a: i64, let b: i64, let n: i64) -> i64 {
+    var i: i64 = 0;
+    while i < n {
+        if pal_load_u8(let a + i) != pal_load_u8(let b + i) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+priv fn kv_set(let tbl: i64, let kptr: i64, let klen: i64, let vptr: i64, let vlen: i64) -> i64 {
+    let kl = if klen > 56 { 56 } else { klen };
+    let vl = if vlen > 64 { 64 } else { vlen };
+    let mask: i64 = 16383;
+    var idx: i64 = hash_bytes(let kptr, let kl) & mask;
+    var first_tomb: i64 = -1;
+    var probes: i64 = 0;
+    while probes < 16384 {
+        let slot = tbl + idx * 144;
+        let st = pal_load_i64(let slot);
+        if st == 0 {
+            let target = if first_tomb >= 0 { first_tomb } else { slot };
+            pal_store_i64(let target + 0, let 1);
+            pal_store_i64(let target + 8, let kl);
+            pal_store_i64(let target + 16, let vl);
+            if kl > 0 {
+                pal_memcpy(let target + 24, let kptr, let kl);
+            }
+            if vl > 0 {
+                pal_memcpy(let target + 80, let vptr, let vl);
+            }
+            return 1;
+        }
+        if st == 2 && first_tomb < 0 {
+            first_tomb = slot;
+        } else if st == 1 && pal_load_i64(let slot + 8) == kl && bytes_eq(let slot + 24, let kptr, let kl) == 1 {
+            pal_store_i64(let slot + 16, let vl);
+            if vl > 0 {
+                pal_memcpy(let slot + 80, let vptr, let vl);
+            }
+            return 1;
+        }
+        idx = (idx + 1) & mask;
+        probes = probes + 1;
+    }
+    return 0;
+}
+
+priv fn kv_get(let tbl: i64, let kptr: i64, let klen: i64, let out_val: i64) -> i64 {
+    let kl = if klen > 56 { 56 } else { klen };
+    let mask: i64 = 16383;
+    var idx: i64 = hash_bytes(let kptr, let kl) & mask;
+    var probes: i64 = 0;
+    while probes < 16384 {
+        let slot = tbl + idx * 144;
+        let st = pal_load_i64(let slot);
+        if st == 0 {
+            return -1;
+        }
+        if st == 1 && pal_load_i64(let slot + 8) == kl && bytes_eq(let slot + 24, let kptr, let kl) == 1 {
+            let vl = pal_load_i64(let slot + 16);
+            if vl > 0 {
+                pal_memcpy(let out_val, let slot + 80, let vl);
+            }
+            return vl;
+        }
+        idx = (idx + 1) & mask;
+        probes = probes + 1;
+    }
+    return -1;
+}
+
+priv fn kv_del(let tbl: i64, let kptr: i64, let klen: i64) -> i64 {
+    let kl = if klen > 56 { 56 } else { klen };
+    let mask: i64 = 16383;
+    var idx: i64 = hash_bytes(let kptr, let kl) & mask;
+    var probes: i64 = 0;
+    while probes < 16384 {
+        let slot = tbl + idx * 144;
+        let st = pal_load_i64(let slot);
+        if st == 0 {
+            return 0;
+        }
+        if st == 1 && pal_load_i64(let slot + 8) == kl && bytes_eq(let slot + 24, let kptr, let kl) == 1 {
+            pal_store_i64(let slot + 0, let 2);
+            return 1;
+        }
+        idx = (idx + 1) & mask;
+        probes = probes + 1;
+    }
+    return 0;
+}
+
+priv fn parse_i64_slice(let p: i64, let n: i64) -> i64 {
+    if n <= 0 {
+        return 0;
+    }
+    var i: i64 = 0;
+    var neg: i64 = 0;
+    if pal_load_u8(let p) == 45 {
+        neg = 1;
+        i = 1;
+    }
+    var v: i64 = 0;
+    while i < n {
+        let c = pal_load_u8(let p + i);
+        if c >= 48 && c <= 57 {
+            v = v * 10 + (c - 48);
+        }
+        i = i + 1;
+    }
+    if neg == 1 {
+        return 0 - v;
+    }
+    return v;
+}
+
+priv fn fmt_i64(let out: i64, let pos_in: i64, let v_in: i64) -> i64 {
+    var pos: i64 = pos_in;
+    var v: i64 = v_in;
+    if v < 0 {
+        pal_store_u8(let out + pos, let 45);
+        pos = pos + 1;
+        v = 0 - v;
+    }
+    if v == 0 {
+        pal_store_u8(let out + pos, let 48);
+        return pos + 1;
+    }
+    let tmp = pal_alloc(let 32);
+    var n: i64 = 0;
+    while v > 0 {
+        pal_store_u8(let tmp + n, let 48 + (v % 10));
+        v = v / 10;
+        n = n + 1;
+    }
+    while n > 0 {
+        n = n - 1;
+        pal_store_u8(let out + pos, let pal_load_u8(let tmp + n));
+        pos = pos + 1;
+    }
+    pal_free(let tmp);
+    return pos;
+}
+
+priv fn find_crlf(let buf: i64, let start: i64, let len: i64) -> i64 {
+    var i: i64 = start;
+    while i + 1 < len {
+        if pal_load_u8(let buf + i) == 13 && pal_load_u8(let buf + i + 1) == 10 {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+// Worker arg struct (32 bytes):
+//   +0 : client_stream
+//   +8 : scope
+//   +16: mu
+//   +24: tbl
+priv fn client_worker(let arg: i64) -> i64 {
+    let stream = pal_load_i64(let arg + 0);
+    let scope = pal_load_i64(let arg + 8);
+    let mu = pal_load_i64(let arg + 16);
+    let tbl = pal_load_i64(let arg + 24);
+    pal_free(let arg);
+
+    let cancel_tok = pal_scope_cancel_token(let scope);
+    let inbuf = pal_alloc(let 65536);
+    let outbuf = pal_alloc(let 65536);
+    let val_tmp = pal_alloc(let 80);
+    let num_tmp = pal_alloc(let 32);
+    let arg_ptrs = pal_alloc(let 32);
+    let arg_lens = pal_alloc(let 32);
+    var in_len: i64 = 0;
+
+    var alive: i64 = 1;
+    while alive == 1 {
+        let cap = 65536 - in_len;
+        if cap <= 0 {
+            break;
+        }
+        let n = pal_tcp_read(let stream, let inbuf + in_len, let cap, let cancel_tok);
+        if n <= 0 {
+            break;
+        }
+        in_len = in_len + n;
+
+        var pos: i64 = 0;
+        var out_len: i64 = 0;
+        var do_shutdown: i64 = 0;
+
+        while pos < in_len {
+            if pal_load_u8(let inbuf + pos) != 42 {
+                break;
+            }
+            let crlf = find_crlf(let inbuf, let pos, let in_len);
+            if crlf < 0 {
+                break;
+            }
+            let nargs = parse_i64_slice(let inbuf + pos + 1, let crlf - (pos + 1));
+            var cur: i64 = crlf + 2;
+            var complete: i64 = 1;
+            var ai: i64 = 0;
+            while ai < nargs {
+                if cur >= in_len || pal_load_u8(let inbuf + cur) != 36 {
+                    complete = 0;
+                    break;
+                }
+                let lend = find_crlf(let inbuf, let cur, let in_len);
+                if lend < 0 {
+                    complete = 0;
+                    break;
+                }
+                let blen = parse_i64_slice(let inbuf + cur + 1, let lend - (cur + 1));
+                cur = lend + 2;
+                if cur + blen + 2 > in_len {
+                    complete = 0;
+                    break;
+                }
+                if ai < 4 {
+                    pal_store_i64(let arg_ptrs + ai * 8, let inbuf + cur);
+                    pal_store_i64(let arg_lens + ai * 8, let blen);
+                }
+                cur = cur + blen + 2;
+                ai = ai + 1;
+            }
+            if complete == 0 {
+                break;
+            }
+            pos = cur;
+
+            if nargs >= 1 {
+                let cptr = pal_load_i64(let arg_ptrs + 0);
+                let clen = pal_load_i64(let arg_lens + 0);
+                let c0 = pal_load_u8(let cptr);
+                if clen == 4 && c0 == 80 {
+                    // PING -> +PONG\r\n
+                    pal_store_u8(let outbuf + out_len + 0, let 43);
+                    pal_store_u8(let outbuf + out_len + 1, let 80);
+                    pal_store_u8(let outbuf + out_len + 2, let 79);
+                    pal_store_u8(let outbuf + out_len + 3, let 78);
+                    pal_store_u8(let outbuf + out_len + 4, let 71);
+                    pal_store_u8(let outbuf + out_len + 5, let 13);
+                    pal_store_u8(let outbuf + out_len + 6, let 10);
+                    out_len = out_len + 7;
+                } else if clen == 3 && c0 == 83 && nargs >= 3 {
+                    // SET
+                    let kp = pal_load_i64(let arg_ptrs + 8);
+                    let kl = pal_load_i64(let arg_lens + 8);
+                    let vp = pal_load_i64(let arg_ptrs + 16);
+                    let vl = pal_load_i64(let arg_lens + 16);
+                    pal_mutex_lock(let mu);
+                    kv_set(let tbl, let kp, let kl, let vp, let vl);
+                    pal_mutex_unlock(let mu);
+                    // +OK\r\n
+                    pal_store_u8(let outbuf + out_len + 0, let 43);
+                    pal_store_u8(let outbuf + out_len + 1, let 79);
+                    pal_store_u8(let outbuf + out_len + 2, let 75);
+                    pal_store_u8(let outbuf + out_len + 3, let 13);
+                    pal_store_u8(let outbuf + out_len + 4, let 10);
+                    out_len = out_len + 5;
+                } else if clen == 3 && c0 == 71 && nargs >= 2 {
+                    // GET
+                    let kp = pal_load_i64(let arg_ptrs + 8);
+                    let kl = pal_load_i64(let arg_lens + 8);
+                    pal_mutex_lock(let mu);
+                    let vl = kv_get(let tbl, let kp, let kl, let val_tmp);
+                    pal_mutex_unlock(let mu);
+                    if vl < 0 {
+                        // $-1\r\n
+                        pal_store_u8(let outbuf + out_len + 0, let 36);
+                        pal_store_u8(let outbuf + out_len + 1, let 45);
+                        pal_store_u8(let outbuf + out_len + 2, let 49);
+                        pal_store_u8(let outbuf + out_len + 3, let 13);
+                        pal_store_u8(let outbuf + out_len + 4, let 10);
+                        out_len = out_len + 5;
+                    } else {
+                        pal_store_u8(let outbuf + out_len, let 36);
+                        out_len = fmt_i64(let outbuf, let out_len + 1, let vl);
+                        pal_store_u8(let outbuf + out_len + 0, let 13);
+                        pal_store_u8(let outbuf + out_len + 1, let 10);
+                        out_len = out_len + 2;
+                        if vl > 0 {
+                            pal_memcpy(let outbuf + out_len, let val_tmp, let vl);
+                            out_len = out_len + vl;
+                        }
+                        pal_store_u8(let outbuf + out_len + 0, let 13);
+                        pal_store_u8(let outbuf + out_len + 1, let 10);
+                        out_len = out_len + 2;
+                    }
+                } else if clen == 3 && c0 == 68 && nargs >= 2 {
+                    // DEL
+                    let kp = pal_load_i64(let arg_ptrs + 8);
+                    let kl = pal_load_i64(let arg_lens + 8);
+                    pal_mutex_lock(let mu);
+                    let removed = kv_del(let tbl, let kp, let kl);
+                    pal_mutex_unlock(let mu);
+                    pal_store_u8(let outbuf + out_len + 0, let 58);
+                    pal_store_u8(let outbuf + out_len + 1, let 48 + removed);
+                    pal_store_u8(let outbuf + out_len + 2, let 13);
+                    pal_store_u8(let outbuf + out_len + 3, let 10);
+                    out_len = out_len + 4;
+                } else if clen == 4 && c0 == 73 && nargs >= 2 {
+                    // INCR
+                    let kp = pal_load_i64(let arg_ptrs + 8);
+                    let kl = pal_load_i64(let arg_lens + 8);
+                    pal_mutex_lock(let mu);
+                    let vl = kv_get(let tbl, let kp, let kl, let val_tmp);
+                    var nv: i64 = 1;
+                    if vl > 0 {
+                        nv = parse_i64_slice(let val_tmp, let vl) + 1;
+                    }
+                    let nlen = fmt_i64(let num_tmp, let 0, let nv);
+                    kv_set(let tbl, let kp, let kl, let num_tmp, let nlen);
+                    pal_mutex_unlock(let mu);
+                    pal_store_u8(let outbuf + out_len, let 58);
+                    out_len = fmt_i64(let outbuf, let out_len + 1, let nv);
+                    pal_store_u8(let outbuf + out_len + 0, let 13);
+                    pal_store_u8(let outbuf + out_len + 1, let 10);
+                    out_len = out_len + 2;
+                } else if (clen == 8 && c0 == 83) || (clen == 4 && c0 == 81) {
+                    // SHUTDOWN / QUIT
+                    pal_store_u8(let outbuf + out_len + 0, let 43);
+                    pal_store_u8(let outbuf + out_len + 1, let 79);
+                    pal_store_u8(let outbuf + out_len + 2, let 75);
+                    pal_store_u8(let outbuf + out_len + 3, let 13);
+                    pal_store_u8(let outbuf + out_len + 4, let 10);
+                    out_len = out_len + 5;
+                    do_shutdown = 1;
+                } else {
+                    // -ERR\r\n
+                    pal_store_u8(let outbuf + out_len + 0, let 45);
+                    pal_store_u8(let outbuf + out_len + 1, let 69);
+                    pal_store_u8(let outbuf + out_len + 2, let 82);
+                    pal_store_u8(let outbuf + out_len + 3, let 82);
+                    pal_store_u8(let outbuf + out_len + 4, let 13);
+                    pal_store_u8(let outbuf + out_len + 5, let 10);
+                    out_len = out_len + 6;
+                }
+            }
+        }
+
+        if pos > 0 {
+            let rem = in_len - pos;
+            if rem > 0 {
+                pal_memcpy(let inbuf, let inbuf + pos, let rem);
+            }
+            in_len = rem;
+        }
+        if out_len > 0 {
+            let w = pal_tcp_write_all(let stream, let outbuf, let out_len, let cancel_tok);
+            if w < 0 {
+                alive = 0;
+            }
+        }
+        if do_shutdown == 1 {
+            pal_scope_cancel(let scope);
+            alive = 0;
+        }
+    }
+
+    pal_tcp_close(let stream);
+    pal_free(let arg_lens);
+    pal_free(let arg_ptrs);
+    pal_free(let num_tmp);
+    pal_free(let val_tmp);
+    pal_free(let outbuf);
+    pal_free(let inbuf);
+    return 0;
+}
+
+fn main() -> i64 {
+    var port: i64 = 16379;
+    let key_p = pal_alloc(let 16);
+    // "OSS_RESP2_PORT"
+    pal_store_u8(let key_p + 0, let 79);
+    pal_store_u8(let key_p + 1, let 83);
+    pal_store_u8(let key_p + 2, let 83);
+    pal_store_u8(let key_p + 3, let 95);
+    pal_store_u8(let key_p + 4, let 82);
+    pal_store_u8(let key_p + 5, let 69);
+    pal_store_u8(let key_p + 6, let 83);
+    pal_store_u8(let key_p + 7, let 80);
+    pal_store_u8(let key_p + 8, let 50);
+    pal_store_u8(let key_p + 9, let 95);
+    pal_store_u8(let key_p + 10, let 80);
+    pal_store_u8(let key_p + 11, let 79);
+    pal_store_u8(let key_p + 12, let 82);
+    pal_store_u8(let key_p + 13, let 84);
+    let len_slot = pal_alloc(let 16);
+    let pbuf = pal_env_var(let key_p, let 14, let len_slot);
+    let plen = pal_load_i64(let len_slot);
+    if pbuf != 0 && plen > 0 {
+        port = parse_i64_slice(let pbuf, let plen);
+        pal_free(let pbuf);
+    }
+    pal_free(let key_p);
+    pal_free(let len_slot);
+
+    let listener = pal_tcp_bind(let port);
+    if listener <= 0 {
+        return 1;
+    }
+    let actual_port = pal_tcp_local_port(let listener);
+    let scope = pal_scope_new();
+    let cancel_tok = pal_scope_cancel_token(let scope);
+    let mu = pal_mutex_new();
+    let tbl = pal_alloc(let 16384 * 144);
+    var zi: i64 = 0;
+    while zi < 16384 {
+        pal_store_i64(let tbl + zi * 144, let 0);
+        zi = zi + 1;
+    }
+
+    // Print: RESP2_READY port=<P>\n
+    let rbuf = pal_alloc(let 64);
+    pal_store_u8(let rbuf + 0, let 82);
+    pal_store_u8(let rbuf + 1, let 69);
+    pal_store_u8(let rbuf + 2, let 83);
+    pal_store_u8(let rbuf + 3, let 80);
+    pal_store_u8(let rbuf + 4, let 50);
+    pal_store_u8(let rbuf + 5, let 95);
+    pal_store_u8(let rbuf + 6, let 82);
+    pal_store_u8(let rbuf + 7, let 69);
+    pal_store_u8(let rbuf + 8, let 65);
+    pal_store_u8(let rbuf + 9, let 68);
+    pal_store_u8(let rbuf + 10, let 89);
+    pal_store_u8(let rbuf + 11, let 32);
+    pal_store_u8(let rbuf + 12, let 112);
+    pal_store_u8(let rbuf + 13, let 111);
+    pal_store_u8(let rbuf + 14, let 114);
+    pal_store_u8(let rbuf + 15, let 116);
+    pal_store_u8(let rbuf + 16, let 61);
+    let rp = fmt_i64(let rbuf, let 17, let actual_port);
+    pal_store_u8(let rbuf + rp, let 10);
+    pal_write_stdout(let rbuf, let rp + 1);
+
+    while 1 == 1 {
+        let client = pal_tcp_accept(let listener, let cancel_tok);
+        if client <= 0 {
+            break;
+        }
+        let warg = pal_alloc(let 32);
+        pal_store_i64(let warg + 0, let client);
+        pal_store_i64(let warg + 8, let scope);
+        pal_store_i64(let warg + 16, let mu);
+        pal_store_i64(let warg + 24, let tbl);
+        pal_scope_spawn_i64(let scope, let client_worker, let warg);
+    }
+
+    pal_scope_join_all(let scope);
+    pal_tcp_listener_close(let listener);
+    pal_scope_drop(let scope);
+    pal_mutex_drop(let mu);
+    pal_free(let tbl);
+
+    let open_socks = pal_open_socket_count();
+    // Print: RESP2_DONE open_sockets=<N>\n
+    pal_store_u8(let rbuf + 0, let 82);
+    pal_store_u8(let rbuf + 1, let 69);
+    pal_store_u8(let rbuf + 2, let 83);
+    pal_store_u8(let rbuf + 3, let 80);
+    pal_store_u8(let rbuf + 4, let 50);
+    pal_store_u8(let rbuf + 5, let 95);
+    pal_store_u8(let rbuf + 6, let 68);
+    pal_store_u8(let rbuf + 7, let 79);
+    pal_store_u8(let rbuf + 8, let 78);
+    pal_store_u8(let rbuf + 9, let 69);
+    pal_store_u8(let rbuf + 10, let 32);
+    pal_store_u8(let rbuf + 11, let 111);
+    pal_store_u8(let rbuf + 12, let 112);
+    pal_store_u8(let rbuf + 13, let 101);
+    pal_store_u8(let rbuf + 14, let 110);
+    pal_store_u8(let rbuf + 15, let 95);
+    pal_store_u8(let rbuf + 16, let 115);
+    pal_store_u8(let rbuf + 17, let 111);
+    pal_store_u8(let rbuf + 18, let 99);
+    pal_store_u8(let rbuf + 19, let 107);
+    pal_store_u8(let rbuf + 20, let 101);
+    pal_store_u8(let rbuf + 21, let 116);
+    pal_store_u8(let rbuf + 22, let 115);
+    pal_store_u8(let rbuf + 23, let 61);
+    let dp = fmt_i64(let rbuf, let 24, let open_socks);
+    pal_store_u8(let rbuf + dp, let 10);
+    pal_write_stdout(let rbuf, let dp + 1);
+    pal_free(let rbuf);
+    return open_socks;
+}

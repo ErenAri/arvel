@@ -205,9 +205,77 @@ static int gen_lz4_corpus(const char *path, int size_mb) {
     return 0;
 }
 
+static int gen_nativejson_corpora(const char *dir) {
+    char p[1024];
+    /* 1. twitter.json (~630 KB): nested tweet objects, escaped strings, metadata */
+    snprintf(p, sizeof(p), "%s/twitter.json", dir);
+    FILE *f = fopen(p, "wb");
+    if (!f) { perror("fopen twitter.json"); return 1; }
+    fprintf(f, "{\"statuses\":[");
+    for (int i = 0; i < 1600; i++) {
+        if (i > 0) fputc(',', f);
+        fprintf(f,
+            "{\"id\":%lld,\"text\":\"ARVEL tweet #%d with \\\"quotes\\\" and \\nnewline \\u0041\","
+            "\"truncated\":%s,\"in_reply_to\":%s,\"retweet_count\":%d,\"favorite_count\":%d,"
+            "\"user\":{\"id\":%d,\"screen_name\":\"dev_%d\",\"verified\":%s,\"followers_count\":%d},"
+            "\"entities\":{\"hashtags\":[{\"text\":\"arvel\",\"indices\":[0,5]},{\"text\":\"systems\",\"indices\":[6,13]}]}}",
+            140000000000LL + (long long)i * 97LL, i,
+            (i & 1) ? "true" : "false",
+            (i % 3 == 0) ? "null" : "42",
+            (i * 13) % 500, (i * 29) % 1200,
+            1000 + i, i % 97, (i % 5 == 0) ? "true" : "false", (i * 101) % 50000);
+    }
+    fprintf(f, "],\"search_metadata\":{\"completed_in\":0.087,\"count\":1600}}\n");
+    fclose(f);
+
+    /* 2. citm_catalog.json (~1.7 MB): deeply nested event/seat maps & integer ID arrays */
+    snprintf(p, sizeof(p), "%s/citm_catalog.json", dir);
+    f = fopen(p, "wb");
+    if (!f) { perror("fopen citm_catalog.json"); return 1; }
+    fprintf(f, "{\"areaNames\":{\"205706005\":\"Balcony\",\"205706006\":\"Orchestra\"},\"events\":{");
+    for (int i = 0; i < 650; i++) {
+        if (i > 0) fputc(',', f);
+        fprintf(f, "\"%d\":{\"id\":%d,\"name\":\"Concert Hall Session %d\",\"subTopicIds\":[%d,%d,%d],\"logo\":null}",
+                300000 + i, 300000 + i, i, 10 + (i % 20), 30 + (i % 40), 70 + (i % 50));
+    }
+    fprintf(f, "},\"performances\":[");
+    for (int i = 0; i < 1900; i++) {
+        if (i > 0) fputc(',', f);
+        fprintf(f,
+            "{\"eventId\":%d,\"id\":%d,\"prices\":[{\"amount\":%d,\"audienceSubCategoryId\":337100890,\"seatCategoryId\":%d}],"
+            "\"seatCategories\":[{\"areas\":[{\"areaId\":205706005,\"blockIds\":[%d,%d,%d,%d,%d,%d]}],\"seatCategoryId\":%d}],"
+            "\"start\":%lld,\"venueCode\":\"CH_%d\"}",
+            300000 + (i % 650), 800000 + i, 2500 + (i % 9) * 500, 338937295 + (i % 4),
+            i, i + 1, i + 2, i + 3, i + 4, i + 5, 338937295 + (i % 4),
+            1382187600000LL + (long long)i * 3600000LL, i % 16);
+    }
+    fprintf(f, "]}\n");
+    fclose(f);
+
+    /* 3. canada.json (~2.2 MB): dense floating-point GeoJSON polygon coordinate arrays */
+    snprintf(p, sizeof(p), "%s/canada.json", dir);
+    f = fopen(p, "wb");
+    if (!f) { perror("fopen canada.json"); return 1; }
+    fprintf(f, "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"properties\":{\"name\":\"Canada\"},\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[");
+    for (int ring = 0; ring < 120; ring++) {
+        if (ring > 0) fputc(',', f);
+        fputc('[', f);
+        for (int pt = 0; pt < 760; pt++) {
+            if (pt > 0) fputc(',', f);
+            double lon = -140.0 + ((ring * 760 + pt) % 8500) * 0.0103125;
+            double lat = 42.0 + ((ring * 131 + pt * 17) % 4100) * 0.010125;
+            fprintf(f, "[%.6f,%.6f]", lon, lat);
+        }
+        fputc(']', f);
+    }
+    fprintf(f, "]}}]}\n");
+    fclose(f);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) {
-        fprintf(stderr, "usage: gen_data --1brc <out> <rows> | --llama2 <out> | --lz4 <out> <size_mb>\n");
+        fprintf(stderr, "usage: gen_data --1brc <out> <rows> | --llama2 <out> | --lz4 <out> <size_mb> | --nativejson <dir>\n");
         return 1;
     }
     if (strcmp(argv[1], "--1brc") == 0 && argc >= 4) {
@@ -218,6 +286,9 @@ int main(int argc, char **argv) {
     }
     if (strcmp(argv[1], "--lz4") == 0 && argc >= 4) {
         return gen_lz4_corpus(argv[2], atoi(argv[3]));
+    }
+    if (strcmp(argv[1], "--nativejson") == 0) {
+        return gen_nativejson_corpora(argv[2]);
     }
     fprintf(stderr, "unknown mode: %s\n", argv[1]);
     return 1;
