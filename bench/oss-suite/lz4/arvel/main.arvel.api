@@ -1,0 +1,3 @@
+api module oss::lz4;
+
+pub fn main() -> i64;

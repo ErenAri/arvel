@@ -93,6 +93,7 @@ pub enum AirOp {
     PtrToInt = 55,
     IntToPtr = 56,
     ConstStr = 57,
+    FnAddr = 58,
 
     // Built-in 64-bit Generational Arena
     ArenaNew = 60,
@@ -174,6 +175,8 @@ pub struct LowerTypeEnv {
     pub consts: rustc_hash::FxHashMap<String, i64>,
     /// Functions returning multi-word structs/enums -> `sret` byte size.
     pub sret_fns: rustc_hash::FxHashMap<String, u64>,
+    /// Known top-level function names (for first-class function-address lowering `FnAddr`).
+    pub fn_names: rustc_hash::FxHashSet<String>,
 }
 
 impl LowerTypeEnv {
@@ -366,6 +369,7 @@ impl LowerTypeEnv {
             let idx = nid.index();
             if ast.tags[idx] == NodeTag::FnDecl {
                 let fname = ast.token_slice(src, ast.main_tokens[idx]).to_owned();
+                self.fn_names.insert(fname.clone());
                 let ms = ast.lhs[idx] as usize;
                 let sig_node = NodeId::new(ast.extra_data[ms + 3]);
                 if sig_node.is_valid() {
@@ -440,6 +444,12 @@ impl AirBody {
         let idx = self.str_lits.len() as u32;
         self.str_lits.push(bytes);
         self.push_inst(AirOp::ConstStr, 0, prim::I64, idx, 0, block)
+    }
+
+    pub fn push_fn_addr(&mut self, name: String, block: BlockId) -> InstId {
+        let idx = self.symbols.len() as u32;
+        self.symbols.push(name);
+        self.push_inst(AirOp::FnAddr, 0, prim::I64, idx, 0, block)
     }
 
     #[inline]

@@ -164,6 +164,7 @@ pub enum CanonOp {
     PtrToInt { ptr: ValId },
     IntToPtr { val: ValId },
     ConstStr { sym_name: String, bytes: Vec<u8> },
+    FnAddr { sym_name: String },
     /// DWARF5 `!DILocalVariable` + `#dbg_declare` annotation (no-op unless `-g` is active).
     DbgDeclare { name: String, line: u32, param_idx: u32, val: ValId },
 
@@ -736,6 +737,11 @@ pub fn lower_air_to_canon(air: &AirBody, params: Vec<(String, CanonTy)>, ret_ty:
                 let bytes = air.str_lits.get(sidx).cloned().unwrap_or_default();
                 let sym_name = format!(".str.{}.{sidx}", air.name.replace("::", "_"));
                 (CanonTy::I64, CanonOp::ConstStr { sym_name, bytes })
+            }
+            AirOp::FnAddr => {
+                let sidx = air.lhs[i] as usize;
+                let sym_name = air.symbols.get(sidx).cloned().unwrap_or_default();
+                (CanonTy::I64, CanonOp::FnAddr { sym_name })
             }
             AirOp::UnreachableTrap => (CanonTy::Void, CanonOp::TrapUnreachable),
             _ => (CanonTy::Void, CanonOp::TrapUnreachable),

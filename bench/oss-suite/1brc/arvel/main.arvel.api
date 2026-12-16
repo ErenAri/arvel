@@ -1,0 +1,3 @@
+api module oss::brc;
+
+pub fn main() -> i64;

@@ -1,0 +1,369 @@
+impl module oss::llama2;
+
+priv fn rmsnorm(let o: i64, let x: i64, let w: i64, let size: i64) -> i64 {
+    var ss: i64 = 0; // 0.0f32 bits
+    var j: i64 = 0;
+    while j < size {
+        let xj = rt_load_f32_bits(let x + j * 4);
+        ss = rt_f32_add(let ss, let rt_f32_mul(let xj, let xj));
+        j = j + 1;
+    }
+    let sz_f = rt_f32_from_i64(let size);
+    ss = rt_f32_div(let ss, let sz_f);
+    ss = rt_f32_add(let ss, let 925353388); // 1e-5f32 = 0x3727C5AC
+    let one_f: i64 = 1065353216; // 1.0f32 = 0x3F800000
+    ss = rt_f32_div(let one_f, let rt_f32_sqrt(let ss));
+    j = 0;
+    while j < size {
+        let wj = rt_load_f32_bits(let w + j * 4);
+        let xj = rt_load_f32_bits(let x + j * 4);
+        let v = rt_f32_mul(let wj, let rt_f32_mul(let ss, let xj));
+        rt_store_f32_bits(let o + j * 4, let v);
+        j = j + 1;
+    }
+    return 0;
+}
+
+priv fn softmax(let x: i64, let size: i64) -> i64 {
+    var max_v: i64 = rt_load_f32_bits(let x);
+    var i: i64 = 1;
+    while i < size {
+        let xi = rt_load_f32_bits(let x + i * 4);
+        if rt_f32_gt(let xi, let max_v) == 1 {
+            max_v = xi;
+        }
+        i = i + 1;
+    }
+    var sum: i64 = 0;
+    i = 0;
+    while i < size {
+        let xi = rt_load_f32_bits(let x + i * 4);
+        let e = rt_f32_exp(let rt_f32_sub(let xi, let max_v));
+        rt_store_f32_bits(let x + i * 4, let e);
+        sum = rt_f32_add(let sum, let e);
+        i = i + 1;
+    }
+    i = 0;
+    while i < size {
+        let xi = rt_load_f32_bits(let x + i * 4);
+        rt_store_f32_bits(let x + i * 4, let rt_f32_div(let xi, let sum));
+        i = i + 1;
+    }
+    return 0;
+}
+
+priv fn matmul(let xout: i64, let x: i64, let w: i64, let n: i64, let d: i64) -> i64 {
+    var i: i64 = 0;
+    while i < d {
+        var val: i64 = 0;
+        let row = w + i * n * 4;
+        var j: i64 = 0;
+        while j < n {
+            let wv = rt_load_f32_bits(let row + j * 4);
+            let xv = rt_load_f32_bits(let x + j * 4);
+            val = rt_f32_fma(let wv, let xv, let val);
+            j = j + 1;
+        }
+        rt_store_f32_bits(let xout + i * 4, let val);
+        i = i + 1;
+    }
+    return 0;
+}
+
+priv fn emit_dec_signed(let out: i64, let pos_in: i64, let v_in: i64) -> i64 {
+    var pos: i64 = pos_in;
+    var v: i64 = v_in;
+    if v < 0 {
+        pal_store_u8(let out + pos, let 45);
+        pos = pos + 1;
+        v = 0 - v;
+    }
+    if v == 0 {
+        pal_store_u8(let out + pos, let 48);
+        return pos + 1;
+    }
+    let tmp = pal_alloc(let 32);
+    var n: i64 = 0;
+    while v > 0 {
+        pal_store_u8(let tmp + n, let 48 + (v % 10));
+        v = v / 10;
+        n = n + 1;
+    }
+    var j: i64 = n - 1;
+    while j >= 0 {
+        pal_store_u8(let out + pos, let pal_load_u8(let tmp + j));
+        pos = pos + 1;
+        j = j - 1;
+    }
+    pal_free(let tmp);
+    return pos;
+}
+
+fn main() -> i64 {
+    let len_slot = pal_alloc(let 8);
+    let path = pal_env_var(let "OSS_LLAMA2_FILE", let 15, let len_slot);
+    let path_len = pal_load_i64(let len_slot);
+    if path == 0 || path_len <= 0 {
+        rt_exit(let 1);
+    }
+
+    let raw = pal_fs_read_file(let path, let path_len, let len_slot);
+    let raw_len = pal_load_i64(let len_slot);
+    pal_free(let path);
+    pal_free(let len_slot);
+    if raw == 0 || raw_len < 28 {
+        rt_exit(let 2);
+    }
+
+    let dim = rt_load_i32(let raw + 0);
+    let hidden = rt_load_i32(let raw + 4);
+    let n_layers = rt_load_i32(let raw + 8);
+    let n_heads = rt_load_i32(let raw + 12);
+    let n_kv_heads = rt_load_i32(let raw + 16);
+    let vocab = rt_load_i32(let raw + 20);
+    let seq_len = rt_load_i32(let raw + 24);
+    let kv_dim = (dim * n_kv_heads) / n_heads;
+    let kv_mul = n_heads / n_kv_heads;
+    let head_size = dim / n_heads;
+
+    var wptr: i64 = raw + 28;
+    let tok_emb = wptr;
+    wptr = wptr + vocab * dim * 4;
+    let rms_att = wptr;
+    wptr = wptr + n_layers * dim * 4;
+    let wq = wptr;
+    wptr = wptr + n_layers * dim * dim * 4;
+    let wk = wptr;
+    wptr = wptr + n_layers * dim * kv_dim * 4;
+    let wv = wptr;
+    wptr = wptr + n_layers * dim * kv_dim * 4;
+    let wo = wptr;
+    wptr = wptr + n_layers * dim * dim * 4;
+    let rms_ffn = wptr;
+    wptr = wptr + n_layers * dim * 4;
+    let w1 = wptr;
+    wptr = wptr + n_layers * hidden * dim * 4;
+    let w2 = wptr;
+    wptr = wptr + n_layers * dim * hidden * 4;
+    let w3 = wptr;
+    wptr = wptr + n_layers * hidden * dim * 4;
+    let rms_fin = wptr;
+
+    let x_b = rt_f32buf_zeros(let dim);
+    let xb_b = rt_f32buf_zeros(let dim);
+    let xb2_b = rt_f32buf_zeros(let dim);
+    let hb_b = rt_f32buf_zeros(let hidden);
+    let hb2_b = rt_f32buf_zeros(let hidden);
+    let q_b = rt_f32buf_zeros(let dim);
+    let att_b = rt_f32buf_zeros(let n_heads * seq_len);
+    let logits_b = rt_f32buf_zeros(let vocab);
+    let kcache_b = rt_f32buf_zeros(let n_layers * seq_len * kv_dim);
+    let vcache_b = rt_f32buf_zeros(let n_layers * seq_len * kv_dim);
+
+    let x = rt_f32buf_data(let x_b);
+    let xb = rt_f32buf_data(let xb_b);
+    let xb2 = rt_f32buf_data(let xb2_b);
+    let hb = rt_f32buf_data(let hb_b);
+    let hb2 = rt_f32buf_data(let hb2_b);
+    let q = rt_f32buf_data(let q_b);
+    let att = rt_f32buf_data(let att_b);
+    let logits = rt_f32buf_data(let logits_b);
+    let kcache = rt_f32buf_data(let kcache_b);
+    let vcache = rt_f32buf_data(let vcache_b);
+
+    let steps: i64 = 128;
+    let tokens = rt_buf_zeros(let steps);
+    var token: i64 = 1;
+    let one_f: i64 = 1065353216; // 1.0f32
+    let ten_k_f: i64 = 1176256512; // 10000.0f32 = 0x461C4000
+    let thousand_f: i64 = 1148846080; // 1000.0f32 = 0x447A0000
+    let head_size_f = rt_f32_from_i64(let head_size);
+    let inv_sqrt_head = rt_f32_div(let one_f, let rt_f32_sqrt(let head_size_f));
+
+    var pos: i64 = 0;
+    while pos < steps {
+        pal_memcpy(let x, let tok_emb + token * dim * 4, let dim * 4);
+        let pos_f = rt_f32_from_i64(let pos);
+        var l: i64 = 0;
+        while l < n_layers {
+            rmsnorm(let xb, let x, let rms_att + l * dim * 4, let dim);
+            let loff = l * seq_len * kv_dim;
+            let k = kcache + (loff + pos * kv_dim) * 4;
+            let v = vcache + (loff + pos * kv_dim) * 4;
+            matmul(let q, let xb, let wq + l * dim * dim * 4, let dim, let dim);
+            matmul(let k, let xb, let wk + l * dim * kv_dim * 4, let dim, let kv_dim);
+            matmul(let v, let xb, let wv + l * dim * kv_dim * 4, let dim, let kv_dim);
+
+            var i: i64 = 0;
+            while i < dim {
+                let hd = i % head_size;
+                let exp_arg = rt_f32_div(let rt_f32_from_i64(let hd), let head_size_f);
+                let freq = rt_f32_div(let one_f, let rt_f32_pow(let ten_k_f, let exp_arg));
+                let val = rt_f32_mul(let pos_f, let freq);
+                let fcr = rt_f32_cos(let val);
+                let fci = rt_f32_sin(let val);
+                let q0 = rt_load_f32_bits(let q + i * 4);
+                let q1 = rt_load_f32_bits(let q + (i + 1) * 4);
+                rt_store_f32_bits(
+                    let q + i * 4,
+                    let rt_f32_sub(let rt_f32_mul(let q0, let fcr), let rt_f32_mul(let q1, let fci)),
+                );
+                rt_store_f32_bits(
+                    let q + (i + 1) * 4,
+                    let rt_f32_add(let rt_f32_mul(let q0, let fci), let rt_f32_mul(let q1, let fcr)),
+                );
+                if i < kv_dim {
+                    let k0 = rt_load_f32_bits(let k + i * 4);
+                    let k1 = rt_load_f32_bits(let k + (i + 1) * 4);
+                    rt_store_f32_bits(
+                        let k + i * 4,
+                        let rt_f32_sub(let rt_f32_mul(let k0, let fcr), let rt_f32_mul(let k1, let fci)),
+                    );
+                    rt_store_f32_bits(
+                        let k + (i + 1) * 4,
+                        let rt_f32_add(let rt_f32_mul(let k0, let fci), let rt_f32_mul(let k1, let fcr)),
+                    );
+                }
+                i = i + 2;
+            }
+
+            var h: i64 = 0;
+            while h < n_heads {
+                let qh = q + h * head_size * 4;
+                let atth = att + h * seq_len * 4;
+                let kv_head_off = (h / kv_mul) * head_size;
+                var t: i64 = 0;
+                while t <= pos {
+                    let kh = kcache + (loff + t * kv_dim + kv_head_off) * 4;
+                    var score: i64 = 0;
+                    var j: i64 = 0;
+                    while j < head_size {
+                        score = rt_f32_fma(
+                            let rt_load_f32_bits(let qh + j * 4),
+                            let rt_load_f32_bits(let kh + j * 4),
+                            let score,
+                        );
+                        j = j + 1;
+                    }
+                    rt_store_f32_bits(let atth + t * 4, let rt_f32_mul(let score, let inv_sqrt_head));
+                    t = t + 1;
+                }
+                softmax(let atth, let pos + 1);
+                let xbh = xb + h * head_size * 4;
+                var jz: i64 = 0;
+                while jz < head_size {
+                    rt_store_f32_bits(let xbh + jz * 4, let 0);
+                    jz = jz + 1;
+                }
+                t = 0;
+                while t <= pos {
+                    let vh = vcache + (loff + t * kv_dim + kv_head_off) * 4;
+                    let a = rt_load_f32_bits(let atth + t * 4);
+                    var j: i64 = 0;
+                    while j < head_size {
+                        let cur = rt_load_f32_bits(let xbh + j * 4);
+                        let nv = rt_f32_fma(let a, let rt_load_f32_bits(let vh + j * 4), let cur);
+                        rt_store_f32_bits(let xbh + j * 4, let nv);
+                        j = j + 1;
+                    }
+                    t = t + 1;
+                }
+                h = h + 1;
+            }
+
+            matmul(let xb2, let xb, let wo + l * dim * dim * 4, let dim, let dim);
+            var rj: i64 = 0;
+            while rj < dim {
+                let nv = rt_f32_add(
+                    let rt_load_f32_bits(let x + rj * 4),
+                    let rt_load_f32_bits(let xb2 + rj * 4),
+                );
+                rt_store_f32_bits(let x + rj * 4, let nv);
+                rj = rj + 1;
+            }
+
+            rmsnorm(let xb, let x, let rms_ffn + l * dim * 4, let dim);
+            matmul(let hb, let xb, let w1 + l * hidden * dim * 4, let dim, let hidden);
+            matmul(let hb2, let xb, let w3 + l * hidden * dim * 4, let dim, let hidden);
+            var fj: i64 = 0;
+            while fj < hidden {
+                let hv = rt_load_f32_bits(let hb + fj * 4);
+                let sig = rt_f32_div(let one_f, let rt_f32_add(let one_f, let rt_f32_exp(let rt_f32_neg(let hv))));
+                let nv = rt_f32_mul(let rt_f32_mul(let hv, let sig), let rt_load_f32_bits(let hb2 + fj * 4));
+                rt_store_f32_bits(let hb + fj * 4, let nv);
+                fj = fj + 1;
+            }
+            matmul(let xb, let hb, let w2 + l * dim * hidden * 4, let hidden, let dim);
+            rj = 0;
+            while rj < dim {
+                let nv = rt_f32_add(
+                    let rt_load_f32_bits(let x + rj * 4),
+                    let rt_load_f32_bits(let xb + rj * 4),
+                );
+                rt_store_f32_bits(let x + rj * 4, let nv);
+                rj = rj + 1;
+            }
+            l = l + 1;
+        }
+
+        rmsnorm(let x, let x, let rms_fin, let dim);
+        matmul(let logits, let x, let tok_emb, let dim, let vocab);
+
+        var best: i64 = 0;
+        var best_v: i64 = rt_load_f32_bits(let logits);
+        var vi: i64 = 1;
+        while vi < vocab {
+            let lv = rt_load_f32_bits(let logits + vi * 4);
+            if rt_f32_gt(let lv, let best_v) == 1 {
+                best_v = lv;
+                best = vi;
+            }
+            vi = vi + 1;
+        }
+        token = best;
+        rt_buf_set(let tokens, let pos, let token);
+        pos = pos + 1;
+    }
+
+    var lsum: i64 = 0;
+    var li: i64 = 0;
+    while li < vocab {
+        let lv = rt_load_f32_bits(let logits + li * 4);
+        lsum = lsum + rt_f32_to_i64_round(let rt_f32_mul(let lv, let thousand_f));
+        li = li + 1;
+    }
+
+    let out = pal_alloc(let 4096);
+    var op: i64 = 0;
+    pal_memcpy(let out + op, let "TOKENS:", let 7);
+    op = op + 7;
+    var ti: i64 = 0;
+    while ti < steps {
+        pal_store_u8(let out + op, let 32);
+        op = op + 1;
+        op = emit_dec_signed(let out, let op, let rt_buf_get(let tokens, let ti));
+        ti = ti + 1;
+    }
+    pal_memcpy(let out + op, let "\nLOGITS_Q1000: ", let 15);
+    op = op + 15;
+    op = emit_dec_signed(let out, let op, let lsum);
+    pal_store_u8(let out + op, let 10);
+    op = op + 1;
+    pal_write_stdout(let out, let op);
+
+    pal_free(let out);
+    pal_free(let raw);
+    rt_buf_drop(let tokens);
+    rt_f32buf_drop(let x_b);
+    rt_f32buf_drop(let xb_b);
+    rt_f32buf_drop(let xb2_b);
+    rt_f32buf_drop(let hb_b);
+    rt_f32buf_drop(let hb2_b);
+    rt_f32buf_drop(let q_b);
+    rt_f32buf_drop(let att_b);
+    rt_f32buf_drop(let logits_b);
+    rt_f32buf_drop(let kcache_b);
+    rt_f32buf_drop(let vcache_b);
+    rt_exit(let 0);
+    return 0;
+}

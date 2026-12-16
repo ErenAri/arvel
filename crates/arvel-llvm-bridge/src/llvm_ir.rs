@@ -82,21 +82,25 @@ pub fn emit_llvm_ir_with_debug(
     writeln!(ir, "declare i64 @rt_write_err_byte(i64)").unwrap();
     writeln!(ir, "declare i64 @rt_exit(i64)").unwrap();
     writeln!(ir, "declare i64 @rt_alloc(i64)").unwrap();
-    writeln!(ir, "declare i64 @rt_load_u8(i64)").unwrap();
-    writeln!(ir, "declare i64 @rt_store_u8(i64, i64)").unwrap();
-    writeln!(ir, "declare i64 @rt_load_i64(i64)").unwrap();
-    writeln!(ir, "declare i64 @rt_store_i64(i64, i64)").unwrap();
+    writeln!(ir, "; ---- V4-OSS-BENCH-1 Dense u8/f32 Buffers & f32 Transcendental Shims ----").unwrap();
+    writeln!(ir, "declare i64 @rt_u8buf_new(i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_u8buf_zeros(i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_u8buf_drop(i64)").unwrap();
+    writeln!(ir, "declare void @arvel_u8buf_push(ptr, i64) cold").unwrap();
+    writeln!(ir, "declare i64 @rt_f32buf_new(i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_f32buf_zeros(i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_f32buf_drop(i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_f32_exp(i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_f32_sin(i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_f32_cos(i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_f32_pow(i64, i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_f32_to_i64_round(i64)").unwrap();
     writeln!(ir, "; ---- V3-BATCH-2 Minimal OS PAL Declarations ----").unwrap();
     writeln!(ir, "declare i64 @pal_alloc(i64)").unwrap();
     writeln!(ir, "declare i64 @pal_realloc(i64, i64)").unwrap();
     writeln!(ir, "declare i64 @pal_free(i64)").unwrap();
-    writeln!(ir, "declare i64 @pal_memcpy(i64, i64, i64)").unwrap();
     writeln!(ir, "declare i64 @pal_memcmp(i64, i64, i64)").unwrap();
     writeln!(ir, "declare i64 @pal_cstr_len(i64)").unwrap();
-    writeln!(ir, "declare i64 @pal_load_u8(i64)").unwrap();
-    writeln!(ir, "declare i64 @pal_store_u8(i64, i64)").unwrap();
-    writeln!(ir, "declare i64 @pal_load_i64(i64)").unwrap();
-    writeln!(ir, "declare i64 @pal_store_i64(i64, i64)").unwrap();
     writeln!(ir, "declare i64 @pal_write_stdout(i64, i64)").unwrap();
     writeln!(ir, "declare i64 @pal_write_stderr(i64, i64)").unwrap();
     writeln!(ir, "declare i64 @pal_read_stdin(i64, i64)").unwrap();
@@ -132,6 +136,8 @@ pub fn emit_llvm_ir_with_debug(
     writeln!(ir, "declare i64 @pal_scope_cancel(i64)").unwrap();
     writeln!(ir, "declare i64 @pal_scope_join_all(i64)").unwrap();
     writeln!(ir, "declare i64 @pal_scope_drop(i64)").unwrap();
+    writeln!(ir, "declare i64 @pal_scope_spawn_i64(i64, i64, i64)").unwrap();
+    writeln!(ir, "declare i64 @pal_cpu_count()").unwrap();
     writeln!(ir, "declare i64 @pal_open_socket_count()").unwrap();
     writeln!(ir).unwrap();
 
@@ -629,6 +635,328 @@ entry:
   ret i64 %res
 }
 
+; ---- V4-OSS-BENCH-1 Inline Dense Memory, u8/f32 Buffers & Strict IEEE-754 f32 Ops ----
+define internal i64 @pal_load_u8(i64 %addr) alwaysinline {
+entry:
+  %p = inttoptr i64 %addr to ptr
+  %b = load i8, ptr %p, align 1, !tbaa !17
+  %r = zext i8 %b to i64
+  ret i64 %r
+}
+define internal i64 @pal_store_u8(i64 %addr, i64 %val) alwaysinline {
+entry:
+  %p = inttoptr i64 %addr to ptr
+  %b = trunc i64 %val to i8
+  store i8 %b, ptr %p, align 1, !tbaa !17
+  ret i64 0
+}
+define internal i64 @pal_load_i64(i64 %addr) alwaysinline {
+entry:
+  %p = inttoptr i64 %addr to ptr
+  %v = load i64, ptr %p, align 8, !tbaa !17
+  ret i64 %v
+}
+define internal i64 @pal_store_i64(i64 %addr, i64 %val) alwaysinline {
+entry:
+  %p = inttoptr i64 %addr to ptr
+  store i64 %val, ptr %p, align 8, !tbaa !17
+  ret i64 0
+}
+define internal i64 @pal_memcpy(i64 %dst, i64 %src, i64 %len) alwaysinline {
+entry:
+  %dp = inttoptr i64 %dst to ptr
+  %sp = inttoptr i64 %src to ptr
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %dp, ptr align 1 %sp, i64 %len, i1 false)
+  ret i64 0
+}
+define internal i64 @rt_load_u8(i64 %addr) alwaysinline {
+entry:
+  %r = call i64 @pal_load_u8(i64 %addr)
+  ret i64 %r
+}
+define internal i64 @rt_store_u8(i64 %addr, i64 %val) alwaysinline {
+entry:
+  %r = call i64 @pal_store_u8(i64 %addr, i64 %val)
+  ret i64 %r
+}
+define internal i64 @rt_load_i64(i64 %addr) alwaysinline {
+entry:
+  %r = call i64 @pal_load_i64(i64 %addr)
+  ret i64 %r
+}
+define internal i64 @rt_store_i64(i64 %addr, i64 %val) alwaysinline {
+entry:
+  %r = call i64 @pal_store_i64(i64 %addr, i64 %val)
+  ret i64 %r
+}
+define internal i64 @rt_load_u32(i64 %addr) alwaysinline {
+entry:
+  %p = inttoptr i64 %addr to ptr
+  %v = load i32, ptr %p, align 1, !tbaa !17
+  %r = zext i32 %v to i64
+  ret i64 %r
+}
+define internal i64 @rt_load_i32(i64 %addr) alwaysinline {
+entry:
+  %p = inttoptr i64 %addr to ptr
+  %v = load i32, ptr %p, align 1, !tbaa !17
+  %r = sext i32 %v to i64
+  ret i64 %r
+}
+define internal i64 @rt_load_f32_bits(i64 %addr) alwaysinline {
+entry:
+  %p = inttoptr i64 %addr to ptr
+  %v = load i32, ptr %p, align 4, !tbaa !17
+  %r = zext i32 %v to i64
+  ret i64 %r
+}
+define internal i64 @rt_store_f32_bits(i64 %addr, i64 %bits) alwaysinline {
+entry:
+  %p = inttoptr i64 %addr to ptr
+  %v = trunc i64 %bits to i32
+  store i32 %v, ptr %p, align 4, !tbaa !17
+  ret i64 0
+}
+
+; Dense contiguous u8 buffer (1 byte/elem, bounds-checked with cold trap)
+define internal i64 @rt_u8buf_len(i64 %b) alwaysinline {
+entry:
+  %p = inttoptr i64 %b to ptr
+  %lp = getelementptr inbounds i8, ptr %p, i64 8
+  %len = load i64, ptr %lp, align 8, !tbaa !14
+  ret i64 %len
+}
+define internal i64 @rt_u8buf_data(i64 %b) alwaysinline {
+entry:
+  %p = inttoptr i64 %b to ptr
+  %d = load ptr, ptr %p, align 8, !tbaa !14
+  %r = ptrtoint ptr %d to i64
+  ret i64 %r
+}
+define internal i64 @rt_u8buf_push(i64 %b, i64 %val) alwaysinline {
+entry:
+  %p = inttoptr i64 %b to ptr
+  %lp = getelementptr inbounds i8, ptr %p, i64 8
+  %cp = getelementptr inbounds i8, ptr %p, i64 16
+  %len = load i64, ptr %lp, align 8, !tbaa !14
+  %cap = load i64, ptr %cp, align 8, !tbaa !14
+  %room = icmp ult i64 %len, %cap
+  br i1 %room, label %fast, label %slow, !prof !9
+fast:
+  %d = load ptr, ptr %p, align 8, !tbaa !14
+  %ep = getelementptr inbounds i8, ptr %d, i64 %len
+  %bv = trunc i64 %val to i8
+  store i8 %bv, ptr %ep, align 1, !tbaa !17
+  %nlen = add nuw i64 %len, 1
+  store i64 %nlen, ptr %lp, align 8, !tbaa !14
+  ret i64 0
+slow:
+  call void @arvel_u8buf_push(ptr %p, i64 %val)
+  ret i64 0
+}
+define internal i64 @rt_u8buf_get(i64 %b, i64 %idx) alwaysinline {
+entry:
+  %p = inttoptr i64 %b to ptr
+  %lp = getelementptr inbounds i8, ptr %p, i64 8
+  %len = load i64, ptr %lp, align 8, !tbaa !14
+  %oob = icmp uge i64 %idx, %len
+  br i1 %oob, label %trap, label %ok, !prof !8
+trap:
+  call void @arvel_trap_unreachable()
+  unreachable
+ok:
+  %d = load ptr, ptr %p, align 8, !tbaa !14
+  %ep = getelementptr inbounds i8, ptr %d, i64 %idx
+  %bv = load i8, ptr %ep, align 1, !tbaa !17
+  %r = zext i8 %bv to i64
+  ret i64 %r
+}
+define internal i64 @rt_u8buf_set(i64 %b, i64 %idx, i64 %val) alwaysinline {
+entry:
+  %p = inttoptr i64 %b to ptr
+  %lp = getelementptr inbounds i8, ptr %p, i64 8
+  %len = load i64, ptr %lp, align 8, !tbaa !14
+  %oob = icmp uge i64 %idx, %len
+  br i1 %oob, label %trap, label %ok, !prof !8
+trap:
+  call void @arvel_trap_unreachable()
+  unreachable
+ok:
+  %d = load ptr, ptr %p, align 8, !tbaa !14
+  %ep = getelementptr inbounds i8, ptr %d, i64 %idx
+  %bv = trunc i64 %val to i8
+  store i8 %bv, ptr %ep, align 1, !tbaa !17
+  ret i64 0
+}
+define internal i64 @rt_u8buf_get_u32(i64 %b, i64 %idx) alwaysinline {
+entry:
+  %p = inttoptr i64 %b to ptr
+  %lp = getelementptr inbounds i8, ptr %p, i64 8
+  %len = load i64, ptr %lp, align 8, !tbaa !14
+  %end = add i64 %idx, 4
+  %oob = icmp ugt i64 %end, %len
+  br i1 %oob, label %trap, label %ok, !prof !8
+trap:
+  call void @arvel_trap_unreachable()
+  unreachable
+ok:
+  %d = load ptr, ptr %p, align 8, !tbaa !14
+  %ep = getelementptr inbounds i8, ptr %d, i64 %idx
+  %v = load i32, ptr %ep, align 1, !tbaa !17
+  %r = zext i32 %v to i64
+  ret i64 %r
+}
+
+; Dense contiguous f32 buffer (4 bytes/elem, bounds-checked with cold trap)
+define internal i64 @rt_f32buf_len(i64 %b) alwaysinline {
+entry:
+  %p = inttoptr i64 %b to ptr
+  %lp = getelementptr inbounds i8, ptr %p, i64 8
+  %len = load i64, ptr %lp, align 8, !tbaa !14
+  ret i64 %len
+}
+define internal i64 @rt_f32buf_data(i64 %b) alwaysinline {
+entry:
+  %p = inttoptr i64 %b to ptr
+  %d = load ptr, ptr %p, align 8, !tbaa !14
+  %r = ptrtoint ptr %d to i64
+  ret i64 %r
+}
+define internal i64 @rt_f32buf_get_bits(i64 %b, i64 %idx) alwaysinline {
+entry:
+  %p = inttoptr i64 %b to ptr
+  %lp = getelementptr inbounds i8, ptr %p, i64 8
+  %len = load i64, ptr %lp, align 8, !tbaa !14
+  %oob = icmp uge i64 %idx, %len
+  br i1 %oob, label %trap, label %ok, !prof !8
+trap:
+  call void @arvel_trap_unreachable()
+  unreachable
+ok:
+  %d = load ptr, ptr %p, align 8, !tbaa !14
+  %ep = getelementptr inbounds float, ptr %d, i64 %idx
+  %v = load i32, ptr %ep, align 4, !tbaa !17
+  %r = zext i32 %v to i64
+  ret i64 %r
+}
+define internal i64 @rt_f32buf_set_bits(i64 %b, i64 %idx, i64 %bits) alwaysinline {
+entry:
+  %p = inttoptr i64 %b to ptr
+  %lp = getelementptr inbounds i8, ptr %p, i64 8
+  %len = load i64, ptr %lp, align 8, !tbaa !14
+  %oob = icmp uge i64 %idx, %len
+  br i1 %oob, label %trap, label %ok, !prof !8
+trap:
+  call void @arvel_trap_unreachable()
+  unreachable
+ok:
+  %d = load ptr, ptr %p, align 8, !tbaa !14
+  %ep = getelementptr inbounds float, ptr %d, i64 %idx
+  %v = trunc i64 %bits to i32
+  store i32 %v, ptr %ep, align 4, !tbaa !17
+  ret i64 0
+}
+
+; Strict IEEE-754 f32 arithmetic & explicit @llvm.fma.f32 / @llvm.sqrt.f32 (INV-10)
+define internal i64 @rt_f32_add(i64 %a, i64 %b) alwaysinline {
+entry:
+  %a32 = trunc i64 %a to i32
+  %b32 = trunc i64 %b to i32
+  %af = bitcast i32 %a32 to float
+  %bf = bitcast i32 %b32 to float
+  %rf = fadd float %af, %bf
+  %r32 = bitcast float %rf to i32
+  %r = zext i32 %r32 to i64
+  ret i64 %r
+}
+define internal i64 @rt_f32_sub(i64 %a, i64 %b) alwaysinline {
+entry:
+  %a32 = trunc i64 %a to i32
+  %b32 = trunc i64 %b to i32
+  %af = bitcast i32 %a32 to float
+  %bf = bitcast i32 %b32 to float
+  %rf = fsub float %af, %bf
+  %r32 = bitcast float %rf to i32
+  %r = zext i32 %r32 to i64
+  ret i64 %r
+}
+define internal i64 @rt_f32_mul(i64 %a, i64 %b) alwaysinline {
+entry:
+  %a32 = trunc i64 %a to i32
+  %b32 = trunc i64 %b to i32
+  %af = bitcast i32 %a32 to float
+  %bf = bitcast i32 %b32 to float
+  %rf = fmul float %af, %bf
+  %r32 = bitcast float %rf to i32
+  %r = zext i32 %r32 to i64
+  ret i64 %r
+}
+define internal i64 @rt_f32_div(i64 %a, i64 %b) alwaysinline {
+entry:
+  %a32 = trunc i64 %a to i32
+  %b32 = trunc i64 %b to i32
+  %af = bitcast i32 %a32 to float
+  %bf = bitcast i32 %b32 to float
+  %rf = fdiv float %af, %bf
+  %r32 = bitcast float %rf to i32
+  %r = zext i32 %r32 to i64
+  ret i64 %r
+}
+define internal i64 @rt_f32_fma(i64 %a, i64 %b, i64 %c) alwaysinline {
+entry:
+  %a32 = trunc i64 %a to i32
+  %b32 = trunc i64 %b to i32
+  %c32 = trunc i64 %c to i32
+  %af = bitcast i32 %a32 to float
+  %bf = bitcast i32 %b32 to float
+  %cf = bitcast i32 %c32 to float
+  %rf = call float @llvm.fma.f32(float %af, float %bf, float %cf)
+  %r32 = bitcast float %rf to i32
+  %r = zext i32 %r32 to i64
+  ret i64 %r
+}
+define internal i64 @rt_f32_sqrt(i64 %a) alwaysinline {
+entry:
+  %a32 = trunc i64 %a to i32
+  %af = bitcast i32 %a32 to float
+  %rf = call float @llvm.sqrt.f32(float %af)
+  %r32 = bitcast float %rf to i32
+  %r = zext i32 %r32 to i64
+  ret i64 %r
+}
+define internal i64 @rt_f32_neg(i64 %a) alwaysinline {
+entry:
+  %r = xor i64 %a, 2147483648
+  ret i64 %r
+}
+define internal i64 @rt_f32_lt(i64 %a, i64 %b) alwaysinline {
+entry:
+  %a32 = trunc i64 %a to i32
+  %b32 = trunc i64 %b to i32
+  %af = bitcast i32 %a32 to float
+  %bf = bitcast i32 %b32 to float
+  %c = fcmp olt float %af, %bf
+  %r = zext i1 %c to i64
+  ret i64 %r
+}
+define internal i64 @rt_f32_gt(i64 %a, i64 %b) alwaysinline {
+entry:
+  %a32 = trunc i64 %a to i32
+  %b32 = trunc i64 %b to i32
+  %af = bitcast i32 %a32 to float
+  %bf = bitcast i32 %b32 to float
+  %c = fcmp ogt float %af, %bf
+  %r = zext i1 %c to i64
+  ret i64 %r
+}
+define internal i64 @rt_f32_from_i64(i64 %x) alwaysinline {
+entry:
+  %f = sitofp i64 %x to float
+  %u = bitcast float %f to i32
+  %r = zext i32 %u to i64
+  ret i64 %r
+}
+
 !0 = !{}
 !8 = !{!"branch_weights", i32 1, i32 2000}
 !9 = !{!"branch_weights", i32 2000, i32 1}
@@ -648,6 +976,8 @@ entry:
     writeln!(ir, "declare i64 @llvm.sadd.sat.i64(i64, i64)").unwrap();
     writeln!(ir, "declare i64 @llvm.ssub.sat.i64(i64, i64)").unwrap();
     writeln!(ir, "declare double @llvm.fma.f64(double, double, double)").unwrap();
+    writeln!(ir, "declare float @llvm.fma.f32(float, float, float)").unwrap();
+    writeln!(ir, "declare float @llvm.sqrt.f32(float)").unwrap();
     writeln!(ir, "declare double @llvm.minnum.f64(double, double)").unwrap();
     writeln!(ir, "declare double @llvm.maxnum.f64(double, double)").unwrap();
     writeln!(ir, "declare void @llvm.memcpy.p0.p0.i64(ptr noalias nocapture writeonly, ptr noalias nocapture readonly, i64, i1 immarg)").unwrap();
@@ -980,6 +1310,9 @@ fn emit_fn(
                 }
                 CanonOp::ConstStr { sym_name, .. } => {
                     writeln!(body_buf, "  %v{v} = ptrtoint ptr @\"{sym_name}\" to i64").unwrap();
+                }
+                CanonOp::FnAddr { sym_name } => {
+                    writeln!(body_buf, "  %v{v} = ptrtoint ptr @{sym_name} to i64").unwrap();
                 }
                 CanonOp::DbgDeclare { name, line, param_idx, val } => {
                     if let (Some((sp, _)), Some(&slot)) = (dbg_sp_loc, dbg_slot_map.get(&v)) {

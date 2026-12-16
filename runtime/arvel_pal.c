@@ -907,3 +907,40 @@ int64_t pal_scope_drop(int64_t scope) {
     arvel_scope_drop((ArvelTaskScope*)(uintptr_t)scope);
     return 0;
 }
+
+typedef struct PalSpawnThunk {
+    int64_t (*fn)(int64_t);
+    int64_t arg;
+} PalSpawnThunk;
+
+static int64_t pal_spawn_trampoline(ArvelCancelToken* cancel, void* raw) {
+    (void)cancel;
+    PalSpawnThunk* th = (PalSpawnThunk*)raw;
+    int64_t (*fn)(int64_t) = th->fn;
+    int64_t arg = th->arg;
+    free(th);
+    return fn(arg);
+}
+
+int64_t pal_scope_spawn_i64(int64_t scope, int64_t fn_ptr, int64_t arg) {
+    PalSpawnThunk* th = (PalSpawnThunk*)malloc(sizeof(PalSpawnThunk));
+    if (!th) { fputs("ARVEL_TRAP:OOM\n", stderr); exit(105); }
+    th->fn = (int64_t (*)(int64_t))(uintptr_t)fn_ptr;
+    th->arg = arg;
+    arvel_scope_spawn((ArvelTaskScope*)(uintptr_t)scope, pal_spawn_trampoline, th);
+    return 0;
+}
+
+int64_t pal_cpu_count(void) {
+#ifdef _WIN32
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    int64_t n = (int64_t)si.dwNumberOfProcessors;
+#else
+    long n_raw = sysconf(_SC_NPROCESSORS_ONLN);
+    int64_t n = (n_raw > 0) ? (int64_t)n_raw : 4;
+#endif
+    if (n < 1) n = 1;
+    if (n > 8) n = 8;
+    return n;
+}

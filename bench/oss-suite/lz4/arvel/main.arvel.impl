@@ -1,0 +1,362 @@
+impl module oss::lz4;
+
+priv fn rd32(let src: i64, let i: i64) -> i64 {
+    return rt_load_u32(let src + i);
+}
+
+priv fn lz4_compress_block(let src: i64, let src_len: i64, let dst: i64, let dst_cap: i64, let htab: i64) -> i64 {
+    var hi: i64 = 0;
+    while hi < 4096 {
+        rt_buf_set(let htab, let hi, let -1);
+        hi = hi + 1;
+    }
+
+    var ip: i64 = 0;
+    var anchor: i64 = 0;
+    var op: i64 = 0;
+    let mflimit = if src_len >= 12 { src_len - 12 } else { 0 };
+    let matchlimit = if src_len >= 5 { src_len - 5 } else { 0 };
+
+    while ip < mflimit {
+        let v = rd32(let src, let ip);
+        let h = ((v *% 2654435761) & 4294967295) >> 20;
+        let r = rt_buf_get(let htab, let h);
+        rt_buf_set(let htab, let h, let ip);
+
+        if r >= 0 && (ip - r) <= 65535 && rd32(let src, let r) == v {
+            let lit_len = ip - anchor;
+            var match_len: i64 = 4;
+            while (ip + match_len) < matchlimit
+                && pal_load_u8(let src + r + match_len) == pal_load_u8(let src + ip + match_len)
+            {
+                match_len = match_len + 1;
+            }
+            let ml_code = match_len - 4;
+            let lit_hi = if lit_len < 15 { lit_len } else { 15 };
+            let ml_lo = if ml_code < 15 { ml_code } else { 15 };
+            let tok = (lit_hi << 4) | ml_lo;
+            if (op + 1 + lit_len + (lit_len / 255) + 4 + (ml_code / 255)) > dst_cap {
+                return 0;
+            }
+            pal_store_u8(let dst + op, let tok);
+            op = op + 1;
+            if lit_len >= 15 {
+                var rem: i64 = lit_len - 15;
+                while rem >= 255 {
+                    pal_store_u8(let dst + op, let 255);
+                    op = op + 1;
+                    rem = rem - 255;
+                }
+                pal_store_u8(let dst + op, let rem);
+                op = op + 1;
+            }
+            if lit_len > 0 {
+                pal_memcpy(let dst + op, let src + anchor, let lit_len);
+                op = op + lit_len;
+            }
+            let off = ip - r;
+            pal_store_u8(let dst + op, let off & 255);
+            pal_store_u8(let dst + op + 1, let(off >> 8) & 255);
+            op = op + 2;
+            if ml_code >= 15 {
+                var rem: i64 = ml_code - 15;
+                while rem >= 255 {
+                    pal_store_u8(let dst + op, let 255);
+                    op = op + 1;
+                    rem = rem - 255;
+                }
+                pal_store_u8(let dst + op, let rem);
+                op = op + 1;
+            }
+            ip = ip + match_len;
+            anchor = ip;
+        } else {
+            ip = ip + 1;
+        }
+    }
+
+    let last_lit = src_len - anchor;
+    if (op + 1 + last_lit + (last_lit / 255) + 1) > dst_cap {
+        return 0;
+    }
+    let last_hi = if last_lit < 15 { last_lit } else { 15 };
+    pal_store_u8(let dst + op, let last_hi << 4);
+    op = op + 1;
+    if last_lit >= 15 {
+        var rem: i64 = last_lit - 15;
+        while rem >= 255 {
+            pal_store_u8(let dst + op, let 255);
+            op = op + 1;
+            rem = rem - 255;
+        }
+        pal_store_u8(let dst + op, let rem);
+        op = op + 1;
+    }
+    if last_lit > 0 {
+        pal_memcpy(let dst + op, let src + anchor, let last_lit);
+        op = op + last_lit;
+    }
+    return op;
+}
+
+priv fn lz4_decompress_block(let src: i64, let src_len: i64, let dst: i64, let dst_cap: i64) -> i64 {
+    var ip: i64 = 0;
+    var op: i64 = 0;
+    while ip < src_len {
+        let tok = pal_load_u8(let src + ip);
+        ip = ip + 1;
+        var lit_len: i64 = tok >> 4;
+        if lit_len == 15 {
+            while 1 == 1 {
+                if ip >= src_len {
+                    return -1;
+                }
+                let s = pal_load_u8(let src + ip);
+                ip = ip + 1;
+                lit_len = lit_len + s;
+                if s != 255 {
+                    break;
+                }
+            }
+        }
+        if (ip + lit_len) > src_len || (op + lit_len) > dst_cap {
+            return -1;
+        }
+        if lit_len > 0 {
+            pal_memcpy(let dst + op, let src + ip, let lit_len);
+            ip = ip + lit_len;
+            op = op + lit_len;
+        }
+        if ip >= src_len {
+            break;
+        }
+        if (ip + 2) > src_len {
+            return -1;
+        }
+        let off = pal_load_u8(let src + ip) | (pal_load_u8(let src + ip + 1) << 8);
+        ip = ip + 2;
+        if off == 0 || off > op {
+            return -1;
+        }
+        var match_len: i64 = (tok & 15) + 4;
+        if (tok & 15) == 15 {
+            while 1 == 1 {
+                if ip >= src_len {
+                    return -1;
+                }
+                let s = pal_load_u8(let src + ip);
+                ip = ip + 1;
+                match_len = match_len + s;
+                if s != 255 {
+                    break;
+                }
+            }
+        }
+        if (op + match_len) > dst_cap {
+            return -1;
+        }
+        let msrc = op - off;
+        if off >= match_len {
+            pal_memcpy(let dst + op, let dst + msrc, let match_len);
+        } else {
+            var k: i64 = 0;
+            while k < match_len {
+                pal_store_u8(let dst + op + k, let pal_load_u8(let dst + msrc + k));
+                k = k + 1;
+            }
+        }
+        op = op + match_len;
+    }
+    return op;
+}
+
+priv fn parse_i64_ascii(let p: i64, let len: i64) -> i64 {
+    var i: i64 = 0;
+    var acc: i64 = 0;
+    while i < len {
+        let c = pal_load_u8(let p + i);
+        if c >= 48 && c <= 57 {
+            acc = acc * 10 + (c - 48);
+        }
+        i = i + 1;
+    }
+    return acc;
+}
+
+priv fn emit_dec(let out: i64, let pos_in: i64, let v_in: i64) -> i64 {
+    var pos: i64 = pos_in;
+    var v: i64 = v_in;
+    if v == 0 {
+        pal_store_u8(let out + pos, let 48);
+        return pos + 1;
+    }
+    let tmp = pal_alloc(let 32);
+    var n: i64 = 0;
+    while v > 0 {
+        pal_store_u8(let tmp + n, let 48 + (v % 10));
+        v = v / 10;
+        n = n + 1;
+    }
+    var j: i64 = n - 1;
+    while j >= 0 {
+        pal_store_u8(let out + pos, let pal_load_u8(let tmp + j));
+        pos = pos + 1;
+        j = j - 1;
+    }
+    pal_free(let tmp);
+    return pos;
+}
+
+priv fn emit_str(let out: i64, let pos: i64, let s: i64, let slen: i64) -> i64 {
+    pal_memcpy(let out + pos, let s, let slen);
+    return pos + slen;
+}
+
+fn main() -> i64 {
+    let len_slot = pal_alloc(let 8);
+    let in_path = pal_env_var(let "OSS_LZ4_IN", let 10, let len_slot);
+    let in_path_len = pal_load_i64(let len_slot);
+    if in_path == 0 || in_path_len <= 0 {
+        rt_exit(let 1);
+    }
+
+    let in_len_slot = pal_alloc(let 8);
+    let in_buf = pal_fs_read_file(let in_path, let in_path_len, let in_len_slot);
+    let in_len = pal_load_i64(let in_len_slot);
+    pal_free(let in_len_slot);
+    pal_free(let in_path);
+    if in_buf == 0 || in_len <= 0 {
+        rt_exit(let 2);
+    }
+
+    let mode_ptr = pal_env_var(let "OSS_LZ4_MODE", let 12, let len_slot);
+    let mode_len = pal_load_i64(let len_slot);
+    var mode_id: i64 = 0; // 0 = bench, 1 = compress, 2 = decompress
+    if mode_ptr != 0 && mode_len > 0 {
+        let c0 = pal_load_u8(let mode_ptr);
+        if c0 == 99 {
+            mode_id = 1; // 'c'ompress
+        }
+        if c0 == 100 {
+            mode_id = 2; // 'd'ecompress
+        }
+        pal_free(let mode_ptr);
+    }
+
+    let htab = rt_buf_zeros(let 4096);
+
+    if mode_id == 1 {
+        let out_path = pal_env_var(let "OSS_LZ4_OUT", let 11, let len_slot);
+        let out_path_len = pal_load_i64(let len_slot);
+        let cap = in_len + (in_len / 255) + 64;
+        let comp = pal_alloc(let cap);
+        let clen = lz4_compress_block(let in_buf, let in_len, let comp, let cap, let htab);
+        if clen <= 0 {
+            rt_exit(let 3);
+        }
+        pal_fs_write_file(let out_path, let out_path_len, let comp, let clen);
+        pal_free(let comp);
+        pal_free(let out_path);
+        pal_free(let in_buf);
+        pal_free(let len_slot);
+        rt_buf_drop(let htab);
+        rt_exit(let 0);
+    }
+
+    if mode_id == 2 {
+        let out_path = pal_env_var(let "OSS_LZ4_OUT", let 11, let len_slot);
+        let out_path_len = pal_load_i64(let len_slot);
+        let olen_ptr = pal_env_var(let "OSS_LZ4_ORIG_LEN", let 16, let len_slot);
+        let olen_len = pal_load_i64(let len_slot);
+        var cap: i64 = in_len * 8 + 65536;
+        if olen_ptr != 0 && olen_len > 0 {
+            cap = parse_i64_ascii(let olen_ptr, let olen_len);
+            pal_free(let olen_ptr);
+        }
+        let decomp = pal_alloc(let cap + 16);
+        let dlen = lz4_decompress_block(let in_buf, let in_len, let decomp, let cap);
+        if dlen < 0 {
+            pal_free(let decomp);
+            pal_free(let out_path);
+            pal_free(let in_buf);
+            pal_free(let len_slot);
+            rt_buf_drop(let htab);
+            rt_exit(let 4);
+        }
+        pal_fs_write_file(let out_path, let out_path_len, let decomp, let dlen);
+        pal_free(let decomp);
+        pal_free(let out_path);
+        pal_free(let in_buf);
+        pal_free(let len_slot);
+        rt_buf_drop(let htab);
+        rt_exit(let 0);
+    }
+
+    let cap = in_len + (in_len / 255) + 64;
+    let comp = pal_alloc(let cap);
+    let decomp = pal_alloc(let in_len + 16);
+
+    var best_c_ns: i64 = 9000000000000;
+    var best_d_ns: i64 = 9000000000000;
+    var clen: i64 = 0;
+    var it: i64 = 0;
+    while it < 5 {
+        let t0 = pal_time_monotonic_ns();
+        clen = lz4_compress_block(let in_buf, let in_len, let comp, let cap, let htab);
+        let dt = pal_time_monotonic_ns() - t0;
+        if dt < best_c_ns {
+            best_c_ns = dt;
+        }
+        it = it + 1;
+    }
+
+    var dlen: i64 = 0;
+    it = 0;
+    while it < 5 {
+        let t0 = pal_time_monotonic_ns();
+        dlen = lz4_decompress_block(let comp, let clen, let decomp, let in_len);
+        let dt = pal_time_monotonic_ns() - t0;
+        if dt < best_d_ns {
+            best_d_ns = dt;
+        }
+        it = it + 1;
+    }
+
+    let ok = if dlen == in_len && pal_memcmp(let in_buf, let decomp, let in_len) == 0 { 1 } else { 0 };
+    // MB/s * 100 = (in_len * 100_000_000_000 / 1_048_576) / best_ns
+    let c_x100 = if best_c_ns > 0 { (in_len * 95367) / best_c_ns } else { 0 };
+    let d_x100 = if best_d_ns > 0 { (in_len * 95367) / best_d_ns } else { 0 };
+
+    let line = pal_alloc(let 256);
+    var p: i64 = 0;
+    p = emit_str(let line, let p, let "LZ4: comp_bytes=", let 16);
+    p = emit_dec(let line, let p, let clen);
+    p = emit_str(let line, let p, let " comp_mb_s=", let 11);
+    p = emit_dec(let line, let p, let c_x100 / 100);
+    pal_store_u8(let line + p, let 46);
+    p = p + 1;
+    pal_store_u8(let line + p, let 48 + ((c_x100 % 100) / 10));
+    pal_store_u8(let line + p + 1, let 48 + (c_x100 % 10));
+    p = p + 2;
+    p = emit_str(let line, let p, let " decomp_mb_s=", let 13);
+    p = emit_dec(let line, let p, let d_x100 / 100);
+    pal_store_u8(let line + p, let 46);
+    p = p + 1;
+    pal_store_u8(let line + p, let 48 + ((d_x100 % 100) / 10));
+    pal_store_u8(let line + p + 1, let 48 + (d_x100 % 10));
+    p = p + 2;
+    p = emit_str(let line, let p, let " ok=", let 4);
+    p = emit_dec(let line, let p, let ok);
+    pal_store_u8(let line + p, let 10);
+    p = p + 1;
+    pal_write_stdout(let line, let p);
+
+    pal_free(let line);
+    pal_free(let decomp);
+    pal_free(let comp);
+    pal_free(let in_buf);
+    pal_free(let len_slot);
+    rt_buf_drop(let htab);
+    rt_exit(let if ok == 1 { 0 } else { 1 });
+    return 0;
+}

@@ -833,6 +833,9 @@ fn lower_expr(
                     let sz = env.enums.get(ename).map_or(16, |e| e.size_bytes);
                     return lower_enum_construct(b, *tag, &[], sz);
                 }
+                if env.fn_names.contains(name) {
+                    return b.body.push_fn_addr(name.to_owned(), b.cur_block);
+                }
             }
             let var = b.intern_var(name);
             let inst = b.read_variable(var, b.cur_block);

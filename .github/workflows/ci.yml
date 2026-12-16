@@ -208,12 +208,30 @@ jobs:
           grep -q "impl_files_read=0" /tmp/doc.log
           test -f /tmp/arvel_std_doc/index.html
           test -f /tmp/arvel_std_doc/search-index.json
-      - name: V3.1-POLISH Repo-Wide arvel fmt --check (std/, examples/, bench/real-world/)
+      - name: V3.1-POLISH Repo-Wide arvel fmt --check (std/, examples/, bench/)
         run: |
           target/release/arvel fmt --check std
           target/release/arvel fmt --check examples/arvel-kv-server
           target/release/arvel fmt --check bench/real-world
+          target/release/arvel fmt --check bench/oss-suite
           echo "V31_FMT_REPO_CHECK: OK"
+      - name: V4-OSS-BENCH-1 Install Zig + 5-Language OSS Benchmark Suite (1brc, llama2.c, lz4-block) + 1brc TSan
+        run: |
+          sudo apt-get install -y time
+          ZIG_VER=0.14.1
+          wget -qO /tmp/zig.tar.xz "https://ziglang.org/download/${ZIG_VER}/zig-x86_64-linux-${ZIG_VER}.tar.xz"
+          tar -xf /tmp/zig.tar.xz -C /tmp
+          export PATH="/tmp/zig-x86_64-linux-${ZIG_VER}:$PATH"
+          python3 bench/oss-suite/run_oss_bench_1.py --arvel "$PWD/target/release/arvel" --rows 20000000 --lz4-mb 16 --iters 3 --work-dir /tmp/arvel_oss_bench1
+          # TSan 0-race verification of multi-threaded 1brc ArvelTaskScope chunk merging
+          ARVEL_BUILD_DIR=/tmp/arvel_1brc_tsan target/release/arvel build bench/oss-suite/1brc/arvel --release --out /tmp/arvel_1brc_rel
+          clang-22 -x ir -O2 -fsanitize=thread -Wno-override-module -c /tmp/arvel_1brc_tsan/arvel_build_rel_tier2/*.ll -o /tmp/1brc_main_tsan.o
+          clang-22 -std=c11 -O2 -fsanitize=thread -I runtime -c runtime/arvel_rt.c -o /tmp/arvel_rt_tsan.o
+          clang-22 -fsanitize=thread /tmp/1brc_main_tsan.o /tmp/arvel_rt_tsan.o -pthread -lm -o /tmp/1brc_arvel_tsan
+          /tmp/arvel_oss_bench1/gen_data --1brc /tmp/m_tsan.txt 200000
+          OSS_1BRC_FILE=/tmp/m_tsan.txt /tmp/1brc_arvel_tsan > /tmp/1brc_tsan.out
+          test -s /tmp/1brc_tsan.out
+          echo "V4_1BRC_TSAN_VERIFIED: OK"
       - name: V3-BATCH-3 Self-Contained Release Bundle + Smoke Test
         run: |
           cargo build --release --bin arvel-lsp

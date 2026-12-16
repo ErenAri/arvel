@@ -1,0 +1,365 @@
+impl module oss::brc;
+
+priv fn round_mean(let sum: i64, let count: i64) -> i64 {
+    if sum >= 0 {
+        return (sum * 2 + count) / (2 * count);
+    }
+    let neg_sum = 0 - sum;
+    return 0 - ((neg_sum * 2 + count - 1) / (2 * count));
+}
+
+priv fn cmp_names(let buf: i64, let off_a: i64, let len_a: i64, let off_b: i64, let len_b: i64) -> i64 {
+    let m = if len_a < len_b { len_a } else { len_b };
+    var i: i64 = 0;
+    while i < m {
+        let ca = pal_load_u8(let buf + off_a + i);
+        let cb = pal_load_u8(let buf + off_b + i);
+        if ca < cb {
+            return -1;
+        }
+        if ca > cb {
+            return 1;
+        }
+        i = i + 1;
+    }
+    if len_a < len_b {
+        return -1;
+    }
+    if len_a > len_b {
+        return 1;
+    }
+    return 0;
+}
+
+priv fn append_byte(let out: i64, let pos: i64, let b: i64) -> i64 {
+    pal_store_u8(let out + pos, let b);
+    return pos + 1;
+}
+
+priv fn append_tenths(let out: i64, let pos_in: i64, let v_in: i64) -> i64 {
+    var pos: i64 = pos_in;
+    var v: i64 = v_in;
+    if v < 0 {
+        pos = append_byte(let out, let pos, let 45);
+        v = 0 - v;
+    }
+    let whole = v / 10;
+    let frac = v % 10;
+    if whole >= 10 {
+        pos = append_byte(let out, let pos, let 48 + (whole / 10));
+        pos = append_byte(let out, let pos, let 48 + (whole % 10));
+    } else {
+        pos = append_byte(let out, let pos, let 48 + whole);
+    }
+    pos = append_byte(let out, let pos, let 46);
+    pos = append_byte(let out, let pos, let 48 + frac);
+    return pos;
+}
+
+// Per-chunk worker spawned via `ArvelTaskScope` (`pal_scope_spawn_i64`, 0 shared mutable state).
+// ctx layout (10 x i64 = 80 bytes):
+//   [0]=data [1]=start [2]=end [3]=t_hash [4]=t_noff [5]=t_nlen [6]=t_min [7]=t_max [8]=t_sum [9]=t_cnt
+priv fn chunk_worker(let ctx: i64) -> i64 {
+    let data = pal_load_i64(let ctx + 0);
+    let start = pal_load_i64(let ctx + 8);
+    let end = pal_load_i64(let ctx + 16);
+    let t_hash = pal_load_i64(let ctx + 24);
+    let t_noff = pal_load_i64(let ctx + 32);
+    let t_nlen = pal_load_i64(let ctx + 40);
+    let t_min = pal_load_i64(let ctx + 48);
+    let t_max = pal_load_i64(let ctx + 56);
+    let t_sum = pal_load_i64(let ctx + 64);
+    let t_cnt = pal_load_i64(let ctx + 72);
+    let mask: i64 = 2047;
+
+    var i: i64 = start;
+    while i < end {
+        let name_start = i;
+        var h: i64 = 1469598103934665603;
+        while i < end {
+            let b = pal_load_u8(let data + i);
+            if b == 59 {
+                break;
+            }
+            h = (h ^ b) *% 1099511628211;
+            i = i + 1;
+        }
+        let nlen = i - name_start;
+        if i >= end {
+            break;
+        }
+        i = i + 1; // skip ';'
+
+        var neg: i64 = 1;
+        if pal_load_u8(let data + i) == 45 {
+            neg = -1;
+            i = i + 1;
+        }
+        var val: i64 = 0;
+        let c0 = pal_load_u8(let data + i) - 48;
+        let c1 = pal_load_u8(let data + i + 1);
+        if c1 == 46 {
+            let c2 = pal_load_u8(let data + i + 2) - 48;
+            val = c0 * 10 + c2;
+            i = i + 3;
+        } else {
+            let c3 = pal_load_u8(let data + i + 3) - 48;
+            val = c0 * 100 + (c1 - 48) * 10 + c3;
+            i = i + 4;
+        }
+        if i < end && pal_load_u8(let data + i) == 13 {
+            i = i + 1;
+        }
+        if i < end && pal_load_u8(let data + i) == 10 {
+            i = i + 1;
+        }
+        let temp = val * neg;
+
+        var idx: i64 = h & mask;
+        while 1 == 1 {
+            let cnt = rt_buf_get(let t_cnt, let idx);
+            if cnt == 0 {
+                rt_buf_set(let t_hash, let idx, let h);
+                rt_buf_set(let t_noff, let idx, let name_start);
+                rt_buf_set(let t_nlen, let idx, let nlen);
+                rt_buf_set(let t_min, let idx, let temp);
+                rt_buf_set(let t_max, let idx, let temp);
+                rt_buf_set(let t_sum, let idx, let temp);
+                rt_buf_set(let t_cnt, let idx, let 1);
+                break;
+            }
+            if rt_buf_get(let t_hash, let idx) == h && rt_buf_get(let t_nlen, let idx) == nlen {
+                let off = rt_buf_get(let t_noff, let idx);
+                if pal_memcmp(let data + off, let data + name_start, let nlen) == 0 {
+                    let cur_min = rt_buf_get(let t_min, let idx);
+                    let cur_max = rt_buf_get(let t_max, let idx);
+                    if temp < cur_min {
+                        rt_buf_set(let t_min, let idx, let temp);
+                    }
+                    if temp > cur_max {
+                        rt_buf_set(let t_max, let idx, let temp);
+                    }
+                    rt_buf_set(let t_sum, let idx, let rt_buf_get(let t_sum, let idx) + temp);
+                    rt_buf_set(let t_cnt, let idx, let cnt + 1);
+                    break;
+                }
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+    return 0;
+}
+
+fn main() -> i64 {
+    let key_ptr = "OSS_1BRC_FILE";
+    let path_len_slot = pal_alloc(let 8);
+    let path_ptr = pal_env_var(let key_ptr, let 13, let path_len_slot);
+    let path_len = pal_load_i64(let path_len_slot);
+    if path_ptr == 0 || path_len <= 0 {
+        rt_exit(let 1);
+    }
+
+    let file_len_slot = pal_alloc(let 8);
+    let data = pal_fs_read_file(let path_ptr, let path_len, let file_len_slot);
+    let sz = pal_load_i64(let file_len_slot);
+    pal_free(let path_len_slot);
+    pal_free(let file_len_slot);
+    pal_free(let path_ptr);
+    if data == 0 || sz <= 0 {
+        rt_exit(let 2);
+    }
+
+    let cap: i64 = 2048;
+    let mask: i64 = 2047;
+    var nthreads: i64 = pal_cpu_count();
+    if sz < 65536 {
+        nthreads = 1;
+    }
+
+    // Compute newline-aligned chunk boundaries
+    let bounds = rt_buf_zeros(let nthreads + 1);
+    rt_buf_set(let bounds, let 0, let 0);
+    rt_buf_set(let bounds, let nthreads, let sz);
+    var ti: i64 = 1;
+    while ti < nthreads {
+        var pos: i64 = (sz * ti) / nthreads;
+        while pos < sz && pal_load_u8(let data + pos) != 10 {
+            pos = pos + 1;
+        }
+        if pos < sz {
+            pos = pos + 1;
+        }
+        rt_buf_set(let bounds, let ti, let pos);
+        ti = ti + 1;
+    }
+
+    // Allocate disjoint per-worker tables + spawn all workers in structured `ArvelTaskScope`
+    let ctxs = pal_alloc(let nthreads * 80);
+    let sc = pal_scope_new();
+    ti = 0;
+    while ti < nthreads {
+        let c = ctxs + ti * 80;
+        pal_store_i64(let c + 0, let data);
+        pal_store_i64(let c + 8, let rt_buf_get(let bounds, let ti));
+        pal_store_i64(let c + 16, let rt_buf_get(let bounds, let ti + 1));
+        pal_store_i64(let c + 24, let rt_buf_zeros(let cap));
+        pal_store_i64(let c + 32, let rt_buf_zeros(let cap));
+        pal_store_i64(let c + 40, let rt_buf_zeros(let cap));
+        pal_store_i64(let c + 48, let rt_buf_zeros(let cap));
+        pal_store_i64(let c + 56, let rt_buf_zeros(let cap));
+        pal_store_i64(let c + 64, let rt_buf_zeros(let cap));
+        pal_store_i64(let c + 72, let rt_buf_zeros(let cap));
+        pal_scope_spawn_i64(let sc, let chunk_worker, let c);
+        ti = ti + 1;
+    }
+    pal_scope_join_all(let sc);
+    pal_scope_drop(let sc);
+
+    // Merge worker tables into worker 0's table
+    let m_hash = pal_load_i64(let ctxs + 24);
+    let m_noff = pal_load_i64(let ctxs + 32);
+    let m_nlen = pal_load_i64(let ctxs + 40);
+    let m_min = pal_load_i64(let ctxs + 48);
+    let m_max = pal_load_i64(let ctxs + 56);
+    let m_sum = pal_load_i64(let ctxs + 64);
+    let m_cnt = pal_load_i64(let ctxs + 72);
+
+    ti = 1;
+    while ti < nthreads {
+        let c = ctxs + ti * 80;
+        let o_hash = pal_load_i64(let c + 24);
+        let o_noff = pal_load_i64(let c + 32);
+        let o_nlen = pal_load_i64(let c + 40);
+        let o_min = pal_load_i64(let c + 48);
+        let o_max = pal_load_i64(let c + 56);
+        let o_sum = pal_load_i64(let c + 64);
+        let o_cnt = pal_load_i64(let c + 72);
+        var s: i64 = 0;
+        while s < cap {
+            let oc = rt_buf_get(let o_cnt, let s);
+            if oc > 0 {
+                let oh = rt_buf_get(let o_hash, let s);
+                let onoff = rt_buf_get(let o_noff, let s);
+                let onlen = rt_buf_get(let o_nlen, let s);
+                let omin = rt_buf_get(let o_min, let s);
+                let omax = rt_buf_get(let o_max, let s);
+                let osum = rt_buf_get(let o_sum, let s);
+                var idx: i64 = oh & mask;
+                while 1 == 1 {
+                    let mc = rt_buf_get(let m_cnt, let idx);
+                    if mc == 0 {
+                        rt_buf_set(let m_hash, let idx, let oh);
+                        rt_buf_set(let m_noff, let idx, let onoff);
+                        rt_buf_set(let m_nlen, let idx, let onlen);
+                        rt_buf_set(let m_min, let idx, let omin);
+                        rt_buf_set(let m_max, let idx, let omax);
+                        rt_buf_set(let m_sum, let idx, let osum);
+                        rt_buf_set(let m_cnt, let idx, let oc);
+                        break;
+                    }
+                    if rt_buf_get(let m_hash, let idx) == oh && rt_buf_get(let m_nlen, let idx) == onlen {
+                        let moff = rt_buf_get(let m_noff, let idx);
+                        if pal_memcmp(let data + moff, let data + onoff, let onlen) == 0 {
+                            if omin < rt_buf_get(let m_min, let idx) {
+                                rt_buf_set(let m_min, let idx, let omin);
+                            }
+                            if omax > rt_buf_get(let m_max, let idx) {
+                                rt_buf_set(let m_max, let idx, let omax);
+                            }
+                            rt_buf_set(let m_sum, let idx, let rt_buf_get(let m_sum, let idx) + osum);
+                            rt_buf_set(let m_cnt, let idx, let mc + oc);
+                            break;
+                        }
+                    }
+                    idx = (idx + 1) & mask;
+                }
+            }
+            s = s + 1;
+        }
+        rt_buf_drop(let o_hash);
+        rt_buf_drop(let o_noff);
+        rt_buf_drop(let o_nlen);
+        rt_buf_drop(let o_min);
+        rt_buf_drop(let o_max);
+        rt_buf_drop(let o_sum);
+        rt_buf_drop(let o_cnt);
+        ti = ti + 1;
+    }
+
+    // Collect occupied slot indices
+    let occ = rt_buf_zeros(let cap);
+    var n_occ: i64 = 0;
+    var s: i64 = 0;
+    while s < cap {
+        if rt_buf_get(let m_cnt, let s) > 0 {
+            rt_buf_set(let occ, let n_occ, let s);
+            n_occ = n_occ + 1;
+        }
+        s = s + 1;
+    }
+
+    // Sort occupied indices lexicographically by station name
+    var a: i64 = 1;
+    while a < n_occ {
+        let key_slot = rt_buf_get(let occ, let a);
+        let key_off = rt_buf_get(let m_noff, let key_slot);
+        let key_len = rt_buf_get(let m_nlen, let key_slot);
+        var j: i64 = a - 1;
+        while j >= 0 {
+            let cur_slot = rt_buf_get(let occ, let j);
+            let cur_off = rt_buf_get(let m_noff, let cur_slot);
+            let cur_len = rt_buf_get(let m_nlen, let cur_slot);
+            if cmp_names(let data, let cur_off, let cur_len, let key_off, let key_len) > 0 {
+                rt_buf_set(let occ, let j + 1, let cur_slot);
+                j = j - 1;
+            } else {
+                break;
+            }
+        }
+        rt_buf_set(let occ, let j + 1, let key_slot);
+        a = a + 1;
+    }
+
+    // Format `{Station=min/mean/max, ...}\n`
+    let out = pal_alloc(let 65536);
+    var opos: i64 = 0;
+    opos = append_byte(let out, let opos, let 123);
+    var k: i64 = 0;
+    while k < n_occ {
+        if k > 0 {
+            opos = append_byte(let out, let opos, let 44);
+            opos = append_byte(let out, let opos, let 32);
+        }
+        let slot = rt_buf_get(let occ, let k);
+        let noff = rt_buf_get(let m_noff, let slot);
+        let nlen = rt_buf_get(let m_nlen, let slot);
+        pal_memcpy(let out + opos, let data + noff, let nlen);
+        opos = opos + nlen;
+        opos = append_byte(let out, let opos, let 61);
+        opos = append_tenths(let out, let opos, let rt_buf_get(let m_min, let slot));
+        opos = append_byte(let out, let opos, let 47);
+        let mean = round_mean(let rt_buf_get(let m_sum, let slot), let rt_buf_get(let m_cnt, let slot));
+        opos = append_tenths(let out, let opos, let mean);
+        opos = append_byte(let out, let opos, let 47);
+        opos = append_tenths(let out, let opos, let rt_buf_get(let m_max, let slot));
+        k = k + 1;
+    }
+    opos = append_byte(let out, let opos, let 125);
+    opos = append_byte(let out, let opos, let 10);
+    pal_write_stdout(let out, let opos);
+
+    pal_free(let out);
+    pal_free(let ctxs);
+    pal_free(let data);
+    rt_buf_drop(let bounds);
+    rt_buf_drop(let occ);
+    rt_buf_drop(let m_hash);
+    rt_buf_drop(let m_noff);
+    rt_buf_drop(let m_nlen);
+    rt_buf_drop(let m_min);
+    rt_buf_drop(let m_max);
+    rt_buf_drop(let m_sum);
+    rt_buf_drop(let m_cnt);
+    rt_exit(let 0);
+    return 0;
+}

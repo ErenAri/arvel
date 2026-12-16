@@ -4,7 +4,7 @@ impl module json_arena::dom;
 priv fn push_int(let buf: i64, let v: i64) -> i64 {
     var x: i64 = v;
     if x == 0 {
-        rt_buf_push(let buf, let 48);
+        rt_u8buf_push(let buf, let 48);
         return 0;
     }
     var rev: i64 = 0;
@@ -18,7 +18,7 @@ priv fn push_int(let buf: i64, let v: i64) -> i64 {
     var i: i64 = 0;
     while i < digits {
         let d = rev % 10;
-        rt_buf_push(let buf, let 48 + d);
+        rt_u8buf_push(let buf, let 48 + d);
         rev = rev / 10;
         i = i + 1;
     }
@@ -28,51 +28,51 @@ priv fn push_int(let buf: i64, let v: i64) -> i64 {
 // Deterministically generate a ~2.2 MB nested JSON array of objects:
 // [{"id":0,"v":[1,2,3],"s":"k0\n"}, ...]
 fn build_json_payload(let records: i64) -> i64 {
-    let buf = rt_buf_new(let records * 48 + 16);
-    rt_buf_push(let buf, let 91); // '['
+    let buf = rt_u8buf_new(let records * 48 + 16);
+    rt_u8buf_push(let buf, let 91); // '['
     var i: i64 = 0;
     while i < records {
         if i > 0 {
-            rt_buf_push(let buf, let 44); // ','
+            rt_u8buf_push(let buf, let 44); // ','
         }
         // {"a":<i>,"b":[<i+1>,<i+2>],"s":"x\n"}
-        rt_buf_push(let buf, let 123); // '{'
-        rt_buf_push(let buf, let 34); // '"'
-        rt_buf_push(let buf, let 97); // 'a'
-        rt_buf_push(let buf, let 34); // '"'
-        rt_buf_push(let buf, let 58); // ':'
+        rt_u8buf_push(let buf, let 123); // '{'
+        rt_u8buf_push(let buf, let 34); // '"'
+        rt_u8buf_push(let buf, let 97); // 'a'
+        rt_u8buf_push(let buf, let 34); // '"'
+        rt_u8buf_push(let buf, let 58); // ':'
         push_int(let buf, let i);
-        rt_buf_push(let buf, let 44); // ','
-        rt_buf_push(let buf, let 34); // '"'
-        rt_buf_push(let buf, let 98); // 'b'
-        rt_buf_push(let buf, let 34); // '"'
-        rt_buf_push(let buf, let 58); // ':'
-        rt_buf_push(let buf, let 91); // '['
+        rt_u8buf_push(let buf, let 44); // ','
+        rt_u8buf_push(let buf, let 34); // '"'
+        rt_u8buf_push(let buf, let 98); // 'b'
+        rt_u8buf_push(let buf, let 34); // '"'
+        rt_u8buf_push(let buf, let 58); // ':'
+        rt_u8buf_push(let buf, let 91); // '['
         push_int(let buf, let i + 1);
-        rt_buf_push(let buf, let 44); // ','
+        rt_u8buf_push(let buf, let 44); // ','
         push_int(let buf, let i * 3 + 7);
-        rt_buf_push(let buf, let 93); // ']'
-        rt_buf_push(let buf, let 44); // ','
-        rt_buf_push(let buf, let 34); // '"'
-        rt_buf_push(let buf, let 115); // 's'
-        rt_buf_push(let buf, let 34); // '"'
-        rt_buf_push(let buf, let 58); // ':'
-        rt_buf_push(let buf, let 34); // '"'
-        rt_buf_push(let buf, let 120); // 'x'
-        rt_buf_push(let buf, let 92); // '\'
-        rt_buf_push(let buf, let 110); // 'n'
-        rt_buf_push(let buf, let 34); // '"'
-        rt_buf_push(let buf, let 125); // '}'
+        rt_u8buf_push(let buf, let 93); // ']'
+        rt_u8buf_push(let buf, let 44); // ','
+        rt_u8buf_push(let buf, let 34); // '"'
+        rt_u8buf_push(let buf, let 115); // 's'
+        rt_u8buf_push(let buf, let 34); // '"'
+        rt_u8buf_push(let buf, let 58); // ':'
+        rt_u8buf_push(let buf, let 34); // '"'
+        rt_u8buf_push(let buf, let 120); // 'x'
+        rt_u8buf_push(let buf, let 92); // '\'
+        rt_u8buf_push(let buf, let 110); // 'n'
+        rt_u8buf_push(let buf, let 34); // '"'
+        rt_u8buf_push(let buf, let 125); // '}'
         i = i + 1;
     }
-    rt_buf_push(let buf, let 93); // ']'
+    rt_u8buf_push(let buf, let 93); // ']'
     buf
 }
 
 fn skip_ws(let buf: i64, let len: i64, let pos: i64) -> i64 {
     var p: i64 = pos;
     while p < len {
-        let ch = rt_buf_get(let buf, let p);
+        let ch = rt_u8buf_get(let buf, let p);
         if ch == 32 || ch == 10 || ch == 13 || ch == 9 {
             p = p + 1;
         } else {
@@ -89,7 +89,7 @@ fn parse_value(let dom: i64, let buf: i64, let len: i64, let state: i64) -> i64 
     if p >= len {
         return 0;
     }
-    let ch = rt_buf_get(let buf, let p);
+    let ch = rt_u8buf_get(let buf, let p);
     match ch {
         91 => {
             // Array '['
@@ -100,7 +100,7 @@ fn parse_value(let dom: i64, let buf: i64, let len: i64, let state: i64) -> i64 
             var count: i64 = 0;
             loop {
                 p = skip_ws(let buf, let len, let rt_buf_get(let state, let 0));
-                if p >= len || rt_buf_get(let buf, let p) == 93 {
+                if p >= len || rt_u8buf_get(let buf, let p) == 93 {
                     rt_buf_set(let state, let 0, let p + 1);
                     break;
                 }
@@ -115,7 +115,7 @@ fn parse_value(let dom: i64, let buf: i64, let len: i64, let state: i64) -> i64 
                 last = child;
                 count = count + 1;
                 p = skip_ws(let buf, let len, let rt_buf_get(let state, let 0));
-                if p < len && rt_buf_get(let buf, let p) == 44 {
+                if p < len && rt_u8buf_get(let buf, let p) == 44 {
                     rt_buf_set(let state, let 0, let p + 1);
                 } else {
                     rt_buf_set(let state, let 0, let p);
@@ -133,14 +133,14 @@ fn parse_value(let dom: i64, let buf: i64, let len: i64, let state: i64) -> i64 
             var count: i64 = 0;
             loop {
                 p = skip_ws(let buf, let len, let rt_buf_get(let state, let 0));
-                if p >= len || rt_buf_get(let buf, let p) == 125 {
+                if p >= len || rt_u8buf_get(let buf, let p) == 125 {
                     rt_buf_set(let state, let 0, let p + 1);
                     break;
                 }
                 rt_buf_set(let state, let 0, let p);
                 let key_h = parse_value(let dom, let buf, let len, let state);
                 p = skip_ws(let buf, let len, let rt_buf_get(let state, let 0));
-                if p < len && rt_buf_get(let buf, let p) == 58 {
+                if p < len && rt_u8buf_get(let buf, let p) == 58 {
                     p = p + 1;
                 }
                 rt_buf_set(let state, let 0, let p);
@@ -157,7 +157,7 @@ fn parse_value(let dom: i64, let buf: i64, let len: i64, let state: i64) -> i64 
                 last = key_h;
                 count = count + 1;
                 p = skip_ws(let buf, let len, let rt_buf_get(let state, let 0));
-                if p < len && rt_buf_get(let buf, let p) == 44 {
+                if p < len && rt_u8buf_get(let buf, let p) == 44 {
                     rt_buf_set(let state, let 0, let p + 1);
                 } else {
                     rt_buf_set(let state, let 0, let p);
@@ -171,14 +171,14 @@ fn parse_value(let dom: i64, let buf: i64, let len: i64, let state: i64) -> i64 
             p = p + 1;
             var h: i64 = 1469598103;
             while p < len {
-                let c = rt_buf_get(let buf, let p);
+                let c = rt_u8buf_get(let buf, let p);
                 if c == 34 {
                     p = p + 1;
                     break;
                 }
                 if c == 92 && p + 1 < len {
                     p = p + 1;
-                    let esc = rt_buf_get(let buf, let p);
+                    let esc = rt_u8buf_get(let buf, let p);
                     h = ((h ^ esc) *% 16777619) & 281474976710655;
                 } else {
                     h = ((h ^ c) *% 16777619) & 281474976710655;
@@ -193,7 +193,7 @@ fn parse_value(let dom: i64, let buf: i64, let len: i64, let state: i64) -> i64 
             // Integer literal
             var val: i64 = 0;
             while p < len {
-                let c = rt_buf_get(let buf, let p);
+                let c = rt_u8buf_get(let buf, let p);
                 if c >= 48 && c <= 57 {
                     val = val * 10 + (c - 48);
                     p = p + 1;
@@ -240,13 +240,13 @@ fn query_frozen_dom(let dom: i64, let root_h: i64) -> i64 {
 fn main() -> i64 {
     let records: i64 = 50000;
     let buf = build_json_payload(let records);
-    let len = rt_buf_len(let buf);
+    let len = rt_u8buf_len(let buf);
     let dom = rt_arena_new(let 32, let records * 10, let 1);
     let state = rt_buf_zeros(let 1);
     let root = parse_value(let dom, let buf, let len, let state);
     let chk = query_frozen_dom(let dom, let root);
     rt_buf_drop(let state);
-    rt_buf_drop(let buf);
+    rt_u8buf_drop(let buf);
     rt_arena_drop(let dom);
     chk
 }
