@@ -55,15 +55,32 @@ arvel daemon stop
 
 ---
 
-## Verified V3.1 Metrics (Linux AMD EPYC CI)
+## 5-Language Open-Source Benchmarks (`V4`, Linux AMD EPYC CI)
+
+Measured head-to-head against **C/C++23 (`clang-22 -O3`)**, **Rust (`rustc 1.100 -O3`)**, **Zig (`0.14.1 -OReleaseFast`)**, and **Go (`1.26.11`)** on the same Linux CI runner (Run [`49889386805`](https://github.com/ErenAri/arvel/actions/runs/49889386805)) with all ARVEL safety invariants intact (`INV-02` generational arenas, `INV-10` trapping integer arithmetic, zero `unsafe`, zero GC, 0 TSan races):
+
+| Open-Source Workload | ARVEL | C / C++23 (`clang-22`) | Rust | Zig | Go | Verification |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **`1brc`** (20M rows, multi-core) | **470.6 ms** (`271 MB`) | 451.0 ms | 455.6 ms | 826.1 ms | 385.1 ms | Bit-exact SHA-256 across all 5; TSan 0 races |
+| **`llama2.c`** (128 tok, strict scalar `f32`) | **2,514 ms** (**24.5 MB** RSS) | 2,213 ms | 1,993 ms | 777 ms | 748 ms | 128/128 matching tokens; bit-exact logits w/ C/Rust/Zig |
+| **`lz4-block`** (16 MiB comp / decomp) | **870 / 7,839 MB/s** (**#1 decomp**) | 1,887 / 5,625 | 1,152 / 4,324 | 1,620 / 5,510 | 1,005 / 1,315 | Bidirectional C <-> ARVEL cross-decompression |
+| **`nativejson`** (`twitter` / `citm` / `canada`) | **542 / 719 / 482 MB/s** | 393 / 899 / 658 | 648 / 989 / 675 | 567 / 799 / 395 | 262 / 351 / 285 | Upstream `simdjson-data`; all 5 bit-exact DOM checksums |
+| **`redis-resp2`** (16 clients, single / pipe) | **121K / 1.42M req/s** (**#1 p99 `251 us`**) | 129K / 1.47M | 131K / 1.42M | 132K / 1.39M | 124K / 1.30M | `102,400/102,400` verified; TSan 0 races; `open_sockets=0` |
+| **Single-File Build (`redis-resp2`)** | **Dev `148` / Rel `277 ms`** (**#1 fastest**) | `1,962` / `2,192 ms` | `161` / `392 ms` | `2,308` / `1,284 ms` | `2,275` / `1,837 ms` | Cached `libarvel_rt` (`1.99x` Linux / `2.57x–5.77x` Win) |
+
+Full verbatim reports: [V4-OSS-BENCH-1](docs/reports/V4_OSS_BENCH_1_REPORT.md) | [V4-OSS-BENCH-2 & Master Matrix](docs/reports/V4_OSS_BENCH_2_REPORT.md)
+
+---
+
+## Verified Toolchain & Safety Gates (Linux AMD EPYC CI)
 
 | Benchmark / Gate | Verified Measurement |
 | :--- | :--- |
-| Test Suite (`0` clippy warnings) | **513** workspace tests (Windows & Linux) + **46** Stage 3 bootstrap tests = **559 total** |
-| Warm `arvel daemon` 1-line `.arvel.impl` edit (100K LOC) | **0.274 ms** best / **0.283 ms** median (`bodies_rechecked=1`, 0 API/Layout/Type/Value invalidations) |
-| `TPDE-LLVM` Tier-1 pure codegen (100K LOC, 20/20 CGUs) | **11.69x** faster than LLVM `-O0` (`47.47 ms` vs `554.94 ms`) |
-| `Shared[T]` BRC fast path (50M clone+drop) | **12.10x** faster than Atomic `Arc` (`LOCK XADD`) |
-| Real-world `-O3` release parity (bit-exact vs Rust/C++20 `-O3`) | `graph-sssp` **1.33x** (`5.44 ms`), `lru-kv` **1.36x** (`7.57 ms`), `json-arena` **1.75x** (`16.74 ms`) |
+| Test Suite (`0` clippy warnings) | **569** workspace tests (Windows & Linux) + **46** Stage 3 bootstrap tests = **615 total** |
+| Warm `arvel daemon` 1-line `.arvel.impl` edit (100K LOC) | **0.380 ms** best / **0.428 ms** median (`bodies_rechecked=1`, 0 API/Layout/Type/Value invalidations) |
+| `TPDE-LLVM` Tier-1 pure codegen (100K LOC, 20/20 CGUs) | **14.98x** faster than LLVM `-O0` (`71.77 ms` vs `1,074.97 ms`) |
+| `Shared[T]` BRC fast path (50M clone+drop) | **3.80x–12.10x** faster than Atomic `Arc` (`LOCK XADD`) |
+| Real-world `-O3` release parity (bit-exact vs Rust/C++20 `-O3`) | `json-arena` **1.32x** Rust / **1.19x** C++, `graph-sssp` **1.30x**, `lru-kv` **1.47x** |
 | Concurrent HTTP/1.1 KV server (8 clients, 10K reqs) | **334,849 req/s** (`p50 = 11 us`, `0` leaked sockets, `0` TSan races) |
 | Differential Fuzzer (`arvel-fuzz`) | **1,030 / 1,030** programs verified, **0** divergences |
 | 0/1 Trusting-Trust Bootstrap & Wheeler DDC | `SHA256(gen1) == SHA256(gen2) == SHA256(ddc)` |
