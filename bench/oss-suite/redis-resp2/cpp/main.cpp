@@ -31,7 +31,7 @@ typedef int sock_t;
 static std::mutex g_mu;
 static std::unordered_map<std::string, std::string> g_store;
 static std::atomic<bool> g_stop{false};
-static sock_t g_listener = INVALID_SOCK;
+static std::atomic<sock_t> g_listener{INVALID_SOCK};
 
 static void handle_client(sock_t fd) {
     int one = 1;
@@ -133,9 +133,12 @@ static void handle_client(sock_t fd) {
         }
         if (do_shutdown) {
             g_stop.store(true);
-            if (g_listener != INVALID_SOCK) {
-                close_sock(g_listener);
-                g_listener = INVALID_SOCK;
+            sock_t ls = g_listener.exchange(INVALID_SOCK);
+            if (ls != INVALID_SOCK) {
+#ifndef _WIN32
+                ::shutdown(ls, SHUT_RDWR);
+#endif
+                close_sock(ls);
             }
             break;
         }
@@ -162,7 +165,7 @@ int main(int argc, char** argv) {
     socklen_t alen = sizeof(addr);
     getsockname(ls, reinterpret_cast<struct sockaddr*>(&addr), &alen);
     int actual_port = ntohs(addr.sin_port);
-    g_listener = ls;
+    g_listener.store(ls);
     std::printf("RESP2_READY port=%d\n", actual_port);
     std::fflush(stdout);
 
@@ -175,9 +178,9 @@ int main(int argc, char** argv) {
     for (auto& t : workers) {
         if (t.joinable()) t.join();
     }
-    if (g_listener != INVALID_SOCK) {
-        close_sock(g_listener);
-        g_listener = INVALID_SOCK;
+    sock_t rem_ls = g_listener.exchange(INVALID_SOCK);
+    if (rem_ls != INVALID_SOCK) {
+        close_sock(rem_ls);
     }
     std::printf("RESP2_DONE open_sockets=0\n");
     std::fflush(stdout);
