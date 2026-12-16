@@ -261,7 +261,7 @@ impl Workspace {
                 for nid in items {
                     let idx = nid.index();
                     let name = ast.token_slice(src, ast.main_tokens[idx]).to_owned();
-                    let span = node_span(ast, nid);
+                    let span = node_span(ast, src, nid);
                     match ast.tags[idx] {
                         NodeTag::StructDecl => {
                             summary.public_symbols.insert(name.clone());
@@ -567,7 +567,7 @@ impl Workspace {
                         let ms = ast.lhs[nid.index()] as usize;
                         let iface_n = NodeId::new(ast.extra_data[ms + 5]);
                         let target_n = NodeId::new(ast.extra_data[ms + 6]);
-                        let span = node_span(&ast, nid);
+                        let span = node_span(&ast, &src, nid);
                         let key = impl_signature_key(&ast, &src, iface_n, target_n);
                         if !seen_impls.insert(key.clone()) {
                             api_diags.push(
@@ -647,7 +647,7 @@ impl Workspace {
             for (pos, nid) in root_items(ast).into_iter().enumerate() {
                 let idx = nid.index();
                 let name = ast.token_slice(src, ast.main_tokens[idx]).to_owned();
-                let span = node_span(ast, nid);
+                let span = node_span(ast, src, nid);
                 match ast.tags[idx] {
                     NodeTag::FnDecl => {
                         let ms = ast.lhs[idx] as usize;
@@ -797,7 +797,7 @@ impl Workspace {
                                 if privs.contains(ident) {
                                     diags.push(
                                         DiagCode::EMod006,
-                                        node_span(ast, NodeId::new(idx as u32)),
+                                        node_span(ast, src, NodeId::new(idx as u32)),
                                         format!(
                                             "'@specialize' body '{fname}' in '.arvel.api' cannot reference 'priv' declaration '{ident}' from '.arvel.impl'"
                                         ),
@@ -863,7 +863,7 @@ impl Workspace {
                     let pname = ast.token_slice(src, ast.main_tokens[pn.index()]).to_owned();
                     let pmode = ast.lhs[pn.index()];
                     let pty = checker.lower_type_node(NodeId::new(ast.rhs[pn.index()]));
-                    checker.add_param(pname, pmode, pty, node_span(ast, pn));
+                    checker.add_param(pname, pmode, pty, node_span(ast, src, pn));
                 }
                 checker.check_body(task.body_node);
                 checker.diags
@@ -935,10 +935,10 @@ fn extract_module_path(ast: &Ast, src: &str) -> String {
         .join("::")
 }
 
-fn node_span(ast: &Ast, node: NodeId) -> Span {
+fn node_span(ast: &Ast, src: &str, node: NodeId) -> Span {
     let tok = ast.main_tokens[node.index()];
-    let s = ast.tokens.starts[tok.index()];
-    Span::new(ast.file, s, s + 1)
+    let (s, e) = ast.tokens.byte_range(src, tok);
+    Span::new(ast.file, s, e.max(s + 1))
 }
 
 fn has_deny_shared_cycles(ast: &Ast, src: &str, attrs: &[u32]) -> bool {
@@ -971,7 +971,7 @@ fn extract_derives(ast: &Ast, src: &str, attrs: &[u32], diags: &mut DiagBag) -> 
                 if !VALID_DERIVES.contains(&dname) {
                     diags.push(
                         DiagCode::EDrv002,
-                        node_span(ast, lhs),
+                        node_span(ast, src, lhs),
                         format!("unknown @derive interface '{dname}' (supported in V0: Eq, Hash, Debug, Clone, Copy)"),
                     );
                 } else {
@@ -1003,7 +1003,7 @@ fn check_imports(
             .map(|&t| ast.token_slice(src, TokenId::new(t)))
             .collect::<Vec<_>>()
             .join("::");
-        let span = node_span(ast, imp);
+        let span = node_span(ast, src, imp);
 
         if il == 0 {
             let bind = if alias.is_valid() {
@@ -1031,7 +1031,7 @@ fn check_imports(
                 if !bound_names.insert(bind.clone()) {
                     diags.push(
                         DiagCode::ERes001,
-                        node_span(ast, item_n),
+                        node_span(ast, src, item_n),
                         format!("duplicate imported binding '{bind}'"),
                     );
                 }
@@ -1040,7 +1040,7 @@ fn check_imports(
                 {
                     diags.push(
                         DiagCode::EMod001,
-                        node_span(ast, item_n),
+                        node_span(ast, src, item_n),
                         format!(
                             "cannot import '.arvel.impl' unit or private symbol '{sym}' from '{path}'; cross-module imports must traverse '.arvel.api'"
                         ),

@@ -40,10 +40,18 @@ pub struct RichDiagnostic {
 impl RichDiagnostic {
     pub fn from_diag(diag: Diagnostic) -> Self {
         let help = default_help_for(diag.code).map(str::to_owned);
+        let secondary = diag
+            .related
+            .iter()
+            .map(|r| SecondarySpan {
+                span: r.span,
+                label: r.label.clone(),
+            })
+            .collect();
         Self {
             diag,
             primary_label: None,
-            secondary: Vec::new(),
+            secondary,
             note: None,
             help,
         }

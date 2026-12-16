@@ -41,7 +41,7 @@ fn format_i64(let val: i64) -> String {
 
 fn format_hex(let val: i64) -> String {
     let buf = pal_alloc(let 32);
-    pal_store_u8(let buf, let 48);      // '0'
+    pal_store_u8(let buf, let 48); // '0'
     pal_store_u8(let buf + 1, let 120); // 'x'
     var i: i64 = 0;
     while i < 16 {

@@ -37,13 +37,13 @@ pub fn emit_llvm_ir_with_debug(
 
     // Standard V0 runtime & LLVM intrinsic declarations
     writeln!(ir, "; ---- ARVEL V0 Minimal Runtime Declarations (RL-5) ----").unwrap();
-    writeln!(ir, "declare void @arvel_trap_overflow() noreturn").unwrap();
-    writeln!(ir, "declare void @arvel_trap_div_zero() noreturn").unwrap();
-    writeln!(ir, "declare void @arvel_trap_arena_stale() noreturn").unwrap();
-    writeln!(ir, "declare void @arvel_trap_unreachable() noreturn").unwrap();
+    writeln!(ir, "declare void @arvel_trap_overflow() cold noreturn").unwrap();
+    writeln!(ir, "declare void @arvel_trap_div_zero() cold noreturn").unwrap();
+    writeln!(ir, "declare void @arvel_trap_arena_stale() cold noreturn").unwrap();
+    writeln!(ir, "declare void @arvel_trap_unreachable() cold noreturn").unwrap();
     writeln!(ir, "declare ptr @arvel_arena_new(i32, i32, i8)").unwrap();
     writeln!(ir, "declare void @arvel_arena_drop(ptr)").unwrap();
-    writeln!(ir, "declare i64 @arvel_arena_insert(ptr, ptr)").unwrap();
+    writeln!(ir, "declare i64 @arvel_arena_insert(ptr, ptr) cold").unwrap();
     writeln!(ir, "declare i1 @arvel_arena_remove(ptr, i64, ptr)").unwrap();
     writeln!(ir, "declare i1 @arvel_arena_contains(ptr, i64)").unwrap();
     writeln!(ir, "declare ptr @arvel_arena_get_checked(ptr, i64)").unwrap();
@@ -55,19 +55,17 @@ pub fn emit_llvm_ir_with_debug(
     writeln!(ir, "declare i64 @rt_arena_new(i64, i64, i64)").unwrap();
     writeln!(ir, "declare i64 @rt_arena_drop(i64)").unwrap();
     writeln!(ir, "declare i64 @rt_arena_insert4(i64, i64, i64, i64, i64)").unwrap();
-    writeln!(ir, "declare i64 @rt_arena_remove(i64, i64)").unwrap();
-    writeln!(ir, "declare i64 @rt_arena_contains(i64, i64)").unwrap();
     writeln!(ir, "declare i64 @rt_arena_with2_swap(i64, i64, i64, i64, i64, i64, i64)").unwrap();
     writeln!(ir, "declare i64 @rt_buf_new(i64)").unwrap();
     writeln!(ir, "declare i64 @rt_buf_zeros(i64)").unwrap();
     writeln!(ir, "declare i64 @rt_buf_drop(i64)").unwrap();
-    writeln!(ir, "declare void @arvel_buf_push(ptr, i64)").unwrap();
+    writeln!(ir, "declare void @arvel_buf_push(ptr, i64) cold").unwrap();
     writeln!(ir, "declare i64 @rt_fma_bits(i64, i64, i64)").unwrap();
     writeln!(ir, "declare i64 @rt_fadd_bits(i64, i64)").unwrap();
     writeln!(ir, "declare i64 @rt_fdiv_bits(i64, i64)").unwrap();
     writeln!(ir, "declare i64 @rt_shared_new(i64)").unwrap();
-    writeln!(ir, "declare ptr @arvel_shared_clone_slow(ptr)").unwrap();
-    writeln!(ir, "declare void @arvel_shared_drop_slow(ptr)").unwrap();
+    writeln!(ir, "declare ptr @arvel_shared_clone_slow(ptr) cold").unwrap();
+    writeln!(ir, "declare void @arvel_shared_drop_slow(ptr) cold").unwrap();
     writeln!(ir, "@g_arvel_tls_tid = external thread_local global i64").unwrap();
     writeln!(ir, "declare i64 @rt_shared_get(i64)").unwrap();
     writeln!(ir, "declare i64 @rt_shared_downgrade(i64)").unwrap();
@@ -199,16 +197,16 @@ entry:
   %p = inttoptr i64 %b to ptr
   %len_p = getelementptr inbounds i8, ptr %p, i64 8
   %cap_p = getelementptr inbounds i8, ptr %p, i64 16
-  %len = load i64, ptr %len_p, align 8
-  %cap = load i64, ptr %cap_p, align 8
+  %len = load i64, ptr %len_p, align 8, !tbaa !14
+  %cap = load i64, ptr %cap_p, align 8, !tbaa !14
   %has_room = icmp ult i64 %len, %cap
-  br i1 %has_room, label %fast, label %slow
+  br i1 %has_room, label %fast, label %slow, !prof !9
 fast:
-  %data = load ptr, ptr %p, align 8
+  %data = load ptr, ptr %p, align 8, !tbaa !14
   %ep = getelementptr inbounds i64, ptr %data, i64 %len
-  store i64 %val, ptr %ep, align 8
-  %nlen = add i64 %len, 1
-  store i64 %nlen, ptr %len_p, align 8
+  store i64 %val, ptr %ep, align 8, !tbaa !17
+  %nlen = add nuw i64 %len, 1
+  store i64 %nlen, ptr %len_p, align 8, !tbaa !14
   ret i64 0
 slow:
   call void @arvel_buf_push(ptr %p, i64 %val)
@@ -219,7 +217,7 @@ define internal i64 @rt_buf_len(i64 %b) alwaysinline {
 entry:
   %p = inttoptr i64 %b to ptr
   %len_p = getelementptr inbounds i8, ptr %p, i64 8
-  %len = load i64, ptr %len_p, align 8
+  %len = load i64, ptr %len_p, align 8, !tbaa !14
   ret i64 %len
 }
 
@@ -227,18 +225,18 @@ define internal i64 @rt_buf_pop(i64 %b) alwaysinline {
 entry:
   %p = inttoptr i64 %b to ptr
   %len_p = getelementptr inbounds i8, ptr %p, i64 8
-  %len = load i64, ptr %len_p, align 8
+  %len = load i64, ptr %len_p, align 8, !tbaa !14
   %empty = icmp eq i64 %len, 0
-  br i1 %empty, label %trap, label %ok
+  br i1 %empty, label %trap, label %ok, !prof !8
 trap:
   call void @arvel_trap_unreachable()
   unreachable
 ok:
-  %nlen = sub i64 %len, 1
-  store i64 %nlen, ptr %len_p, align 8
-  %data = load ptr, ptr %p, align 8
+  %nlen = sub nuw i64 %len, 1
+  store i64 %nlen, ptr %len_p, align 8, !tbaa !14
+  %data = load ptr, ptr %p, align 8, !tbaa !14
   %ep = getelementptr inbounds i64, ptr %data, i64 %nlen
-  %val = load i64, ptr %ep, align 8
+  %val = load i64, ptr %ep, align 8, !tbaa !17
   ret i64 %val
 }
 
@@ -246,16 +244,16 @@ define internal i64 @rt_buf_get(i64 %b, i64 %idx) alwaysinline {
 entry:
   %p = inttoptr i64 %b to ptr
   %len_p = getelementptr inbounds i8, ptr %p, i64 8
-  %len = load i64, ptr %len_p, align 8
+  %len = load i64, ptr %len_p, align 8, !tbaa !14
   %oob = icmp uge i64 %idx, %len
-  br i1 %oob, label %trap, label %ok
+  br i1 %oob, label %trap, label %ok, !prof !8
 trap:
   call void @arvel_trap_unreachable()
   unreachable
 ok:
-  %data = load ptr, ptr %p, align 8
+  %data = load ptr, ptr %p, align 8, !tbaa !14
   %ep = getelementptr inbounds i64, ptr %data, i64 %idx
-  %val = load i64, ptr %ep, align 8
+  %val = load i64, ptr %ep, align 8, !tbaa !17
   ret i64 %val
 }
 
@@ -263,16 +261,16 @@ define internal i64 @rt_buf_set(i64 %b, i64 %idx, i64 %val) alwaysinline {
 entry:
   %p = inttoptr i64 %b to ptr
   %len_p = getelementptr inbounds i8, ptr %p, i64 8
-  %len = load i64, ptr %len_p, align 8
+  %len = load i64, ptr %len_p, align 8, !tbaa !14
   %oob = icmp uge i64 %idx, %len
-  br i1 %oob, label %trap, label %ok
+  br i1 %oob, label %trap, label %ok, !prof !8
 trap:
   call void @arvel_trap_unreachable()
   unreachable
 ok:
-  %data = load ptr, ptr %p, align 8
+  %data = load ptr, ptr %p, align 8, !tbaa !14
   %ep = getelementptr inbounds i64, ptr %data, i64 %idx
-  store i64 %val, ptr %ep, align 8
+  store i64 %val, ptr %ep, align 8, !tbaa !17
   ret i64 0
 }
 
@@ -284,28 +282,28 @@ entry:
   %hm64 = lshr i64 %h, 32
   %hm32 = trunc i64 %hm64 to i32
   %len_p = getelementptr inbounds i8, ptr %ap, i64 24
-  %len32 = load i32, ptr %len_p, align 4
+  %len32 = load i32, ptr %len_p, align 4, !tbaa !15
   %oob = icmp uge i32 %idx32, %len32
-  br i1 %oob, label %trap, label %chk_gen
+  br i1 %oob, label %trap, label %chk_gen, !prof !8
 chk_gen:
   %meta_p = getelementptr inbounds i8, ptr %ap, i64 8
-  %meta = load ptr, ptr %meta_p, align 8
+  %meta = load ptr, ptr %meta_p, align 8, !tbaa !15
   %mp = getelementptr inbounds i32, ptr %meta, i64 %idx64
-  %cur_m = load i32, ptr %mp, align 4
+  %cur_m = load i32, ptr %mp, align 4, !tbaa !16
   %bad = icmp ne i32 %cur_m, %hm32
-  br i1 %bad, label %trap, label %ok
+  br i1 %bad, label %trap, label %ok, !prof !8
 trap:
   call void @arvel_trap_arena_stale()
   unreachable
 ok:
-  %vals = load ptr, ptr %ap, align 8
+  %vals = load ptr, ptr %ap, align 8, !tbaa !15
   %esz_p = getelementptr inbounds i8, ptr %ap, i64 32
-  %esz32 = load i32, ptr %esz_p, align 4
+  %esz32 = load i32, ptr %esz_p, align 4, !invariant.load !0, !tbaa !15
   %esz64 = zext i32 %esz32 to i64
-  %byte_off = mul i64 %idx64, %esz64
+  %byte_off = mul nuw i64 %idx64, %esz64
   %slot_p = getelementptr inbounds i8, ptr %vals, i64 %byte_off
   %wp = getelementptr inbounds i64, ptr %slot_p, i64 %word
-  %res = load i64, ptr %wp, align 8
+  %res = load i64, ptr %wp, align 8, !tbaa !17
   ret i64 %res
 }
 
@@ -317,35 +315,35 @@ entry:
   %hm64 = lshr i64 %h, 32
   %hm32 = trunc i64 %hm64 to i32
   %len_p = getelementptr inbounds i8, ptr %ap, i64 24
-  %len32 = load i32, ptr %len_p, align 4
+  %len32 = load i32, ptr %len_p, align 4, !tbaa !15
   %oob = icmp uge i32 %idx32, %len32
-  br i1 %oob, label %trap, label %chk_gen
+  br i1 %oob, label %trap, label %chk_gen, !prof !8
 chk_gen:
   %meta_p = getelementptr inbounds i8, ptr %ap, i64 8
-  %meta = load ptr, ptr %meta_p, align 8
+  %meta = load ptr, ptr %meta_p, align 8, !tbaa !15
   %mp = getelementptr inbounds i32, ptr %meta, i64 %idx64
-  %cur_m = load i32, ptr %mp, align 4
+  %cur_m = load i32, ptr %mp, align 4, !tbaa !16
   %bad = icmp ne i32 %cur_m, %hm32
-  br i1 %bad, label %trap, label %ok
+  br i1 %bad, label %trap, label %ok, !prof !8
 trap:
   call void @arvel_trap_arena_stale()
   unreachable
 ok:
-  %vals = load ptr, ptr %ap, align 8
+  %vals = load ptr, ptr %ap, align 8, !tbaa !15
   %esz_p = getelementptr inbounds i8, ptr %ap, i64 32
-  %esz32 = load i32, ptr %esz_p, align 4
+  %esz32 = load i32, ptr %esz_p, align 4, !invariant.load !0, !tbaa !15
   %esz64 = zext i32 %esz32 to i64
-  %byte_off = mul i64 %idx64, %esz64
+  %byte_off = mul nuw i64 %idx64, %esz64
   %slot_p = getelementptr inbounds i8, ptr %vals, i64 %byte_off
   %wp = getelementptr inbounds i64, ptr %slot_p, i64 %word
-  store i64 %val, ptr %wp, align 8
+  store i64 %val, ptr %wp, align 8, !tbaa !17
   ret i64 0
 }
 
 define internal i64 @rt_arena_pin(i64 %a, i64 %h) alwaysinline {
 entry:
   %is_zero = icmp eq i64 %h, 0
-  br i1 %is_zero, label %invalid, label %chk_len
+  br i1 %is_zero, label %invalid, label %chk_len, !prof !8
 chk_len:
   %ap = inttoptr i64 %a to ptr
   %idx64 = and i64 %h, 4294967295
@@ -353,16 +351,16 @@ chk_len:
   %hm64 = lshr i64 %h, 32
   %hm32 = trunc i64 %hm64 to i32
   %len_p = getelementptr inbounds i8, ptr %ap, i64 24
-  %len32 = load i32, ptr %len_p, align 4, !invariant.load !0
+  %len32 = load i32, ptr %len_p, align 4, !invariant.load !0, !tbaa !15
   %oob = icmp uge i32 %idx32, %len32
-  br i1 %oob, label %invalid, label %chk_gen
+  br i1 %oob, label %invalid, label %chk_gen, !prof !8
 chk_gen:
   %meta_p = getelementptr inbounds i8, ptr %ap, i64 8
-  %meta = load ptr, ptr %meta_p, align 8, !invariant.load !0
+  %meta = load ptr, ptr %meta_p, align 8, !invariant.load !0, !tbaa !15
   %mp = getelementptr inbounds i32, ptr %meta, i64 %idx64
-  %cur_m = load i32, ptr %mp, align 4, !invariant.load !0
+  %cur_m = load i32, ptr %mp, align 4, !invariant.load !0, !tbaa !16
   %ok = icmp eq i32 %cur_m, %hm32
-  br i1 %ok, label %valid, label %invalid
+  br i1 %ok, label %valid, label %invalid, !prof !9
 valid:
   ret i64 %idx64
 invalid:
@@ -372,61 +370,211 @@ invalid:
 define internal i64 @rt_arena_get_pinned(i64 %a, i64 %ph, i64 %word) alwaysinline {
 entry:
   %ap = inttoptr i64 %a to ptr
-  %vals = load ptr, ptr %ap, align 8, !invariant.load !0
+  %vals = load ptr, ptr %ap, align 8, !invariant.load !0, !tbaa !15
   %esz_p = getelementptr inbounds i8, ptr %ap, i64 32
-  %esz32 = load i32, ptr %esz_p, align 4, !invariant.load !0
+  %esz32 = load i32, ptr %esz_p, align 4, !invariant.load !0, !tbaa !15
   %esz64 = zext i32 %esz32 to i64
-  %byte_off = mul i64 %ph, %esz64
+  %byte_off = mul nuw i64 %ph, %esz64
   %slot_p = getelementptr inbounds i8, ptr %vals, i64 %byte_off
   %wp = getelementptr inbounds i64, ptr %slot_p, i64 %word
-  %res = load i64, ptr %wp, align 8, !invariant.load !0
+  %res = load i64, ptr %wp, align 8, !invariant.load !0, !tbaa !17
   ret i64 %res
+}
+
+define internal i64 @rt_arena_contains(i64 %a, i64 %h) alwaysinline {
+entry:
+  %a_ok = icmp ne i64 %a, 0
+  %h_ok = icmp ne i64 %h, 0
+  %ok0 = and i1 %a_ok, %h_ok
+  br i1 %ok0, label %chk_len, label %no, !prof !9
+chk_len:
+  %ap = inttoptr i64 %a to ptr
+  %idx64 = and i64 %h, 4294967295
+  %idx32 = trunc i64 %idx64 to i32
+  %hm64 = lshr i64 %h, 32
+  %hm32 = trunc i64 %hm64 to i32
+  %len_p = getelementptr inbounds i8, ptr %ap, i64 24
+  %len32 = load i32, ptr %len_p, align 4, !tbaa !15
+  %inb = icmp ult i32 %idx32, %len32
+  %live = and i32 %hm32, 1
+  %is_live = icmp ne i32 %live, 0
+  %ok1 = and i1 %inb, %is_live
+  br i1 %ok1, label %chk_gen, label %no, !prof !9
+chk_gen:
+  %meta_p = getelementptr inbounds i8, ptr %ap, i64 8
+  %meta = load ptr, ptr %meta_p, align 8, !tbaa !15
+  %mp = getelementptr inbounds i32, ptr %meta, i64 %idx64
+  %cur_m = load i32, ptr %mp, align 4, !tbaa !16
+  %eq = icmp eq i32 %cur_m, %hm32
+  %res = zext i1 %eq to i64
+  ret i64 %res
+no:
+  ret i64 0
+}
+
+define internal i64 @rt_arena_remove(i64 %a, i64 %h) alwaysinline {
+entry:
+  %ok = call i64 @rt_arena_contains(i64 %a, i64 %h)
+  %is_ok = icmp ne i64 %ok, 0
+  br i1 %is_ok, label %do_rem, label %fail, !prof !9
+do_rem:
+  %ap = inttoptr i64 %a to ptr
+  %idx64 = and i64 %h, 4294967295
+  %idx32 = trunc i64 %idx64 to i32
+  %meta_p = getelementptr inbounds i8, ptr %ap, i64 8
+  %meta = load ptr, ptr %meta_p, align 8, !tbaa !15
+  %mp = getelementptr inbounds i32, ptr %meta, i64 %idx64
+  %cur_m = load i32, ptr %mp, align 4, !tbaa !16
+  %old_gen = and i32 %cur_m, 16777215
+  %tag_p = getelementptr inbounds i8, ptr %ap, i64 44
+  %tag8 = load i8, ptr %tag_p, align 1, !invariant.load !0, !tbaa !15
+  %tag32 = zext i8 %tag8 to i32
+  %tsh = shl i32 %tag32, 24
+  %retire = icmp uge i32 %old_gen, 16777215
+  br i1 %retire, label %do_retire, label %do_free, !prof !8
+do_retire:
+  store i32 %tsh, ptr %mp, align 4, !tbaa !16
+  br label %dec_lc
+do_free:
+  %dg0 = add i32 %old_gen, 1
+  %dead_gen = and i32 %dg0, 16777215
+  %new_m = or i32 %tsh, %dead_gen
+  store i32 %new_m, ptr %mp, align 4, !tbaa !16
+  %fh_p = getelementptr inbounds i8, ptr %ap, i64 36
+  %fh = load i32, ptr %fh_p, align 4, !tbaa !15
+  %fn_p = getelementptr inbounds i8, ptr %ap, i64 16
+  %fn_arr = load ptr, ptr %fn_p, align 8, !tbaa !15
+  %fnslot = getelementptr inbounds i32, ptr %fn_arr, i64 %idx64
+  store i32 %fh, ptr %fnslot, align 4, !tbaa !16
+  store i32 %idx32, ptr %fh_p, align 4, !tbaa !15
+  br label %dec_lc
+dec_lc:
+  %lc_p = getelementptr inbounds i8, ptr %ap, i64 40
+  %lc = load i32, ptr %lc_p, align 4, !tbaa !15
+  %nlc = sub i32 %lc, 1
+  store i32 %nlc, ptr %lc_p, align 4, !tbaa !15
+  ret i64 1
+fail:
+  ret i64 0
 }
 
 define internal i64 @rt_arena_insert_ptr(i64 %a, i64 %elem) alwaysinline {
 entry:
   %ap = inttoptr i64 %a to ptr
   %ep = inttoptr i64 %elem to ptr
-  %fh_p = getelementptr inbounds i8, ptr %ap, i64 36
-  %fh = load i32, ptr %fh_p, align 4
-  %no_free = icmp eq i32 %fh, -1
-  %len_p = getelementptr inbounds i8, ptr %ap, i64 24
-  %len = load i32, ptr %len_p, align 4
-  %cap_p = getelementptr inbounds i8, ptr %ap, i64 28
-  %cap = load i32, ptr %cap_p, align 4
-  %has_cap = icmp ult i32 %len, %cap
   %has_ep = icmp ne i64 %elem, 0
-  %ok1 = and i1 %no_free, %has_cap
-  %fast_ok = and i1 %ok1, %has_ep
-  br i1 %fast_ok, label %fast, label %slow
-fast:
-  %nlen = add i32 %len, 1
-  store i32 %nlen, ptr %len_p, align 4
-  %idx64 = zext i32 %len to i64
-  %tag_p = getelementptr inbounds i8, ptr %ap, i64 44
-  %tag8 = load i8, ptr %tag_p, align 1
-  %tag32 = zext i8 %tag8 to i32
-  %tsh = shl i32 %tag32, 24
-  %mval = or i32 %tsh, 1
-  %meta_p = getelementptr inbounds i8, ptr %ap, i64 8
-  %meta_arr = load ptr, ptr %meta_p, align 8
-  %mslot = getelementptr inbounds i32, ptr %meta_arr, i64 %idx64
-  store i32 %mval, ptr %mslot, align 4
+  br i1 %has_ep, label %chk_fl, label %slow, !prof !9
+chk_fl:
+  %fh_p = getelementptr inbounds i8, ptr %ap, i64 36
+  %fh = load i32, ptr %fh_p, align 4, !tbaa !15
+  %has_free = icmp ne i32 %fh, -1
+  br i1 %has_free, label %pop_free, label %chk_bump
+pop_free:
+  %fidx64 = zext i32 %fh to i64
   %fn_p = getelementptr inbounds i8, ptr %ap, i64 16
-  %fn_arr = load ptr, ptr %fn_p, align 8
-  %fnslot = getelementptr inbounds i32, ptr %fn_arr, i64 %idx64
-  store i32 -1, ptr %fnslot, align 4
-  %vals = load ptr, ptr %ap, align 8
+  %fn_arr = load ptr, ptr %fn_p, align 8, !tbaa !15
+  %fnslot = getelementptr inbounds i32, ptr %fn_arr, i64 %fidx64
+  %next_fh = load i32, ptr %fnslot, align 4, !tbaa !16
+  store i32 %next_fh, ptr %fh_p, align 4, !tbaa !15
+  %fmeta_p = getelementptr inbounds i8, ptr %ap, i64 8
+  %fmeta_arr = load ptr, ptr %fmeta_p, align 8, !tbaa !15
+  %fmslot = getelementptr inbounds i32, ptr %fmeta_arr, i64 %fidx64
+  %fold_m = load i32, ptr %fmslot, align 4, !tbaa !16
+  %fold_g = and i32 %fold_m, 16777215
+  %fnew_g0 = add i32 %fold_g, 1
+  %fnew_g1 = or i32 %fnew_g0, 1
+  %fnew_g = and i32 %fnew_g1, 16777215
+  %ftag_p = getelementptr inbounds i8, ptr %ap, i64 44
+  %ftag8 = load i8, ptr %ftag_p, align 1, !invariant.load !0, !tbaa !15
+  %ftag32 = zext i8 %ftag8 to i32
+  %ftsh = shl i32 %ftag32, 24
+  %fmval = or i32 %ftsh, %fnew_g
+  store i32 %fmval, ptr %fmslot, align 4, !tbaa !16
+  br label %fast_copy
+chk_bump:
+  %len_p = getelementptr inbounds i8, ptr %ap, i64 24
+  %len = load i32, ptr %len_p, align 4, !tbaa !15
+  %cap_p = getelementptr inbounds i8, ptr %ap, i64 28
+  %cap = load i32, ptr %cap_p, align 4, !tbaa !15
+  %has_cap = icmp ult i32 %len, %cap
+  br i1 %has_cap, label %do_bump, label %slow, !prof !9
+do_bump:
+  %nlen = add nuw i32 %len, 1
+  store i32 %nlen, ptr %len_p, align 4, !tbaa !15
+  %bidx64 = zext i32 %len to i64
+  %btag_p = getelementptr inbounds i8, ptr %ap, i64 44
+  %btag8 = load i8, ptr %btag_p, align 1, !invariant.load !0, !tbaa !15
+  %btag32 = zext i8 %btag8 to i32
+  %btsh = shl i32 %btag32, 24
+  %bmval = or i32 %btsh, 1
+  %bmeta_p = getelementptr inbounds i8, ptr %ap, i64 8
+  %bmeta_arr = load ptr, ptr %bmeta_p, align 8, !tbaa !15
+  %bmslot = getelementptr inbounds i32, ptr %bmeta_arr, i64 %bidx64
+  store i32 %bmval, ptr %bmslot, align 4, !tbaa !16
+  br label %fast_copy
+fast_copy:
+  %idx64 = phi i64 [ %fidx64, %pop_free ], [ %bidx64, %do_bump ]
+  %mval = phi i32 [ %fmval, %pop_free ], [ %bmval, %do_bump ]
+  %vals = load ptr, ptr %ap, align 8, !tbaa !15
   %esz_p = getelementptr inbounds i8, ptr %ap, i64 32
-  %esz32 = load i32, ptr %esz_p, align 4
+  %esz32 = load i32, ptr %esz_p, align 4, !invariant.load !0, !tbaa !15
   %esz64 = zext i32 %esz32 to i64
-  %boff = mul i64 %idx64, %esz64
+  %boff = mul nuw i64 %idx64, %esz64
   %dst = getelementptr inbounds i8, ptr %vals, i64 %boff
+  switch i32 %esz32, label %copy_generic [
+    i32 8, label %copy8
+    i32 16, label %copy16
+    i32 24, label %copy24
+    i32 32, label %copy32
+  ]
+copy8:
+  %w8_0 = load i64, ptr %ep, align 8
+  store i64 %w8_0, ptr %dst, align 8, !tbaa !17
+  br label %copy_done
+copy16:
+  %w16_0 = load i64, ptr %ep, align 8
+  %ep16_1 = getelementptr inbounds i8, ptr %ep, i64 8
+  %w16_1 = load i64, ptr %ep16_1, align 8
+  store i64 %w16_0, ptr %dst, align 8, !tbaa !17
+  %d16_1 = getelementptr inbounds i8, ptr %dst, i64 8
+  store i64 %w16_1, ptr %d16_1, align 8, !tbaa !17
+  br label %copy_done
+copy24:
+  %w24_0 = load i64, ptr %ep, align 8
+  %ep24_1 = getelementptr inbounds i8, ptr %ep, i64 8
+  %w24_1 = load i64, ptr %ep24_1, align 8
+  %ep24_2 = getelementptr inbounds i8, ptr %ep, i64 16
+  %w24_2 = load i64, ptr %ep24_2, align 8
+  store i64 %w24_0, ptr %dst, align 8, !tbaa !17
+  %d24_1 = getelementptr inbounds i8, ptr %dst, i64 8
+  store i64 %w24_1, ptr %d24_1, align 8, !tbaa !17
+  %d24_2 = getelementptr inbounds i8, ptr %dst, i64 16
+  store i64 %w24_2, ptr %d24_2, align 8, !tbaa !17
+  br label %copy_done
+copy32:
+  %w32_0 = load i64, ptr %ep, align 8
+  %ep32_1 = getelementptr inbounds i8, ptr %ep, i64 8
+  %w32_1 = load i64, ptr %ep32_1, align 8
+  %ep32_2 = getelementptr inbounds i8, ptr %ep, i64 16
+  %w32_2 = load i64, ptr %ep32_2, align 8
+  %ep32_3 = getelementptr inbounds i8, ptr %ep, i64 24
+  %w32_3 = load i64, ptr %ep32_3, align 8
+  store i64 %w32_0, ptr %dst, align 8, !tbaa !17
+  %d32_1 = getelementptr inbounds i8, ptr %dst, i64 8
+  store i64 %w32_1, ptr %d32_1, align 8, !tbaa !17
+  %d32_2 = getelementptr inbounds i8, ptr %dst, i64 16
+  store i64 %w32_2, ptr %d32_2, align 8, !tbaa !17
+  %d32_3 = getelementptr inbounds i8, ptr %dst, i64 24
+  store i64 %w32_3, ptr %d32_3, align 8, !tbaa !17
+  br label %copy_done
+copy_generic:
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %dst, ptr align 8 %ep, i64 %esz64, i1 false)
+  br label %copy_done
+copy_done:
   %lc_p = getelementptr inbounds i8, ptr %ap, i64 40
-  %lc = load i32, ptr %lc_p, align 4
-  %nlc = add i32 %lc, 1
-  store i32 %nlc, ptr %lc_p, align 4
+  %lc = load i32, ptr %lc_p, align 4, !tbaa !15
+  %nlc = add nuw i32 %lc, 1
+  store i32 %nlc, ptr %lc_p, align 4, !tbaa !15
   %m64 = zext i32 %mval to i64
   %msh = shl i64 %m64, 32
   %h = or i64 %msh, %idx64
@@ -444,25 +592,25 @@ entry:
   %hm64 = lshr i64 %h, 32
   %hm32 = trunc i64 %hm64 to i32
   %len_p = getelementptr inbounds i8, ptr %ap, i64 24
-  %len32 = load i32, ptr %len_p, align 4
+  %len32 = load i32, ptr %len_p, align 4, !tbaa !15
   %oob = icmp uge i32 %idx32, %len32
-  br i1 %oob, label %trap, label %chk_gen
+  br i1 %oob, label %trap, label %chk_gen, !prof !8
 chk_gen:
   %meta_p = getelementptr inbounds i8, ptr %ap, i64 8
-  %meta = load ptr, ptr %meta_p, align 8
+  %meta = load ptr, ptr %meta_p, align 8, !tbaa !15
   %mp = getelementptr inbounds i32, ptr %meta, i64 %idx64
-  %cur_m = load i32, ptr %mp, align 4
+  %cur_m = load i32, ptr %mp, align 4, !tbaa !16
   %bad = icmp ne i32 %cur_m, %hm32
-  br i1 %bad, label %trap, label %ok
+  br i1 %bad, label %trap, label %ok, !prof !8
 trap:
   call void @arvel_trap_arena_stale()
   unreachable
 ok:
-  %vals = load ptr, ptr %ap, align 8
+  %vals = load ptr, ptr %ap, align 8, !tbaa !15
   %esz_p = getelementptr inbounds i8, ptr %ap, i64 32
-  %esz32 = load i32, ptr %esz_p, align 4
+  %esz32 = load i32, ptr %esz_p, align 4, !invariant.load !0, !tbaa !15
   %esz64 = zext i32 %esz32 to i64
-  %byte_off = mul i64 %idx64, %esz64
+  %byte_off = mul nuw i64 %idx64, %esz64
   %slot_p = getelementptr inbounds i8, ptr %vals, i64 %byte_off
   %res = ptrtoint ptr %slot_p to i64
   ret i64 %res
@@ -471,17 +619,28 @@ ok:
 define internal i64 @rt_arena_get_pinned_ptr(i64 %a, i64 %ph) alwaysinline {
 entry:
   %ap = inttoptr i64 %a to ptr
-  %vals = load ptr, ptr %ap, align 8, !invariant.load !0
+  %vals = load ptr, ptr %ap, align 8, !invariant.load !0, !tbaa !15
   %esz_p = getelementptr inbounds i8, ptr %ap, i64 32
-  %esz32 = load i32, ptr %esz_p, align 4, !invariant.load !0
+  %esz32 = load i32, ptr %esz_p, align 4, !invariant.load !0, !tbaa !15
   %esz64 = zext i32 %esz32 to i64
-  %byte_off = mul i64 %ph, %esz64
+  %byte_off = mul nuw i64 %ph, %esz64
   %slot_p = getelementptr inbounds i8, ptr %vals, i64 %byte_off
   %res = ptrtoint ptr %slot_p to i64
   ret i64 %res
 }
 
 !0 = !{}
+!8 = !{!"branch_weights", i32 1, i32 2000}
+!9 = !{!"branch_weights", i32 2000, i32 1}
+!10 = !{!"arvel_tbaa_root"}
+!11 = !{!"arvel_buf_hdr", !10, i64 0}
+!12 = !{!"arvel_arena_hdr", !10, i64 0}
+!13 = !{!"arvel_arena_meta", !10, i64 0}
+!14 = !{!11, !11, i64 0}
+!15 = !{!12, !12, i64 0}
+!16 = !{!13, !13, i64 0}
+!18 = !{!"arvel_payload", !10, i64 0}
+!17 = !{!18, !18, i64 0}
 "#);
     writeln!(ir, "declare {{ i64, i1 }} @llvm.sadd.with.overflow.i64(i64, i64)").unwrap();
     writeln!(ir, "declare {{ i64, i1 }} @llvm.ssub.with.overflow.i64(i64, i64)").unwrap();
@@ -537,7 +696,7 @@ entry:
     }
 
     let mut dbg_nodes = String::new();
-    let mut next_md: u32 = 10;
+    let mut next_md: u32 = 20;
     for (fi, f) in module.functions.iter().enumerate() {
         let sp_id = if debug_source_file.is_some() {
             let sp = next_md;
@@ -607,7 +766,11 @@ fn emit_fn(
         .params
         .iter()
         .enumerate()
-        .map(|(i, (_, ty))| format!("{} %arg{i}", ty.llvm_name()))
+        .map(|(i, (_, ty))| match ty {
+            // Static Law of Exclusivity (INV-01): disjoint `inout`/`let`/`sret` pointers never alias!
+            CanonTy::Ptr => format!("ptr noalias noundef %arg{i}"),
+            _ => format!("{} noundef %arg{i}", ty.llvm_name()),
+        })
         .collect();
     let linkage = if f.is_exported { "" } else { "internal " };
     let dbg_attr = match dbg_sp_loc {
@@ -705,7 +868,7 @@ fn emit_fn(
                     let t2 = next_tmp();
                     let t3 = next_tmp();
                     writeln!(body_buf, "  %t{t0} = icmp eq i64 %v{rhs}, 0").unwrap();
-                    writeln!(body_buf, "  br i1 %t{t0}, label %divz_{t0}, label %divok1_{t0}").unwrap();
+                    writeln!(body_buf, "  br i1 %t{t0}, label %divz_{t0}, label %divok1_{t0}, !prof !8").unwrap();
                     writeln!(body_buf, "divz_{t0}:").unwrap();
                     writeln!(body_buf, "  call void @arvel_trap_div_zero()").unwrap();
                     writeln!(body_buf, "  unreachable").unwrap();
@@ -713,7 +876,7 @@ fn emit_fn(
                     writeln!(body_buf, "  %t{t1} = icmp eq i64 %v{lhs}, -9223372036854775808").unwrap();
                     writeln!(body_buf, "  %t{t2} = icmp eq i64 %v{rhs}, -1").unwrap();
                     writeln!(body_buf, "  %t{t3} = and i1 %t{t1}, %t{t2}").unwrap();
-                    writeln!(body_buf, "  br i1 %t{t3}, label %divovf_{t0}, label %divok2_{t0}").unwrap();
+                    writeln!(body_buf, "  br i1 %t{t3}, label %divovf_{t0}, label %divok2_{t0}, !prof !8").unwrap();
                     writeln!(body_buf, "divovf_{t0}:").unwrap();
                     writeln!(body_buf, "  call void @arvel_trap_overflow()").unwrap();
                     writeln!(body_buf, "  unreachable").unwrap();
@@ -724,7 +887,7 @@ fn emit_fn(
                 CanonOp::SRemTrap { lhs, rhs } => {
                     let t0 = next_tmp();
                     writeln!(body_buf, "  %t{t0} = icmp eq i64 %v{rhs}, 0").unwrap();
-                    writeln!(body_buf, "  br i1 %t{t0}, label %remz_{t0}, label %remok_{t0}").unwrap();
+                    writeln!(body_buf, "  br i1 %t{t0}, label %remz_{t0}, label %remok_{t0}, !prof !8").unwrap();
                     writeln!(body_buf, "remz_{t0}:").unwrap();
                     writeln!(body_buf, "  call void @arvel_trap_div_zero()").unwrap();
                     writeln!(body_buf, "  unreachable").unwrap();
@@ -1001,7 +1164,7 @@ fn emit_checked_int_op<F: FnMut() -> u32>(
             let t1 = next_tmp();
             writeln!(ir, "  %t{t0} = call {{ i64, i1 }} @llvm.{ovf_intr}.with.overflow.i64(i64 %v{lhs}, i64 %v{rhs})").unwrap();
             writeln!(ir, "  %t{t1} = extractvalue {{ i64, i1 }} %t{t0}, 1").unwrap();
-            writeln!(ir, "  br i1 %t{t1}, label %ovf_{t0}, label %ok_{t0}").unwrap();
+            writeln!(ir, "  br i1 %t{t1}, label %ovf_{t0}, label %ok_{t0}, !prof !8").unwrap();
             writeln!(ir, "ovf_{t0}:").unwrap();
             writeln!(ir, "  call void @arvel_trap_overflow()").unwrap();
             writeln!(ir, "  unreachable").unwrap();

@@ -1161,23 +1161,14 @@ impl<'a> Parser<'a> {
                     let lp = self.bump();
                     let mut args = Vec::new();
                     self.parse_sep_list(TokenTag::RParen, |p| {
-                        let mode = match p.peek() {
-                            TokenTag::KwLet => {
-                                p.bump();
-                                flags::MODE_LET
-                            }
-                            TokenTag::KwInout => {
-                                p.bump();
-                                flags::MODE_INOUT
-                            }
-                            TokenTag::KwSink => {
-                                p.bump();
-                                flags::MODE_SINK
-                            }
-                            _ => 0,
+                        let (arg_tok, mode) = match p.peek() {
+                            TokenTag::KwLet => (p.bump(), flags::MODE_LET),
+                            TokenTag::KwInout => (p.bump(), flags::MODE_INOUT),
+                            TokenTag::KwSink => (p.bump(), flags::MODE_SINK),
+                            _ => (TokenId::new(p.pos as u32), 0),
                         };
                         let arg_e = p.parse_expr();
-                        args.push(p.ast.push_node(NodeTag::CallArg, lp, mode, arg_e.0).0);
+                        args.push(p.ast.push_node(NodeTag::CallArg, arg_tok, mode, arg_e.0).0);
                     });
                     self.expect(TokenTag::RParen, DiagCode::ESyn003, "expected ')' after call arguments");
                     let (as_, al) = self.ast.push_extra_slice(&args);

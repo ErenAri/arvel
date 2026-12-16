@@ -428,14 +428,25 @@ impl LspServer {
             let rich = RichDiagnostic::from_diag(d.clone());
             let mut rel = Vec::new();
             for sec in &rich.secondary {
-                let (_, rl, rc, _) = sm.lookup_line_col(sec.span.file, sec.span.start).unwrap_or(("", 1, 1, ""));
+                let sec_uri = self
+                    .docs
+                    .iter()
+                    .find(|(_, (fid, _))| *fid == sec.span.file)
+                    .map(|(u, _)| u.as_str())
+                    .unwrap_or(uri);
+                let (_, rsl, rsc, _) = sm
+                    .lookup_line_col(sec.span.file, sec.span.start)
+                    .unwrap_or(("", 1, 1, ""));
+                let (_, rel_l, rel_c, _) = sm
+                    .lookup_line_col(sec.span.file, sec.span.end.max(sec.span.start + 1))
+                    .unwrap_or(("", rsl, rsc + 1, ""));
                 rel.push(format!(
                     "{{\"location\":{{\"uri\":\"{}\",\"range\":{{\"start\":{{\"line\":{},\"character\":{}}},\"end\":{{\"line\":{},\"character\":{}}}}}}},\"message\":\"{}\"}}",
-                    jesc(uri),
-                    rl.saturating_sub(1),
-                    rc.saturating_sub(1),
-                    rl.saturating_sub(1),
-                    rc,
+                    jesc(sec_uri),
+                    rsl.saturating_sub(1),
+                    rsc.saturating_sub(1),
+                    rel_l.saturating_sub(1),
+                    rel_c.saturating_sub(1),
                     jesc(&sec.label)
                 ));
             }

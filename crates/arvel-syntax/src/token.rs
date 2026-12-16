@@ -333,4 +333,75 @@ impl TokenList {
         };
         &src[start..end]
     }
+
+    /// Lazily compute the exact `(start_byte, end_byte)` range of token `id` without
+    /// storing end offsets in `TokenList` (`INV-07`: 5 B/token preserved).
+    pub fn byte_range(&self, src: &str, id: TokenId) -> (u32, u32) {
+        let idx = id.index();
+        if idx >= self.starts.len() {
+            return (0, 0);
+        }
+        let start = self.starts[idx] as usize;
+        let bytes = src.as_bytes();
+        if start >= bytes.len() {
+            return (start as u32, start as u32);
+        }
+        let tag = self.tags[idx];
+        let end = match tag {
+            TokenTag::Eof => start,
+            TokenTag::Ident
+            | TokenTag::Underscore
+            | TokenTag::IntLit
+            | TokenTag::FloatLit
+            | TokenTag::StringLit
+            | TokenTag::CharLit => start + self.slice(src, id).len(),
+            _ => {
+                if bytes[start].is_ascii_alphabetic() || bytes[start] == b'_' {
+                    let mut i = start;
+                    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_')
+                    {
+                        i += 1;
+                    }
+                    i
+                } else if start + 3 <= bytes.len() && &src[start..start + 3] == "..=" {
+                    start + 3
+                } else if start + 2 <= bytes.len()
+                    && matches!(
+                        &src[start..start + 2],
+                        "->" | "=>"
+                            | "::"
+                            | ".."
+                            | ".{"
+                            | "+%"
+                            | "-%"
+                            | "*%"
+                            | "+|"
+                            | "-|"
+                            | "*|"
+                            | "=="
+                            | "!="
+                            | "<="
+                            | ">="
+                            | "&&"
+                            | "||"
+                            | "<<"
+                            | ">>"
+                            | "+="
+                            | "-="
+                            | "*="
+                            | "/="
+                            | "%="
+                            | "&="
+                            | "|="
+                            | "^="
+                    )
+                {
+                    start + 2
+                } else {
+                    (start + 1).min(bytes.len())
+                }
+            }
+        };
+        (start as u32, end.max(start + usize::from(tag != TokenTag::Eof)) as u32)
+    }
 }

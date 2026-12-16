@@ -9,7 +9,7 @@ use arvel_llvm_bridge::{
 };
 use arvel_query::Durability;
 use arvel_sema::{SourceInput, Workspace};
-use arvel_syntax::{Ast, FileKind, NodeTag};
+use arvel_syntax::{Ast, FileKind, NodeTag, flags};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
@@ -203,6 +203,8 @@ pub fn run_build_pipeline(
     let mut ws = Workspace::new();
     let mut first_impl: Option<(FileId, String, String)> = None; // (fid, pkg, text)
     let mut pkg_impl_files: BTreeMap<String, Vec<(FileId, String)>> = BTreeMap::new();
+    let mut spec_api_files: Vec<(FileId, String)> = Vec::new();
+    let mut priv_fns: FxHashSet<String> = FxHashSet::default();
     let mut all_fn_arities: FxHashMap<String, usize> = FxHashMap::default();
     let mut type_env = LowerTypeEnv::with_builtins();
 
@@ -234,6 +236,10 @@ pub fn run_build_pipeline(
                         .token_slice(&txt, parsed.ast.main_tokens[nid.index()])
                         .to_owned();
                     let ms = parsed.ast.lhs[nid.index()] as usize;
+                    let item_flags = parsed.ast.extra_data[ms];
+                    if (item_flags & flags::VIS_PRIV) != 0 {
+                        priv_fns.insert(fname.clone());
+                    }
                     let sig = NodeId::new(parsed.ast.extra_data[ms + 3]);
                     all_fn_arities.insert(fname, count_sig_params(&parsed.ast, sig));
                 }
@@ -257,6 +263,7 @@ pub fn run_build_pipeline(
                 }
             }
             if has_spec_body {
+                spec_api_files.push((fid, txt.clone()));
                 pkg_impl_files
                     .entry(pkg.clone())
                     .or_default()
@@ -322,14 +329,80 @@ pub fn run_build_pipeline(
         }
     }
 
+    // In Release mode, prepare `@specialize` bodies from `.arvel.api` for cross-CGU inlining (`INV-09`).
+    let is_release_build = opts.release || opts.tier == CodegenTier::Tier2Release;
+    let spec_canon_fns: FxHashMap<String, CanonFn> = if is_release_build && !spec_api_files.is_empty() {
+        let spec_mod = lower_package_to_canon("__arvel_spec__", &spec_api_files, &all_fn_arities, &type_env);
+        spec_mod
+            .functions
+            .into_iter()
+            .filter(|f| f.name != "main" && f.name != "arvel_user_main")
+            .map(|mut f| {
+                f.is_exported = false;
+                (f.name.clone(), f)
+            })
+            .collect()
+    } else {
+        FxHashMap::default()
+    };
+
     // Parallel per-package CGU lowering (AIR -> CanonIr -> Legalized LLVM IR -> Native .obj)
     let t_cg = Instant::now();
     let pkg_entries: Vec<(String, Vec<(FileId, String)>)> = pkg_impl_files.clone().into_iter().collect();
-    let cg_results: Result<Vec<(String, PathBuf)>, String> = pkg_entries
+    let mut cmods: Vec<(String, CanonModule)> = pkg_entries
         .par_iter()
         .map(|(pkg, files)| {
             let cmod = lower_package_to_canon(pkg, files, &all_fn_arities, &type_env);
-            let res = compile_canon_module_to_obj(&cmod, &build_dir, &cg_cfg)?;
+            (pkg.clone(), cmod)
+        })
+        .collect();
+    if is_release_build {
+        // Cross-CGU `@specialize` inlining (`INV-09`) + internal linkage for binary-local functions
+        // (functions not called from any other CGU, matching `rustc` binary-crate IPO).
+        let mut cross_cgu_refs: FxHashSet<String> = FxHashSet::default();
+        for i in 0..cmods.len() {
+            for (j, (_, other)) in cmods.iter().enumerate() {
+                if i != j {
+                    for (ename, _, _) in &other.extern_decls {
+                        if !spec_canon_fns.contains_key(ename) {
+                            cross_cgu_refs.insert(ename.clone());
+                        }
+                    }
+                }
+            }
+        }
+        for (_, cmod) in &mut cmods {
+            for f in &mut cmod.functions {
+                if f.name != "main"
+                    && (priv_fns.contains(&f.name) || !cross_cgu_refs.contains(&f.name))
+                {
+                    f.is_exported = false;
+                }
+            }
+            if !spec_canon_fns.is_empty() {
+                let defined: FxHashSet<String> =
+                    cmod.functions.iter().map(|f| f.name.clone()).collect();
+                let mut to_inline = Vec::new();
+                cmod.extern_decls.retain(|(ename, _, _)| {
+                    if !defined.contains(ename) && spec_canon_fns.contains_key(ename) {
+                        to_inline.push(ename.clone());
+                        false
+                    } else {
+                        true
+                    }
+                });
+                for ename in to_inline {
+                    if let Some(cf) = spec_canon_fns.get(&ename) {
+                        cmod.functions.push(cf.clone());
+                    }
+                }
+            }
+        }
+    }
+    let cg_results: Result<Vec<(String, PathBuf)>, String> = cmods
+        .par_iter()
+        .map(|(pkg, cmod)| {
+            let res = compile_canon_module_to_obj(cmod, &build_dir, &cg_cfg)?;
             Ok((pkg.clone(), res.obj_path))
         })
         .collect();

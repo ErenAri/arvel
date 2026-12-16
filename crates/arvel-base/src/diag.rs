@@ -138,10 +138,17 @@ impl fmt::Display for DiagCode {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelatedSpan {
+    pub span: Span,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
     pub code: DiagCode,
     pub span: Span,
     pub message: String,
+    pub related: Vec<RelatedSpan>,
 }
 
 impl Diagnostic {
@@ -150,7 +157,16 @@ impl Diagnostic {
             code,
             span,
             message: message.into(),
+            related: Vec::new(),
         }
+    }
+
+    pub fn with_related(mut self, span: Span, label: impl Into<String>) -> Self {
+        self.related.push(RelatedSpan {
+            span,
+            label: label.into(),
+        });
+        self
     }
 
     #[inline]
@@ -181,6 +197,19 @@ impl DiagBag {
 
     pub fn push(&mut self, code: DiagCode, span: Span, message: impl Into<String>) {
         self.items.push(Diagnostic::new(code, span, message));
+    }
+
+    pub fn push_with_related(
+        &mut self,
+        code: DiagCode,
+        span: Span,
+        message: impl Into<String>,
+        related_span: Span,
+        related_label: impl Into<String>,
+    ) {
+        self.items.push(
+            Diagnostic::new(code, span, message).with_related(related_span, related_label),
+        );
     }
 
     pub fn extend(&mut self, other: DiagBag) {

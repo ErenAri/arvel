@@ -67,12 +67,14 @@ struct LocalBinding {
     is_param: bool,
     is_inout_param: bool,
     is_projection: bool,
+    moved_at: Option<Span>,
 }
 
 #[derive(Clone, Debug)]
 struct ActiveLock {
     path: AccessPath,
     mode: AccessMode,
+    span: Span,
 }
 
 /// Concrete struct field layout & type summary from `.arvel.api`.
@@ -120,7 +122,7 @@ pub struct BodyChecker<'a> {
     scopes: Vec<FxHashMap<String, LocalBinding>>,
     locks: Vec<ActiveLock>,
     depth: u32,
-    in_task_scope_spawn: bool,
+    spawn_span: Option<Span>,
 }
 
 impl<'a> BodyChecker<'a> {
@@ -146,7 +148,7 @@ impl<'a> BodyChecker<'a> {
             scopes: vec![FxHashMap::default()], // level 0: params
             locks: Vec::new(),
             depth: 0,
-            in_task_scope_spawn: false,
+            spawn_span: None,
         }
     }
 
@@ -169,14 +171,49 @@ impl<'a> BodyChecker<'a> {
                 is_param: true,
                 is_inout_param: is_inout,
                 is_projection: false,
+                moved_at: None,
             },
         );
     }
 
     fn span_of(&self, node: NodeId) -> Span {
-        let tok = self.ast.main_tokens[node.index()];
-        let s = self.ast.tokens.starts[tok.index()];
-        Span::new(self.ast.file, s, s + 1)
+        if !node.is_valid() {
+            return Span::new(self.ast.file, 0, 0);
+        }
+        let idx = node.index();
+        let tok = self.ast.main_tokens[idx];
+        let (mut s, mut e) = self.ast.tokens.byte_range(self.src, tok);
+        match self.ast.tags[idx] {
+            NodeTag::FieldExpr => {
+                let lhs = NodeId::new(self.ast.lhs[idx]);
+                if lhs.is_valid() {
+                    let ls = self.span_of(lhs);
+                    s = s.min(ls.start);
+                    e = e.max(ls.end);
+                }
+            }
+            NodeTag::CallArg => {
+                let aexpr = NodeId::new(self.ast.rhs[idx]);
+                if aexpr.is_valid() {
+                    let es = self.span_of(aexpr);
+                    s = s.min(es.start);
+                    e = e.max(es.end);
+                }
+            }
+            NodeTag::CallExpr => {
+                let cms = self.ast.lhs[idx] as usize;
+                if cms < self.ast.extra_data.len() {
+                    let callee = NodeId::new(self.ast.extra_data[cms]);
+                    if callee.is_valid() {
+                        let cs = self.span_of(callee);
+                        s = s.min(cs.start);
+                        e = e.max(cs.end);
+                    }
+                }
+            }
+            _ => {}
+        }
+        Span::new(self.ast.file, s, e.max(s + 1))
     }
 
     fn is_copy_ty(&self, ty: &Ty) -> bool {
@@ -248,18 +285,20 @@ impl<'a> BodyChecker<'a> {
     /// Check Law of Exclusivity against all active locks + sibling call args.
     fn check_access(&mut self, path: &AccessPath, mode: AccessMode, span: Span) {
         // Check concurrent task.scope capture rule (E-MEM-006)
-        if self.in_task_scope_spawn
+        if let Some(spawn_sp) = self.spawn_span
             && mode == AccessMode::Write
             && let Some(b) = self.lookup(&path.root)
             && b.level < self.depth
         {
-            self.diags.push(
+            self.diags.push_with_related(
                 DiagCode::EMem006,
                 span,
                 format!(
                     "cannot capture 'inout' place '{}' across concurrent 'task.scope' spawn boundary",
                     path.root
                 ),
+                spawn_sp,
+                "concurrent 'task.scope' spawn boundary starts here",
             );
             return;
         }
@@ -268,24 +307,28 @@ impl<'a> BodyChecker<'a> {
         for lock in &self.locks {
             if lock.path.overlaps(path) {
                 if lock.mode == AccessMode::Frozen && mode == AccessMode::Write {
-                    self.diags.push(
+                    self.diags.push_with_related(
                         DiagCode::EMem008,
                         span,
                         format!(
                             "cannot mutably borrow '{}' as 'inout' while frozen in enclosing 'freeze' region",
                             path.root
                         ),
+                        lock.span,
+                        format!("'{}' is frozen read-only here", lock.path.root),
                     );
                     return;
                 }
                 if lock.mode == AccessMode::Write || mode == AccessMode::Write {
-                    self.diags.push(
+                    self.diags.push_with_related(
                         DiagCode::EMem003,
                         span,
                         format!(
                             "exclusivity violation: '{}' overlaps active mutable borrow",
                             path.root
                         ),
+                        lock.span,
+                        format!("active mutable borrow of '{}' begins here", lock.path.root),
                     );
                     return;
                 }
@@ -296,11 +339,18 @@ impl<'a> BodyChecker<'a> {
         if let Some(b) = self.lookup(&path.root)
             && b.state == PlaceState::Uninit
         {
-            self.diags.push(
-                DiagCode::EMem001,
-                span,
-                format!("use of moved value '{}' after 'sink' transfer", path.root),
-            );
+            let msg = format!("use of moved value '{}' after 'sink' transfer", path.root);
+            if let Some(moved_sp) = b.moved_at {
+                self.diags.push_with_related(
+                    DiagCode::EMem001,
+                    span,
+                    msg,
+                    moved_sp,
+                    format!("value '{}' moved by 'sink' here", path.root),
+                );
+            } else {
+                self.diags.push(DiagCode::EMem001, span, msg);
+            }
         }
     }
 
@@ -402,9 +452,11 @@ impl<'a> BodyChecker<'a> {
                                 } else {
                                     AccessMode::Read
                                 };
+                                let lock_span = self.span_of(an);
                                 self.locks.push(ActiveLock {
                                     path,
                                     mode: lock_mode,
+                                    span: lock_span,
                                 });
                             }
                         }
@@ -427,6 +479,7 @@ impl<'a> BodyChecker<'a> {
                                 is_param: false,
                                 is_inout_param: false,
                                 is_projection,
+                                moved_at: None,
                             },
                         );
                     }
@@ -457,6 +510,7 @@ impl<'a> BodyChecker<'a> {
                         && b.state == PlaceState::Uninit
                     {
                         b.state = PlaceState::Owned { is_var: true };
+                        b.moved_at = None;
                     } else {
                         self.check_access(&path, AccessMode::Write, span);
                     }
@@ -529,6 +583,7 @@ impl<'a> BodyChecker<'a> {
                             is_param: false,
                             is_inout_param: false,
                             is_projection: false,
+                            moved_at: None,
                         },
                     );
                 }
@@ -717,6 +772,7 @@ impl<'a> BodyChecker<'a> {
                         is_param: false,
                         is_inout_param: false,
                         is_projection: false,
+                        moved_at: None,
                     },
                 );
                 let ty = self.check_block(body);
@@ -757,6 +813,7 @@ impl<'a> BodyChecker<'a> {
                             is_param: false,
                             is_inout_param: false,
                             is_projection: false,
+                            moved_at: None,
                         },
                     );
                 }
@@ -798,7 +855,6 @@ impl<'a> BodyChecker<'a> {
 
         for braw in binds {
             let bn = NodeId::new(braw);
-            let span = self.span_of(bn);
             let place_node = NodeId::new(self.ast.lhs[bn.index()]);
             let alias_tok = arvel_base::TokenId::new(self.ast.rhs[bn.index()]);
 
@@ -822,10 +878,18 @@ impl<'a> BodyChecker<'a> {
             };
 
             // Verify no active Write borrow on path, then lock as Frozen!
-            self.check_access(&path, AccessMode::Frozen, span);
+            let freeze_bind_span = {
+                let first_tok = arvel_base::TokenId::new(seg_toks[0]);
+                let last_tok = arvel_base::TokenId::new(*seg_toks.last().unwrap());
+                let (fs, _) = self.ast.tokens.byte_range(self.src, first_tok);
+                let (_, fe) = self.ast.tokens.byte_range(self.src, last_tok);
+                Span::new(self.ast.file, fs, fe.max(fs + 1))
+            };
+            self.check_access(&path, AccessMode::Frozen, freeze_bind_span);
             self.locks.push(ActiveLock {
                 path: path.clone(),
                 mode: AccessMode::Frozen,
+                span: freeze_bind_span,
             });
 
             // Allocate unique per-binding Skolem(freeze_lvl, brand_id) (Spec 02 Patch 1!)
@@ -858,6 +922,7 @@ impl<'a> BodyChecker<'a> {
                     is_param: false,
                     is_inout_param: false,
                     is_projection: true,
+                    moved_at: None,
                 },
             );
         }
@@ -902,9 +967,9 @@ impl<'a> BodyChecker<'a> {
         }
 
         let is_spawn = method_name.as_deref() == Some("spawn");
-        let prev_spawn = self.in_task_scope_spawn;
+        let prev_spawn = self.spawn_span;
         if is_spawn {
-            self.in_task_scope_spawn = true;
+            self.spawn_span = Some(span);
         }
 
         // Collect all call-site (mode, path) accesses and verify pairwise Law of Exclusivity!
@@ -924,17 +989,19 @@ impl<'a> BodyChecker<'a> {
 
             if let Some(path) = self.extract_path(aexpr) {
                 self.check_access(&path, mode, aspan);
-                for (prev_mode, prev_path, _) in &call_accesses {
+                for (prev_mode, prev_path, prev_span) in &call_accesses {
                     if prev_path.overlaps(&path)
                         && (*prev_mode == AccessMode::Write || mode == AccessMode::Write)
                     {
-                        self.diags.push(
+                        self.diags.push_with_related(
                             DiagCode::EMem003,
                             aspan,
                             format!(
                                 "exclusivity violation: overlapping access to '{}' in same call",
                                 path.root
                             ),
+                            *prev_span,
+                            format!("first borrow of '{}' occurs here", prev_path.root),
                         );
                     }
                 }
@@ -952,10 +1019,11 @@ impl<'a> BodyChecker<'a> {
                 && let Some(b) = self.lookup_mut(&path.root)
             {
                 b.state = PlaceState::Uninit;
+                b.moved_at = Some(aspan);
             }
         }
 
-        self.in_task_scope_spawn = prev_spawn;
+        self.spawn_span = prev_spawn;
 
         // Special return-type synthesis for `ro_arena.pin(let h)` -> `Option[PinnedHandle[T]@Skolem]`
         if method_name.as_deref() == Some("pin")

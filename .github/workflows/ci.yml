@@ -208,6 +208,12 @@ jobs:
           grep -q "impl_files_read=0" /tmp/doc.log
           test -f /tmp/arvel_std_doc/index.html
           test -f /tmp/arvel_std_doc/search-index.json
+      - name: V3.1-POLISH Repo-Wide arvel fmt --check (std/, examples/, bench/real-world/)
+        run: |
+          target/release/arvel fmt --check std
+          target/release/arvel fmt --check examples/arvel-kv-server
+          target/release/arvel fmt --check bench/real-world
+          echo "V31_FMT_REPO_CHECK: OK"
       - name: V3-BATCH-3 Self-Contained Release Bundle + Smoke Test
         run: |
           cargo build --release --bin arvel-lsp
