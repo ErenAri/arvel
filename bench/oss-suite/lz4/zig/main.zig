@@ -25,7 +25,9 @@ fn lz4CompressBlock(src: []const u8, dst: []u8) usize {
             var match_len: usize = 4;
             while (ip + match_len < matchlimit and src[ref + match_len] == src[ip + match_len]) : (match_len += 1) {}
             const ml_code = match_len - 4;
-            const tok: u8 = @intCast((@min(lit_len, 15) << 4) | @min(ml_code, 15));
+            const l4: u8 = @intCast(@min(lit_len, 15));
+            const m4: u8 = @intCast(@min(ml_code, 15));
+            const tok: u8 = (l4 << 4) | m4;
             dst[op] = tok;
             op += 1;
             if (lit_len >= 15) {
@@ -62,7 +64,8 @@ fn lz4CompressBlock(src: []const u8, dst: []u8) usize {
     }
 
     const last_lit = src_len - anchor;
-    dst[op] = @intCast(@min(last_lit, 15) << 4);
+    const last_l4: u8 = @intCast(@min(last_lit, 15));
+    dst[op] = last_l4 << 4;
     op += 1;
     if (last_lit >= 15) {
         var rem = last_lit - 15;
