@@ -320,8 +320,8 @@ fn run_cli() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
-            let formatted = arvel_fmt::format_source(&src);
-            if formatted != src {
+            if !arvel_fmt::is_formatted(&src) {
+                let formatted = arvel_fmt::format_source(&src);
                 if check_only {
                     unformatted += 1;
                     eprintln!(

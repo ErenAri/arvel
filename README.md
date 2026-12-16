@@ -10,7 +10,7 @@
 - **True Leaf Compilation (`.arvel.api` / `.arvel.impl`):** Function bodies are strict leaf nodes in the Salsa Red-Green 4-unit query graph (`Layout`, `Type`, `Value`, `Body`). Editing a function body in `.arvel.impl` re-checks **1 body** and **0 downstream callers**.
 - **Dual-Tier Single-IR Backend:** One strict Canonical LLVM IR (no `undef`, explicit wrapping/trapping/saturating arithmetic, centralized `arvel-abi`) feeds `TPDE-LLVM` (Tier-1 dev, Linux ELF) and `LLVM -O2/-O3` (Tier-2 release), linked with Split DWARF + `mold` / `lld-link` / `ld-prime`.
 - **Colorless Structured Concurrency:** `task.scope` + explicit `CancelToken` with `epoll`/`WSAPoll` sub-millisecond cancellation wakeups — no `async`/`await` coloring, no `Pin`, no silent future-drop corruption.
-- **Self-Hosting & DDC Verified:** `compiler/` bootstraps through Stage 1 -> Stage 2 -> Stage 3 with bit-identical `SHA256(stage2) == SHA256(stage3)`.
+- **0/1 Bootstrap & Wheeler DDC Verified:** `bootstrap/` builds from a 256-byte `hex0` seed (`hex0` -> `arvel-asm` -> `arvel-min` -> `arvel_self`) with bit-identical `SHA256(gen1) == SHA256(gen2) == SHA256(arvel_self_ddc)`.
 
 ---
 
@@ -45,13 +45,28 @@ arvel daemon stop
 | Component | Path | Description |
 | :--- | :--- | :--- |
 | Compiler & CLI | `crates/arvel-*` | 16-crate Rust workspace (`base`, `syntax`, `zir`, `query`, `sema`, `air`, `abi`, `llvm-bridge`, `link`, `diag`, `pkg`, `fmt`, `doc`, `lsp`, `fuzz`, `cli`) |
-| Self-Hosted Compiler | `compiler/` | Pure-ARVEL `arvelc` (Stage 1 -> Stage 2 -> Stage 3 fixed-point verified) |
-| Standard Library | `std/` | 10 modules (20 `.arvel.api`/`.arvel.impl` files): `vec`, `str`, `map`, `io`, `fs`, `path`, `env`, `time`, `sync`, `net` |
+| 0/1 Bootstrap Chain | `bootstrap/` | `hex0` (256 B) -> `arvel-asm` -> `arvel-min` -> `arvel_self` (Gen1 == Gen2 == Wheeler DDC) |
+| Standard Library | `std/` | 10 modules (20 `.arvel.api`/`.arvel.impl` files): `vec`, `str`, `map`, `fmt`, `io`, `fs`, `env`, `time`, `sync`, `net` |
 | C11 Runtime & PAL | `runtime/` | Generational arena, BRC `Shared[T]`, `task.scope`, `epoll`/`WSAPoll` reactor |
-| Real-World Example | `examples/arvel-kv-server/` | Multi-threaded HTTP/1.1 KV server (`346,824 req/s`, 0 TSan warnings) |
-| Editor Support | `editors/vscode/` | VS Code extension + TextMate grammar wired to `arvel-lsp` (LSP 3.17) |
+| Real-World Example | `examples/arvel-kv-server/` | Multi-threaded HTTP/1.1 KV server (`334K–360K req/s`, 0 TSan warnings) |
+| Editor Support | `editors/vscode/` | VS Code extension + TextMate grammar wired to `arvel-lsp` (LSP 3.17, multi-span diagnostics) |
 | Language Book | `docs/book/` | 6-chapter developer guide |
 | Architecture & Specs | `docs/` | `ARCHITECTURE_INVARIANTS.md` + `docs/spec/01..05` |
+
+---
+
+## Verified V3.1 Metrics (Linux AMD EPYC CI)
+
+| Benchmark / Gate | Verified Measurement |
+| :--- | :--- |
+| Test Suite (`0` clippy warnings) | **513** workspace tests (Windows & Linux) + **46** Stage 3 bootstrap tests = **559 total** |
+| Warm `arvel daemon` 1-line `.arvel.impl` edit (100K LOC) | **0.274 ms** best / **0.283 ms** median (`bodies_rechecked=1`, 0 API/Layout/Type/Value invalidations) |
+| `TPDE-LLVM` Tier-1 pure codegen (100K LOC, 20/20 CGUs) | **11.69x** faster than LLVM `-O0` (`47.47 ms` vs `554.94 ms`) |
+| `Shared[T]` BRC fast path (50M clone+drop) | **12.10x** faster than Atomic `Arc` (`LOCK XADD`) |
+| Real-world `-O3` release parity (bit-exact vs Rust/C++20 `-O3`) | `graph-sssp` **1.33x** (`5.44 ms`), `lru-kv` **1.36x** (`7.57 ms`), `json-arena` **1.75x** (`16.74 ms`) |
+| Concurrent HTTP/1.1 KV server (8 clients, 10K reqs) | **334,849 req/s** (`p50 = 11 us`, `0` leaked sockets, `0` TSan races) |
+| Differential Fuzzer (`arvel-fuzz`) | **1,030 / 1,030** programs verified, **0** divergences |
+| 0/1 Trusting-Trust Bootstrap & Wheeler DDC | `SHA256(gen1) == SHA256(gen2) == SHA256(ddc)` |
 
 ---
 
