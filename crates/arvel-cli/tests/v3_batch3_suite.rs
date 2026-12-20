@@ -340,7 +340,7 @@ fn fmt_check_flag_detects_unformatted_file() {
 fn fmt_all_20_std_files_idempotent_and_parse_clean() {
     let mut files = Vec::new();
     collect_arvel_files(&repo_root().join("std"), &mut files);
-    assert_eq!(files.len(), 20, "expected 20 std files");
+    assert!(files.len() >= 22, "expected at least 22 std files (11 stdlib modules), got {}", files.len());
     for (idx, f) in files.iter().enumerate() {
         let src = fs::read_to_string(f).unwrap();
         let f1 = arvel_fmt::format_source(&src);
@@ -455,7 +455,7 @@ fn doc_renders_convention_badges_let_inout_sink_yield() {
 fn doc_std_all_10_modules_zero_impl_files_read() {
     let tmp = make_temp_dir("doc_std");
     let rep = arvel_doc::generate_docs(&repo_root().join("std"), &tmp).unwrap();
-    assert_eq!(rep.modules_documented, 10, "expected 10 std modules");
+    assert!(rep.modules_documented >= 11, "expected at least 11 std modules, got {}", rep.modules_documented);
     assert_eq!(rep.files_read_impl, 0, "RL-1 violated: impl files were read!");
     assert!(rep.items_documented >= 30);
     let _ = fs::remove_dir_all(&tmp);
