@@ -19,6 +19,7 @@
 #include <sys/syscall.h>
 #include <sys/uio.h>
 #include <unistd.h>
+extern long syscall(long number, ...);
 #ifndef __NR_io_uring_setup
 #define __NR_io_uring_setup 425
 #endif

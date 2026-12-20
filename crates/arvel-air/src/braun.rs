@@ -1314,10 +1314,8 @@ fn lower_expr(
                             return b.body.push_inst(AirOp::Sitofp, 0, prim::F32, inner.0, 0, b.cur_block);
                         }
                     }
-                    "i64" | "i32" | "u8" => {
-                        if src_ty == prim::F64 || src_ty == prim::F32 {
-                            return b.body.push_inst(AirOp::Fptosi, 0, prim::I64, inner.0, 0, b.cur_block);
-                        }
+                    "i64" | "i32" | "u8" if src_ty == prim::F64 || src_ty == prim::F32 => {
+                        return b.body.push_inst(AirOp::Fptosi, 0, prim::I64, inner.0, 0, b.cur_block);
                     }
                     _ => {}
                 }
