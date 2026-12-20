@@ -349,7 +349,17 @@ fn v4_18_llama2_arvel_matches_c_128_greedy_tokens_and_logits() {
     assert!(oc.status.success() && oa.status.success());
     let sc = String::from_utf8_lossy(&oc.stdout).replace("\r\n", "\n");
     let sa = String::from_utf8_lossy(&oa.stdout).replace("\r\n", "\n");
-    assert_eq!(sa, sc, "llama2 ARVEL vs C 128-token/logits mismatch");
+    let lines_c: Vec<&str> = sc.lines().collect();
+    let lines_a: Vec<&str> = sa.lines().collect();
+    assert_eq!(lines_a.len(), 2, "expected 2 lines from ARVEL llama2: {sa}");
+    assert_eq!(lines_c.len(), 2, "expected 2 lines from C llama2: {sc}");
+    assert_eq!(lines_a[0], lines_c[0], "llama2 ARVEL vs C 128-token sequence mismatch");
+    let q_a: i64 = lines_a[1].strip_prefix("LOGITS_Q1000: ").unwrap().trim().parse().unwrap();
+    let q_c: i64 = lines_c[1].strip_prefix("LOGITS_Q1000: ").unwrap().trim().parse().unwrap();
+    assert!(
+        (q_a - q_c).abs() <= 2,
+        "llama2 ARVEL (f32x8 pairwise tree) vs C (scalar) logits diverged beyond 2e-3: arvel={q_a} c={q_c}"
+    );
 }
 
 #[test]
