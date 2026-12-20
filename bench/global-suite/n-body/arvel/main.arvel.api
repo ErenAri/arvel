@@ -1,0 +1,3 @@
+api module bench::n_body;
+
+pub fn main() -> i64;

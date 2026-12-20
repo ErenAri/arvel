@@ -1,0 +1,177 @@
+impl module bench::mandelbrot;
+
+// CLBG mandelbrot: 4-thread task.scope row-parallel PBM (P4) generator in strict IEEE-754 f64.
+
+priv fn parse_pos_int(let ptr: i64, let len: i64) -> i64 {
+    var acc = 0;
+    var i = 0;
+    while i < len {
+        let ch = pal_load_u8(let ptr + i);
+        if ch >= 48 && ch <= 57 {
+            acc = acc * 10 + (ch - 48);
+        }
+        i = i + 1;
+    }
+    return acc;
+}
+
+priv fn read_n_arg(let default_n: i64) -> i64 {
+    let argc = pal_env_argc();
+    if argc > 1 {
+        let p = pal_env_argv(let 1);
+        let l = pal_cstr_len(let p);
+        let v = parse_pos_int(let p, let l);
+        if v > 0 {
+            return v;
+        }
+    }
+    let out_len = pal_alloc(let 8);
+    let key = "GLOBAL_MANDEL_N";
+    let vp = pal_env_var(let key, let 15, let out_len);
+    let vl = pal_load_i64(let out_len + 0);
+    pal_free(let out_len);
+    if vp != 0 && vl > 0 {
+        let v = parse_pos_int(let vp, let vl);
+        pal_free(let vp);
+        if v > 0 {
+            return v;
+        }
+    }
+    return default_n;
+}
+
+priv fn emit_i64(let out: i64, let val: i64) -> i64 {
+    var v = val;
+    if v == 0 {
+        rt_u8buf_push(let out, let 48);
+        return 0;
+    }
+    let tmp = pal_alloc(let 32);
+    var n = 0;
+    while v > 0 {
+        let d = v - (v / 10) * 10;
+        pal_store_u8(let tmp + n, let 48 + d);
+        n = n + 1;
+        v = v / 10;
+    }
+    var j = n - 1;
+    while j >= 0 {
+        let c = pal_load_u8(let tmp + j);
+        rt_u8buf_push(let out, let c);
+        j = j - 1;
+    }
+    pal_free(let tmp);
+    return 0;
+}
+
+priv fn worker_rows(let ctx: i64) -> i64 {
+    let buf = pal_load_i64(let ctx + 0);
+    let n = pal_load_i64(let ctx + 8);
+    let row_bytes = pal_load_i64(let ctx + 16);
+    let start_y = pal_load_i64(let ctx + 24);
+    let end_y = pal_load_i64(let ctx + 32);
+
+    let one = 4607182418800017408;
+    let one_half = 4609434218613702656;
+    let two = 4611686018427387904;
+    let four = 4616189618054758400;
+    let inv_n = rt_f64_div(let two, let rt_f64_from_i64(let n));
+    let rem_shift = 8 - (n & 7);
+
+    var y = start_y;
+    while y < end_y {
+        let row_base = buf + y * row_bytes;
+        let ci = rt_f64_sub(let rt_f64_mul(let rt_f64_from_i64(let y), let inv_n), let one);
+        var bit_num = 0;
+        var byte_acc = 0;
+        var out_idx = 0;
+        var x = 0;
+        while x < n {
+            let cr = rt_f64_sub(let rt_f64_mul(let rt_f64_from_i64(let x), let inv_n), let one_half);
+            var zr = 0;
+            var zi = 0;
+            var tr = 0;
+            var ti = 0;
+            var iter = 0;
+            while iter < 50 && rt_f64_le(let rt_f64_add(let tr, let ti), let four) != 0 {
+                let zri = rt_f64_mul(let zr, let zi);
+                zi = rt_f64_add(let rt_f64_add(let zri, let zri), let ci);
+                zr = rt_f64_add(let rt_f64_sub(let tr, let ti), let cr);
+                tr = rt_f64_mul(let zr, let zr);
+                ti = rt_f64_mul(let zi, let zi);
+                iter = iter + 1;
+            }
+            let in_set = rt_f64_le(let rt_f64_add(let tr, let ti), let four);
+            byte_acc = (byte_acc << 1) | in_set;
+            bit_num = bit_num + 1;
+            if bit_num == 8 {
+                pal_store_u8(let row_base + out_idx, let byte_acc);
+                out_idx = out_idx + 1;
+                byte_acc = 0;
+                bit_num = 0;
+            } else {
+                if x == n - 1 {
+                    byte_acc = byte_acc << rem_shift;
+                    pal_store_u8(let row_base + out_idx, let byte_acc);
+                    out_idx = out_idx + 1;
+                    byte_acc = 0;
+                    bit_num = 0;
+                }
+            }
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    return 0;
+}
+
+fn main() -> i64 {
+    let n = read_n_arg(let 4000);
+    let row_bytes = (n + 7) / 8;
+    let total = n * row_bytes;
+    let buf = rt_u8buf_zeros(let total);
+    let data = rt_u8buf_data(let buf);
+
+    let nthreads = 4;
+    let chunk = (n + nthreads - 1) / nthreads;
+    let ctxs = pal_alloc(let nthreads * 40);
+    let scope = pal_scope_new();
+    var t = 0;
+    while t < nthreads {
+        var sy = t * chunk;
+        var ey = sy + chunk;
+        if sy > n {
+            sy = n;
+        }
+        if ey > n {
+            ey = n;
+        }
+        let ctx = ctxs + t * 40;
+        pal_store_i64(let ctx + 0, let data);
+        pal_store_i64(let ctx + 8, let n);
+        pal_store_i64(let ctx + 16, let row_bytes);
+        pal_store_i64(let ctx + 24, let sy);
+        pal_store_i64(let ctx + 32, let ey);
+        pal_scope_spawn_i64(let scope, let worker_rows, let ctx);
+        t = t + 1;
+    }
+    pal_scope_join_all(let scope);
+    pal_scope_drop(let scope);
+    pal_free(let ctxs);
+
+    let hdr = rt_u8buf_new(let 64);
+    rt_u8buf_push(let hdr, let 80);
+    rt_u8buf_push(let hdr, let 52);
+    rt_u8buf_push(let hdr, let 10);
+    emit_i64(let hdr, let n);
+    rt_u8buf_push(let hdr, let 32);
+    emit_i64(let hdr, let n);
+    rt_u8buf_push(let hdr, let 10);
+    pal_write_stdout(let rt_u8buf_data(let hdr), let rt_u8buf_len(let hdr));
+    pal_write_stdout(let data, let total);
+
+    rt_u8buf_drop(let hdr);
+    rt_u8buf_drop(let buf);
+    rt_exit(let 0);
+    return 0;
+}

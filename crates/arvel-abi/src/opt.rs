@@ -62,6 +62,8 @@ fn known_call_interval(callee: &str) -> Option<Interval> {
         "rt_buf_len"
         | "rt_u8buf_len"
         | "rt_f32buf_len"
+        | "rt_f64buf_len"
+        | "rt_i32buf_len"
         | "pal_cpu_count"
         | "pal_open_socket_count" => Some(Interval::range(0, 1i64 << 44)),
         _ => None,
@@ -330,6 +332,10 @@ fn unchecked_buf_callee(callee: &str) -> Option<(&'static str, &'static str)> {
         "rt_u8buf_set" => Some(("rt_u8buf_set_unchecked", "rt_u8buf_len")),
         "rt_f32buf_get_bits" => Some(("rt_f32buf_get_bits_unchecked", "rt_f32buf_len")),
         "rt_f32buf_set_bits" => Some(("rt_f32buf_set_bits_unchecked", "rt_f32buf_len")),
+        "rt_f64buf_get_bits" => Some(("rt_f64buf_get_bits_unchecked", "rt_f64buf_len")),
+        "rt_f64buf_set_bits" => Some(("rt_f64buf_set_bits_unchecked", "rt_f64buf_len")),
+        "rt_i32buf_get" => Some(("rt_i32buf_get_unchecked", "rt_i32buf_len")),
+        "rt_i32buf_set" => Some(("rt_i32buf_set_unchecked", "rt_i32buf_len")),
         "rt_buf_get" => Some(("rt_buf_get_unchecked", "rt_buf_len")),
         "rt_buf_set" => Some(("rt_buf_set_unchecked", "rt_buf_len")),
         _ => None,

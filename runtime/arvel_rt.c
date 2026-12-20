@@ -550,6 +550,89 @@ int64_t rt_f32_cos(int64_t a) { return f32_to_bits(cosf(bits_to_f32(a))); }
 int64_t rt_f32_pow(int64_t a, int64_t b) { return f32_to_bits(powf(bits_to_f32(a), bits_to_f32(b))); }
 int64_t rt_f32_to_i64_round(int64_t a) { return (int64_t)llroundf(bits_to_f32(a)); }
 
+/* ---- V6-GLOBAL-BENCH Dense f64 & i32 Buffers + f64 Formatting ---- */
+typedef struct ArvelF64Buf {
+    double* data;
+    size_t len;
+    size_t cap;
+} ArvelF64Buf;
+
+int64_t rt_f64buf_new(int64_t init_cap) {
+    ArvelF64Buf* b = (ArvelF64Buf*)malloc(sizeof(ArvelF64Buf));
+    if (!b) { fputs("ARVEL_TRAP:OOM\n", stderr); exit(105); }
+    size_t cap = (init_cap > 0) ? (size_t)init_cap : 64;
+    b->data = (double*)malloc(cap * sizeof(double));
+    if (!b->data) { fputs("ARVEL_TRAP:OOM\n", stderr); exit(105); }
+    b->len = 0;
+    b->cap = cap;
+    return (int64_t)(uintptr_t)b;
+}
+
+int64_t rt_f64buf_zeros(int64_t len) {
+    ArvelF64Buf* b = (ArvelF64Buf*)malloc(sizeof(ArvelF64Buf));
+    if (!b) { fputs("ARVEL_TRAP:OOM\n", stderr); exit(105); }
+    size_t n = (len > 0) ? (size_t)len : 1;
+    b->data = (double*)calloc(n, sizeof(double));
+    if (!b->data) { fputs("ARVEL_TRAP:OOM\n", stderr); exit(105); }
+    b->len = (len > 0) ? (size_t)len : 0;
+    b->cap = n;
+    return (int64_t)(uintptr_t)b;
+}
+
+int64_t rt_f64buf_drop(int64_t b_i64) {
+    ArvelF64Buf* b = (ArvelF64Buf*)(uintptr_t)b_i64;
+    if (b) { free(b->data); free(b); }
+    return 0;
+}
+
+typedef struct ArvelI32Buf {
+    int32_t* data;
+    size_t len;
+    size_t cap;
+} ArvelI32Buf;
+
+int64_t rt_i32buf_new(int64_t init_cap) {
+    ArvelI32Buf* b = (ArvelI32Buf*)malloc(sizeof(ArvelI32Buf));
+    if (!b) { fputs("ARVEL_TRAP:OOM\n", stderr); exit(105); }
+    size_t cap = (init_cap > 0) ? (size_t)init_cap : 64;
+    b->data = (int32_t*)malloc(cap * sizeof(int32_t));
+    if (!b->data) { fputs("ARVEL_TRAP:OOM\n", stderr); exit(105); }
+    b->len = 0;
+    b->cap = cap;
+    return (int64_t)(uintptr_t)b;
+}
+
+int64_t rt_i32buf_zeros(int64_t len) {
+    ArvelI32Buf* b = (ArvelI32Buf*)malloc(sizeof(ArvelI32Buf));
+    if (!b) { fputs("ARVEL_TRAP:OOM\n", stderr); exit(105); }
+    size_t n = (len > 0) ? (size_t)len : 1;
+    b->data = (int32_t*)calloc(n, sizeof(int32_t));
+    if (!b->data) { fputs("ARVEL_TRAP:OOM\n", stderr); exit(105); }
+    b->len = (len > 0) ? (size_t)len : 0;
+    b->cap = n;
+    return (int64_t)(uintptr_t)b;
+}
+
+int64_t rt_i32buf_drop(int64_t b_i64) {
+    ArvelI32Buf* b = (ArvelI32Buf*)(uintptr_t)b_i64;
+    if (b) { free(b->data); free(b); }
+    return 0;
+}
+
+int64_t rt_print_f64_fixed9(int64_t bits) {
+    double d;
+    memcpy(&d, &bits, sizeof(double));
+    printf("%.9f\n", d);
+    return 0;
+}
+
+int64_t rt_print_f64_fixed6(int64_t bits) {
+    double d;
+    memcpy(&d, &bits, sizeof(double));
+    printf("%.6f\n", d);
+    return 0;
+}
+
 /* V1 Runtime (Biased RC Shared[T]/Weak[T] + Colorless Structured Concurrency) */
 #include "arvel_v1.c"
 

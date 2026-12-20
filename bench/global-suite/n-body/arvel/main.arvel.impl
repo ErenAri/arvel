@@ -1,0 +1,239 @@
+impl module bench::n_body;
+
+// CLBG n-body: 5-body symplectic Jovian solar system integration in strict IEEE-754 f64.
+// Uses dense f64 buffer (`rt_f64buf_zeros`, SoA layout: x[5], y[5], z[5], vx[5], vy[5], vz[5], m[5]).
+
+priv fn parse_pos_int(let ptr: i64, let len: i64) -> i64 {
+    var acc = 0;
+    var i = 0;
+    while i < len {
+        let ch = pal_load_u8(let ptr + i);
+        if ch >= 48 && ch <= 57 {
+            acc = acc * 10 + (ch - 48);
+        }
+        i = i + 1;
+    }
+    return acc;
+}
+
+priv fn read_n_arg(let default_n: i64) -> i64 {
+    let argc = pal_env_argc();
+    if argc > 1 {
+        let p = pal_env_argv(let 1);
+        let l = pal_cstr_len(let p);
+        let v = parse_pos_int(let p, let l);
+        if v > 0 {
+            return v;
+        }
+    }
+    let out_len = pal_alloc(let 8);
+    let key = "GLOBAL_NBODY_N";
+    let vp = pal_env_var(let key, let 14, let out_len);
+    let vl = pal_load_i64(let out_len + 0);
+    pal_free(let out_len);
+    if vp != 0 && vl > 0 {
+        let v = parse_pos_int(let vp, let vl);
+        pal_free(let vp);
+        if v > 0 {
+            return v;
+        }
+    }
+    return default_n;
+}
+
+priv fn set_body(
+    let ptr: i64,
+    let idx: i64,
+    let x: i64,
+    let y: i64,
+    let z: i64,
+    let vx: i64,
+    let vy: i64,
+    let vz: i64,
+    let m: i64
+) -> i64 {
+    rt_f64_store(let ptr, let idx, let x);
+    rt_f64_store(let ptr, let 5 + idx, let y);
+    rt_f64_store(let ptr, let 10 + idx, let z);
+    rt_f64_store(let ptr, let 15 + idx, let vx);
+    rt_f64_store(let ptr, let 20 + idx, let vy);
+    rt_f64_store(let ptr, let 25 + idx, let vz);
+    rt_f64_store(let ptr, let 30 + idx, let m);
+    return 0;
+}
+
+priv fn offset_momentum(let ptr: i64, let solar_mass: i64) -> i64 {
+    var px = 0;
+    var py = 0;
+    var pz = 0;
+    var i = 0;
+    while i < 5 {
+        let m = rt_f64_load(let ptr, let 30 + i);
+        px = rt_f64_add(let px, let rt_f64_mul(let rt_f64_load(let ptr, let 15 + i), let m));
+        py = rt_f64_add(let py, let rt_f64_mul(let rt_f64_load(let ptr, let 20 + i), let m));
+        pz = rt_f64_add(let pz, let rt_f64_mul(let rt_f64_load(let ptr, let 25 + i), let m));
+        i = i + 1;
+    }
+    rt_f64_store(let ptr, let 15, let rt_f64_div(let rt_f64_neg(let px), let solar_mass));
+    rt_f64_store(let ptr, let 20, let rt_f64_div(let rt_f64_neg(let py), let solar_mass));
+    rt_f64_store(let ptr, let 25, let rt_f64_div(let rt_f64_neg(let pz), let solar_mass));
+    return 0;
+}
+
+priv fn energy(let ptr: i64) -> i64 {
+    let half = 4602678819172646912;
+    var e = 0;
+    var i = 0;
+    while i < 5 {
+        let xi = rt_f64_load(let ptr, let i);
+        let yi = rt_f64_load(let ptr, let 5 + i);
+        let zi = rt_f64_load(let ptr, let 10 + i);
+        let vxi = rt_f64_load(let ptr, let 15 + i);
+        let vyi = rt_f64_load(let ptr, let 20 + i);
+        let vzi = rt_f64_load(let ptr, let 25 + i);
+        let mi = rt_f64_load(let ptr, let 30 + i);
+        let v2 = rt_f64_add(
+            let rt_f64_add(let rt_f64_mul(let vxi, let vxi), let rt_f64_mul(let vyi, let vyi)),
+            let rt_f64_mul(let vzi, let vzi)
+        );
+        e = rt_f64_add(let e, let rt_f64_mul(let rt_f64_mul(let half, let mi), let v2));
+        var j = i + 1;
+        while j < 5 {
+            let dx = rt_f64_sub(let xi, let rt_f64_load(let ptr, let j));
+            let dy = rt_f64_sub(let yi, let rt_f64_load(let ptr, let 5 + j));
+            let dz = rt_f64_sub(let zi, let rt_f64_load(let ptr, let 10 + j));
+            let dsq = rt_f64_add(
+                let rt_f64_add(let rt_f64_mul(let dx, let dx), let rt_f64_mul(let dy, let dy)),
+                let rt_f64_mul(let dz, let dz)
+            );
+            let dist = rt_f64_sqrt(let dsq);
+            let mj = rt_f64_load(let ptr, let 30 + j);
+            e = rt_f64_sub(let e, let rt_f64_div(let rt_f64_mul(let mi, let mj), let dist));
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return e;
+}
+
+priv fn advance(let ptr: i64, let dt: i64) -> i64 {
+    var i = 0;
+    while i < 5 {
+        let xi = rt_f64_load(let ptr, let i);
+        let yi = rt_f64_load(let ptr, let 5 + i);
+        let zi = rt_f64_load(let ptr, let 10 + i);
+        var vxi = rt_f64_load(let ptr, let 15 + i);
+        var vyi = rt_f64_load(let ptr, let 20 + i);
+        var vzi = rt_f64_load(let ptr, let 25 + i);
+        let mi = rt_f64_load(let ptr, let 30 + i);
+        var j = i + 1;
+        while j < 5 {
+            let dx = rt_f64_sub(let xi, let rt_f64_load(let ptr, let j));
+            let dy = rt_f64_sub(let yi, let rt_f64_load(let ptr, let 5 + j));
+            let dz = rt_f64_sub(let zi, let rt_f64_load(let ptr, let 10 + j));
+            let dsq = rt_f64_add(
+                let rt_f64_add(let rt_f64_mul(let dx, let dx), let rt_f64_mul(let dy, let dy)),
+                let rt_f64_mul(let dz, let dz)
+            );
+            let dist = rt_f64_sqrt(let dsq);
+            let mag = rt_f64_div(let dt, let rt_f64_mul(let dsq, let dist));
+            let mj = rt_f64_load(let ptr, let 30 + j);
+            let mj_mag = rt_f64_mul(let mj, let mag);
+            let mi_mag = rt_f64_mul(let mi, let mag);
+            vxi = rt_f64_sub(let vxi, let rt_f64_mul(let dx, let mj_mag));
+            vyi = rt_f64_sub(let vyi, let rt_f64_mul(let dy, let mj_mag));
+            vzi = rt_f64_sub(let vzi, let rt_f64_mul(let dz, let mj_mag));
+            let vxj = rt_f64_add(let rt_f64_load(let ptr, let 15 + j), let rt_f64_mul(let dx, let mi_mag));
+            let vyj = rt_f64_add(let rt_f64_load(let ptr, let 20 + j), let rt_f64_mul(let dy, let mi_mag));
+            let vzj = rt_f64_add(let rt_f64_load(let ptr, let 25 + j), let rt_f64_mul(let dz, let mi_mag));
+            rt_f64_store(let ptr, let 15 + j, let vxj);
+            rt_f64_store(let ptr, let 20 + j, let vyj);
+            rt_f64_store(let ptr, let 25 + j, let vzj);
+            j = j + 1;
+        }
+        rt_f64_store(let ptr, let 15 + i, let vxi);
+        rt_f64_store(let ptr, let 20 + i, let vyi);
+        rt_f64_store(let ptr, let 25 + i, let vzi);
+        i = i + 1;
+    }
+    var k = 0;
+    while k < 5 {
+        let nx = rt_f64_add(let rt_f64_load(let ptr, let k), let rt_f64_mul(let dt, let rt_f64_load(let ptr, let 15 + k)));
+        let ny = rt_f64_add(let rt_f64_load(let ptr, let 5 + k), let rt_f64_mul(let dt, let rt_f64_load(let ptr, let 20 + k)));
+        let nz = rt_f64_add(let rt_f64_load(let ptr, let 10 + k), let rt_f64_mul(let dt, let rt_f64_load(let ptr, let 25 + k)));
+        rt_f64_store(let ptr, let k, let nx);
+        rt_f64_store(let ptr, let 5 + k, let ny);
+        rt_f64_store(let ptr, let 10 + k, let nz);
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn main() -> i64 {
+    let n = read_n_arg(let 20000000);
+    let buf = rt_f64buf_zeros(let 35);
+    let ptr = rt_f64buf_data(let buf);
+    let solar_mass = 4630752910647379422;
+    let dt = 4576918229304087675;
+
+    // Sun, Jupiter, Saturn, Uranus, Neptune (exact IEEE-754 f64 bit patterns)
+    set_body(let ptr, let 0, let 0, let 0, let 0, let 0, let 0, let 0, let solar_mass);
+    set_body(
+        let ptr,
+        let 1,
+        let 4617136985637443884,
+        let 0 - 4615467600764216452,
+        let 0 - 4631240860977730576,
+        let 4603636522180398268,
+        let 4613514450253485211,
+        let 0 - 4640446117579192555,
+        let 4585593052079010776
+    );
+    set_body(
+        let ptr,
+        let 2,
+        let 4620886515960171111,
+        let 4616330128746480048,
+        let 0 - 4622431185293064580,
+        let 0 - 4616141094713322430,
+        let 4610900871547424531,
+        let 4576004977915405236,
+        let 4577659745833829943
+    );
+    set_body(
+        let ptr,
+        let 3,
+        let 4623448502799161807,
+        let 0 - 4598675596822288770,
+        let 0 - 4626158513131520608,
+        let 4607555276345777135,
+        let 4605999890795117509,
+        let 0 - 4645973824767902084,
+        let 4565592097032511155
+    );
+    set_body(
+        let ptr,
+        let 4,
+        let 4624847617829197610,
+        let 0 - 4595383180696444384,
+        let 4595626498235032896,
+        let 4606994084859067466,
+        let 4603531791922690979,
+        let 0 - 4638202354754755082,
+        let 4566835785178257836
+    );
+
+    offset_momentum(let ptr, let solar_mass);
+    rt_print_f64_fixed9(let energy(let ptr));
+
+    var step = 0;
+    while step < n {
+        advance(let ptr, let dt);
+        step = step + 1;
+    }
+
+    rt_print_f64_fixed9(let energy(let ptr));
+    rt_f64buf_drop(let buf);
+    rt_exit(let 0);
+    return 0;
+}

@@ -1,0 +1,3 @@
+api module bench::brainfuck;
+
+pub fn main() -> i64;

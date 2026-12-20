@@ -1,0 +1,3 @@
+api module bench::fannkuch_redux;
+
+pub fn main() -> i64;

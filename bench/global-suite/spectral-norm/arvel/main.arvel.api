@@ -1,0 +1,3 @@
+api module bench::spectral_norm;
+
+pub fn main() -> i64;

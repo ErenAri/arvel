@@ -1,0 +1,182 @@
+impl module bench::fannkuch_redux;
+
+// CLBG fannkuch-redux using dense i32 buffers (`rt_i32buf_zeros`) + AIR range proofs.
+
+priv fn parse_pos_int(let ptr: i64, let len: i64) -> i64 {
+    var acc = 0;
+    var i = 0;
+    while i < len {
+        let ch = pal_load_u8(let ptr + i);
+        if ch >= 48 && ch <= 57 {
+            acc = acc * 10 + (ch - 48);
+        }
+        i = i + 1;
+    }
+    return acc;
+}
+
+priv fn read_n_arg(let default_n: i64) -> i64 {
+    let argc = pal_env_argc();
+    if argc > 1 {
+        let p = pal_env_argv(let 1);
+        let l = pal_cstr_len(let p);
+        let v = parse_pos_int(let p, let l);
+        if v > 0 {
+            return v;
+        }
+    }
+    let out_len = pal_alloc(let 8);
+    let key = "GLOBAL_FK_N";
+    let vp = pal_env_var(let key, let 11, let out_len);
+    let vl = pal_load_i64(let out_len + 0);
+    pal_free(let out_len);
+    if vp != 0 && vl > 0 {
+        let v = parse_pos_int(let vp, let vl);
+        pal_free(let vp);
+        if v > 0 {
+            return v;
+        }
+    }
+    return default_n;
+}
+
+priv fn emit_i64(let out: i64, let val: i64) -> i64 {
+    var v = val;
+    if v == 0 {
+        rt_u8buf_push(let out, let 48);
+        return 0;
+    }
+    if v < 0 {
+        rt_u8buf_push(let out, let 45);
+        v = 0 - v;
+    }
+    let tmp = pal_alloc(let 32);
+    var n = 0;
+    while v > 0 {
+        let d = v - (v / 10) * 10;
+        pal_store_u8(let tmp + n, let 48 + d);
+        n = n + 1;
+        v = v / 10;
+    }
+    var j = n - 1;
+    while j >= 0 {
+        let c = pal_load_u8(let tmp + j);
+        rt_u8buf_push(let out, let c);
+        j = j - 1;
+    }
+    pal_free(let tmp);
+    return 0;
+}
+
+priv fn emit_str(let out: i64, let s: i64, let n: i64) -> i64 {
+    var i = 0;
+    while i < n {
+        let c = pal_load_u8(let s + i);
+        rt_u8buf_push(let out, let c);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn main() -> i64 {
+    let n = read_n_arg(let 11);
+    let perm_buf = rt_i32buf_zeros(let 32);
+    let perm1_buf = rt_i32buf_zeros(let 32);
+    let count_buf = rt_i32buf_zeros(let 32);
+    let perm = rt_i32buf_data(let perm_buf);
+    let perm1 = rt_i32buf_data(let perm1_buf);
+    let count = rt_i32buf_data(let count_buf);
+
+    var init_i = 0;
+    while init_i < n {
+        rt_i32_store(let perm1, let init_i, let init_i);
+        init_i = init_i + 1;
+    }
+
+    var r = n;
+    var max_flips = 0;
+    var checksum = 0;
+    var perm_count = 0;
+    var done = 0;
+
+    while done == 0 {
+        while r != 1 {
+            rt_i32_store(let count, let r - 1, let r);
+            r = r - 1;
+        }
+        var ci = 0;
+        while ci < n {
+            let v = rt_i32_load(let perm1, let ci);
+            rt_i32_store(let perm, let ci, let v);
+            ci = ci + 1;
+        }
+
+        var flips = 0;
+        var k = rt_i32_load(let perm, let 0);
+        while k != 0 {
+            let k2 = (k + 1) >> 1;
+            var fi = 0;
+            while fi < k2 {
+                let a = rt_i32_load(let perm, let fi);
+                let b = rt_i32_load(let perm, let k - fi);
+                rt_i32_store(let perm, let fi, let b);
+                rt_i32_store(let perm, let k - fi, let a);
+                fi = fi + 1;
+            }
+            flips = flips + 1;
+            k = rt_i32_load(let perm, let 0);
+        }
+        if flips > max_flips {
+            max_flips = flips;
+        }
+        if (perm_count & 1) == 0 {
+            checksum = checksum + flips;
+        } else {
+            checksum = checksum - flips;
+        }
+
+        var found = 0;
+        while found == 0 {
+            if r == n {
+                done = 1;
+                found = 1;
+            } else {
+                let perm0 = rt_i32_load(let perm1, let 0);
+                var si = 0;
+                while si < r {
+                    let nv = rt_i32_load(let perm1, let si + 1);
+                    rt_i32_store(let perm1, let si, let nv);
+                    si = si + 1;
+                }
+                rt_i32_store(let perm1, let r, let perm0);
+                let cr = rt_i32_load(let count, let r) - 1;
+                rt_i32_store(let count, let r, let cr);
+                if cr > 0 {
+                    found = 1;
+                } else {
+                    r = r + 1;
+                }
+            }
+        }
+        perm_count = perm_count + 1;
+    }
+
+    let out = rt_u8buf_new(let 128);
+    emit_i64(let out, let checksum);
+    rt_u8buf_push(let out, let 10);
+    let p1 = "Pfannkuchen(";
+    emit_str(let out, let p1, let 12);
+    emit_i64(let out, let n);
+    let p2 = ") = ";
+    emit_str(let out, let p2, let 4);
+    emit_i64(let out, let max_flips);
+    rt_u8buf_push(let out, let 10);
+    pal_write_stdout(let rt_u8buf_data(let out), let rt_u8buf_len(let out));
+
+    rt_u8buf_drop(let out);
+    rt_i32buf_drop(let perm_buf);
+    rt_i32buf_drop(let perm1_buf);
+    rt_i32buf_drop(let count_buf);
+    rt_exit(let 0);
+    return 0;
+}

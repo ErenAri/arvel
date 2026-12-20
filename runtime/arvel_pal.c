@@ -23,6 +23,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <io.h>
+#include <fcntl.h>
 #pragma comment(lib, "ws2_32.lib")
 typedef SOCKET pal_sock_t;
 #define PAL_INVALID_SOCK INVALID_SOCKET
@@ -119,6 +120,9 @@ int64_t pal_store_i64(int64_t ptr, int64_t val) {
 
 int64_t pal_write_stdout(int64_t ptr, int64_t len) {
     if (ptr == 0 || len <= 0) return 0;
+#ifdef _WIN32
+    _setmode(_fileno(stdout), _O_BINARY);
+#endif
     size_t n = fwrite((const void*)(uintptr_t)ptr, 1, (size_t)len, stdout);
     fflush(stdout);
     return (int64_t)n;

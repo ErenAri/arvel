@@ -248,6 +248,23 @@ jobs:
           wait $SRV_PID
           grep -q "RESP2_DONE open_sockets=0" /tmp/resp2_tsan.out
           echo "V4_RESP2_TSAN_VERIFIED: OK"
+      - name: V6-GLOBAL-BENCH 5-Language Global Standardized Suite (5 CLBG + 2 Kostya) + Multi-Core TSan
+        run: |
+          ZIG_VER=0.14.1
+          export PATH="/tmp/zig-x86_64-linux-${ZIG_VER}:$PATH"
+          python3 bench/global-suite/run_global_bench.py --iters 3
+          # TSan 0-race verification on multi-core spectral-norm & mandelbrot (task.scope)
+          ARVEL_BUILD_DIR=/tmp/arvel_sn_tsan target/release/arvel build bench/global-suite/spectral-norm/arvel --release --out /tmp/arvel_sn_rel
+          clang-22 -x ir -O2 -fsanitize=thread -Wno-override-module -c /tmp/arvel_sn_tsan/arvel_build_rel_tier2/*.ll -o /tmp/sn_main_tsan.o
+          clang-22 -fsanitize=thread /tmp/sn_main_tsan.o /tmp/arvel_rt_tsan.o -pthread -lm -o /tmp/sn_arvel_tsan
+          GLOBAL_SN_N=400 /tmp/sn_arvel_tsan | tee /tmp/sn_tsan.out
+          grep -q "1.274224" /tmp/sn_tsan.out
+          ARVEL_BUILD_DIR=/tmp/arvel_mb_tsan target/release/arvel build bench/global-suite/mandelbrot/arvel --release --out /tmp/arvel_mb_rel
+          clang-22 -x ir -O2 -fsanitize=thread -Wno-override-module -c /tmp/arvel_mb_tsan/arvel_build_rel_tier2/*.ll -o /tmp/mb_main_tsan.o
+          clang-22 -fsanitize=thread /tmp/mb_main_tsan.o /tmp/arvel_rt_tsan.o -pthread -lm -o /tmp/mb_arvel_tsan
+          GLOBAL_MANDEL_N=400 /tmp/mb_arvel_tsan > /tmp/mb_tsan.pbm
+          test -s /tmp/mb_tsan.pbm
+          echo "V6_GLOBAL_TSAN_VERIFIED: OK"
       - name: V3-BATCH-3 Self-Contained Release Bundle + Smoke Test
         run: |
           cargo build --release --bin arvel-lsp

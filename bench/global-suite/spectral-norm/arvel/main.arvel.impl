@@ -1,0 +1,160 @@
+impl module bench::spectral_norm;
+
+// CLBG spectral-norm: 4-thread task.scope parallel matvec in strict IEEE-754 f64.
+
+priv fn parse_pos_int(let ptr: i64, let len: i64) -> i64 {
+    var acc = 0;
+    var i = 0;
+    while i < len {
+        let ch = pal_load_u8(let ptr + i);
+        if ch >= 48 && ch <= 57 {
+            acc = acc * 10 + (ch - 48);
+        }
+        i = i + 1;
+    }
+    return acc;
+}
+
+priv fn read_n_arg(let default_n: i64) -> i64 {
+    let argc = pal_env_argc();
+    if argc > 1 {
+        let p = pal_env_argv(let 1);
+        let l = pal_cstr_len(let p);
+        let v = parse_pos_int(let p, let l);
+        if v > 0 {
+            return v;
+        }
+    }
+    let out_len = pal_alloc(let 8);
+    let key = "GLOBAL_SN_N";
+    let vp = pal_env_var(let key, let 11, let out_len);
+    let vl = pal_load_i64(let out_len + 0);
+    pal_free(let out_len);
+    if vp != 0 && vl > 0 {
+        let v = parse_pos_int(let vp, let vl);
+        pal_free(let vp);
+        if v > 0 {
+            return v;
+        }
+    }
+    return default_n;
+}
+
+priv fn worker_av(let ctx: i64) -> i64 {
+    let u_ptr = pal_load_i64(let ctx + 0);
+    let v_ptr = pal_load_i64(let ctx + 8);
+    let n = pal_load_i64(let ctx + 16);
+    let start = pal_load_i64(let ctx + 24);
+    let end = pal_load_i64(let ctx + 32);
+    let transpose = pal_load_i64(let ctx + 40);
+    let one = 4607182418800017408;
+
+    var i = start;
+    if transpose == 0 {
+        while i < end {
+            var sum = 0;
+            var j = 0;
+            while j < n {
+                let ij = i + j;
+                let denom_i = ((ij * (ij + 1)) / 2) + i + 1;
+                let a = rt_f64_div(let one, let rt_f64_from_i64(let denom_i));
+                let uj = rt_f64_load(let u_ptr, let j);
+                sum = rt_f64_add(let sum, let rt_f64_mul(let a, let uj));
+                j = j + 1;
+            }
+            rt_f64_store(let v_ptr, let i, let sum);
+            i = i + 1;
+        }
+    } else {
+        while i < end {
+            var sum = 0;
+            var j = 0;
+            while j < n {
+                let ij = j + i;
+                let denom_i = ((ij * (ij + 1)) / 2) + j + 1;
+                let a = rt_f64_div(let one, let rt_f64_from_i64(let denom_i));
+                let uj = rt_f64_load(let u_ptr, let j);
+                sum = rt_f64_add(let sum, let rt_f64_mul(let a, let uj));
+                j = j + 1;
+            }
+            rt_f64_store(let v_ptr, let i, let sum);
+            i = i + 1;
+        }
+    }
+    return 0;
+}
+
+priv fn run_parallel(let u_ptr: i64, let v_ptr: i64, let n: i64, let transpose: i64, let ctxs: i64) -> i64 {
+    let nthreads = 4;
+    let chunk = (n + nthreads - 1) / nthreads;
+    let scope = pal_scope_new();
+    var t = 0;
+    while t < nthreads {
+        var s = t * chunk;
+        var e = s + chunk;
+        if s > n {
+            s = n;
+        }
+        if e > n {
+            e = n;
+        }
+        let ctx = ctxs + t * 48;
+        pal_store_i64(let ctx + 0, let u_ptr);
+        pal_store_i64(let ctx + 8, let v_ptr);
+        pal_store_i64(let ctx + 16, let n);
+        pal_store_i64(let ctx + 24, let s);
+        pal_store_i64(let ctx + 32, let e);
+        pal_store_i64(let ctx + 40, let transpose);
+        pal_scope_spawn_i64(let scope, let worker_av, let ctx);
+        t = t + 1;
+    }
+    pal_scope_join_all(let scope);
+    pal_scope_drop(let scope);
+    return 0;
+}
+
+fn main() -> i64 {
+    let n = read_n_arg(let 3500);
+    let u = rt_f64buf_zeros(let n);
+    let v = rt_f64buf_zeros(let n);
+    let tmp = rt_f64buf_zeros(let n);
+    let u_ptr = rt_f64buf_data(let u);
+    let v_ptr = rt_f64buf_data(let v);
+    let tmp_ptr = rt_f64buf_data(let tmp);
+    let one = 4607182418800017408;
+
+    var i = 0;
+    while i < n {
+        rt_f64_store(let u_ptr, let i, let one);
+        i = i + 1;
+    }
+
+    let ctxs = pal_alloc(let 4 * 48);
+    var iter = 0;
+    while iter < 10 {
+        run_parallel(let u_ptr, let tmp_ptr, let n, let 0, let ctxs);
+        run_parallel(let tmp_ptr, let v_ptr, let n, let 1, let ctxs);
+        run_parallel(let v_ptr, let tmp_ptr, let n, let 0, let ctxs);
+        run_parallel(let tmp_ptr, let u_ptr, let n, let 1, let ctxs);
+        iter = iter + 1;
+    }
+    pal_free(let ctxs);
+
+    var vbv = 0;
+    var vv = 0;
+    var k = 0;
+    while k < n {
+        let uk = rt_f64_load(let u_ptr, let k);
+        let vk = rt_f64_load(let v_ptr, let k);
+        vbv = rt_f64_add(let vbv, let rt_f64_mul(let uk, let vk));
+        vv = rt_f64_add(let vv, let rt_f64_mul(let vk, let vk));
+        k = k + 1;
+    }
+    rt_print_f64_fixed9(let rt_f64_sqrt(let rt_f64_div(let vbv, let vv)));
+
+    rt_f64buf_drop(let u);
+    rt_f64buf_drop(let v);
+    rt_f64buf_drop(let tmp);
+    rt_exit(let 0);
+    return 0;
+}

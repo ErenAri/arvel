@@ -1,0 +1,173 @@
+impl module bench::binary_trees;
+
+// CLBG binary-trees using ARVEL's native generational Arena[TreeNode] (O(1) bulk drop, zero GC, zero unsafe).
+
+priv fn parse_pos_int(let ptr: i64, let len: i64) -> i64 {
+    var acc = 0;
+    var i = 0;
+    while i < len {
+        let ch = pal_load_u8(let ptr + i);
+        if ch >= 48 && ch <= 57 {
+            acc = acc * 10 + (ch - 48);
+        }
+        i = i + 1;
+    }
+    return acc;
+}
+
+priv fn read_n_arg(let default_n: i64) -> i64 {
+    let argc = pal_env_argc();
+    if argc > 1 {
+        let p = pal_env_argv(let 1);
+        let l = pal_cstr_len(let p);
+        let v = parse_pos_int(let p, let l);
+        if v > 0 {
+            return v;
+        }
+    }
+    let out_len = pal_alloc(let 8);
+    let key = "GLOBAL_BT_N";
+    let vp = pal_env_var(let key, let 11, let out_len);
+    let vl = pal_load_i64(let out_len + 0);
+    pal_free(let out_len);
+    if vp != 0 && vl > 0 {
+        let v = parse_pos_int(let vp, let vl);
+        pal_free(let vp);
+        if v > 0 {
+            return v;
+        }
+    }
+    return default_n;
+}
+
+priv fn emit_i64(let out: i64, let val: i64) -> i64 {
+    var v = val;
+    if v == 0 {
+        rt_u8buf_push(let out, let 48);
+        return 0;
+    }
+    if v < 0 {
+        rt_u8buf_push(let out, let 45);
+        v = 0 - v;
+    }
+    let tmp = pal_alloc(let 32);
+    var n = 0;
+    while v > 0 {
+        let d = v - (v / 10) * 10;
+        pal_store_u8(let tmp + n, let 48 + d);
+        n = n + 1;
+        v = v / 10;
+    }
+    var j = n - 1;
+    while j >= 0 {
+        let c = pal_load_u8(let tmp + j);
+        rt_u8buf_push(let out, let c);
+        j = j - 1;
+    }
+    pal_free(let tmp);
+    return 0;
+}
+
+priv fn emit_str(let out: i64, let s: i64, let n: i64) -> i64 {
+    var i = 0;
+    while i < n {
+        let c = pal_load_u8(let s + i);
+        rt_u8buf_push(let out, let c);
+        i = i + 1;
+    }
+    return 0;
+}
+
+priv fn make_tree(let arena: i64, let depth: i64) -> i64 {
+    if depth > 0 {
+        let l = make_tree(let arena, let depth - 1);
+        let r = make_tree(let arena, let depth - 1);
+        return rt_arena_insert_ptr(let arena, let TreeNode.{ left: l, right: r });
+    }
+    return rt_arena_insert_ptr(let arena, let TreeNode.{ left: 0, right: 0 });
+}
+
+priv fn check_tree(let arena: i64, let h: i64) -> i64 {
+    let node: TreeNode = rt_arena_get_ptr(let arena, let h);
+    if node.left == 0 {
+        return 1;
+    }
+    return 1 + check_tree(let arena, let node.left) + check_tree(let arena, let node.right);
+}
+
+priv fn shl1(let shift: i64) -> i64 {
+    var r = 1;
+    var i = 0;
+    while i < shift {
+        r = r + r;
+        i = i + 1;
+    }
+    return r;
+}
+
+fn main() -> i64 {
+    let n = read_n_arg(let 19);
+    let min_depth = 4;
+    var max_depth = n;
+    if min_depth + 2 > max_depth {
+        max_depth = min_depth + 2;
+    }
+    let stretch_depth = max_depth + 1;
+    let out = rt_u8buf_new(let 4096);
+
+    let stretch_cap = shl1(let stretch_depth + 1);
+    let stretch_arena = rt_arena_new(let 16, let stretch_cap, let 1);
+    let stretch_root = make_tree(let stretch_arena, let stretch_depth);
+    let stretch_chk = check_tree(let stretch_arena, let stretch_root);
+    rt_arena_drop(let stretch_arena);
+
+    let s1 = "stretch tree of depth ";
+    emit_str(let out, let s1, let 22);
+    emit_i64(let out, let stretch_depth);
+    let s_chk = "\t check: ";
+    emit_str(let out, let s_chk, let 9);
+    emit_i64(let out, let stretch_chk);
+    rt_u8buf_push(let out, let 10);
+
+    let long_cap = shl1(let max_depth + 1);
+    let long_arena = rt_arena_new(let 16, let long_cap, let 2);
+    let long_root = make_tree(let long_arena, let max_depth);
+
+    var depth = min_depth;
+    let s_trees = "\t trees of depth ";
+    while depth <= max_depth {
+        let iterations = shl1(let max_depth - depth + min_depth);
+        let cap = shl1(let depth + 1);
+        var check = 0;
+        var i = 0;
+        while i < iterations {
+            let a = rt_arena_new(let 16, let cap, let 3);
+            let t = make_tree(let a, let depth);
+            check = check + check_tree(let a, let t);
+            rt_arena_drop(let a);
+            i = i + 1;
+        }
+        emit_i64(let out, let iterations);
+        emit_str(let out, let s_trees, let 17);
+        emit_i64(let out, let depth);
+        emit_str(let out, let s_chk, let 9);
+        emit_i64(let out, let check);
+        rt_u8buf_push(let out, let 10);
+        depth = depth + 2;
+    }
+
+    let long_chk = check_tree(let long_arena, let long_root);
+    rt_arena_drop(let long_arena);
+
+    let s_long = "long lived tree of depth ";
+    emit_str(let out, let s_long, let 25);
+    emit_i64(let out, let max_depth);
+    emit_str(let out, let s_chk, let 9);
+    emit_i64(let out, let long_chk);
+    rt_u8buf_push(let out, let 10);
+
+    pal_write_stdout(let rt_u8buf_data(let out), let rt_u8buf_len(let out));
+    rt_u8buf_drop(let out);
+    rt_exit(let 0);
+    return 0;
+}

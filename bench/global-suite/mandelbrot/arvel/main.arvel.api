@@ -1,0 +1,3 @@
+api module bench::mandelbrot;
+
+pub fn main() -> i64;

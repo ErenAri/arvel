@@ -1,0 +1,117 @@
+impl module bench::matmul;
+
+// Kostya matmul: dense N x N f64 transposed-B matrix multiplication using deterministic std::simd f64x4_dot.
+
+priv fn parse_pos_int(let ptr: i64, let len: i64) -> i64 {
+    var acc = 0;
+    var i = 0;
+    while i < len {
+        let ch = pal_load_u8(let ptr + i);
+        if ch >= 48 && ch <= 57 {
+            acc = acc * 10 + (ch - 48);
+        }
+        i = i + 1;
+    }
+    return acc;
+}
+
+priv fn read_n_arg(let default_n: i64) -> i64 {
+    let argc = pal_env_argc();
+    if argc > 1 {
+        let p = pal_env_argv(let 1);
+        let l = pal_cstr_len(let p);
+        let v = parse_pos_int(let p, let l);
+        if v > 0 {
+            return v;
+        }
+    }
+    let out_len = pal_alloc(let 8);
+    let key = "GLOBAL_MATMUL_N";
+    let vp = pal_env_var(let key, let 15, let out_len);
+    let vl = pal_load_i64(let out_len + 0);
+    pal_free(let out_len);
+    if vp != 0 && vl > 0 {
+        let v = parse_pos_int(let vp, let vl);
+        pal_free(let vp);
+        if v > 0 {
+            return v;
+        }
+    }
+    return default_n;
+}
+
+priv fn fill_matgen(let ptr: i64, let n: i64) -> i64 {
+    let one = 4607182418800017408;
+    let nf = rt_f64_from_i64(let n);
+    let tmp = rt_f64_div(let rt_f64_div(let one, let nf), let nf);
+    var i = 0;
+    while i < n {
+        let row = i * n;
+        var j = 0;
+        while j < n {
+            let d1 = rt_f64_from_i64(let i - j);
+            let d2 = rt_f64_from_i64(let i + j);
+            let v = rt_f64_mul(let rt_f64_mul(let tmp, let d1), let d2);
+            rt_f64_store(let ptr, let row + j, let v);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn main() -> i64 {
+    let raw_n = read_n_arg(let 1000);
+    let n = (raw_n / 2) * 2;
+    let nn = n * n;
+
+    let a_buf = rt_f64buf_zeros(let nn);
+    let b_buf = rt_f64buf_zeros(let nn);
+    let bt_buf = rt_f64buf_zeros(let nn);
+    let c_buf = rt_f64buf_zeros(let nn);
+
+    let a = rt_f64buf_data(let a_buf);
+    let b = rt_f64buf_data(let b_buf);
+    let bt = rt_f64buf_data(let bt_buf);
+    let c = rt_f64buf_data(let c_buf);
+
+    fill_matgen(let a, let n);
+    fill_matgen(let b, let n);
+
+    var ti = 0;
+    while ti < n {
+        let row = ti * n;
+        var tj = 0;
+        while tj < n {
+            let v = rt_f64_load(let b, let row + tj);
+            rt_f64_store(let bt, let tj * n + ti, let v);
+            tj = tj + 1;
+        }
+        ti = ti + 1;
+    }
+
+    var i = 0;
+    while i < n {
+        let a_row_ptr = a + (i * n) * 8;
+        let c_row = i * n;
+        var j = 0;
+        while j < n {
+            let bt_row_ptr = bt + (j * n) * 8;
+            let dot = simd_f64x4_dot(let a_row_ptr, let bt_row_ptr, let n);
+            rt_f64_store(let c, let c_row + j, let dot);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+
+    let half = n / 2;
+    let center = rt_f64_load(let c, let half * n + half);
+    rt_print_f64_fixed6(let center);
+
+    rt_f64buf_drop(let c_buf);
+    rt_f64buf_drop(let bt_buf);
+    rt_f64buf_drop(let b_buf);
+    rt_f64buf_drop(let a_buf);
+    rt_exit(let 0);
+    return 0;
+}

@@ -1,0 +1,8 @@
+api module bench::binary_trees;
+
+pub struct TreeNode {
+    pub left: i64,
+    pub right: i64,
+}
+
+pub fn main() -> i64;
