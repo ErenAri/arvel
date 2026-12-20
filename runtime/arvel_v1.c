@@ -124,17 +124,22 @@ void arvel_shared_drop(ArvelSharedBox* box) {
                 free(box);
                 return;
             }
-            /* Cross-thread / weak slow path: publish TOMBSTONE and re-check shared_rc */
+            /* Cross-thread / weak slow path: pin box with a temporary weak ref before
+             * publishing TOMBSTONE so box cannot be freed until this drop finishes and
+             * synchronizes-with the final weak_rc decrement (acq_rel) before free(box). */
+            atomic_fetch_add_explicit(&ABOX(box)->weak_rc, 1, memory_order_relaxed);
             atomic_store_explicit(&ABOX(box)->owner_tid, ARVEL_TID_TOMBSTONE, memory_order_release);
             atomic_thread_fence(memory_order_seq_cst);
-            /* RMW (not a plain load) so this re-check joins shared_rc's release sequence:
-             * a remote thread whose later fetch_sub observes it synchronizes-with the owner,
-             * ordering this access before any remote destroy/free (TSan-clean handoff). */
             if (atomic_fetch_add_explicit(&ABOX(box)->shared_rc, 0, memory_order_acq_rel) == 0) {
                 shared_destroy_value_and_release_implicit_weak(box);
             }
+            arvel_weak_drop(box);
         }
     } else {
+        /* Pin box with a temporary weak ref before decrementing shared_rc so owner
+         * cannot free(box) while we check owner_tid / dropped, and arvel_weak_drop
+         * establishes happens-before with the final free(box). */
+        atomic_fetch_add_explicit(&ABOX(box)->weak_rc, 1, memory_order_relaxed);
         uint32_t prev = atomic_fetch_sub_explicit(&ABOX(box)->shared_rc, 1, memory_order_acq_rel);
         if (prev == 1) {
             atomic_thread_fence(memory_order_seq_cst);
@@ -142,6 +147,7 @@ void arvel_shared_drop(ArvelSharedBox* box) {
                 shared_destroy_value_and_release_implicit_weak(box);
             }
         }
+        arvel_weak_drop(box);
     }
 }
 
