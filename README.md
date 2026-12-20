@@ -69,7 +69,23 @@ Measured head-to-head against **C/C++23 (`clang-22 -O3`)**, **Rust (`rustc 1.100
 | **`redis-resp2`** (16 clients, single / pipe) | **160K / 1.92M req/s** (`p99 207 us`) | 174K / 2.04M | 176K / 1.98M | 181K / 1.96M | 166K / 1.87M | `102,400/102,400` verified; TSan 0 races; `open_sockets=0` |
 | **Single-File Build (`redis-resp2`)** | **Dev `135` / Rel `234 ms` (#1 Rel)** | `1,360` / `1,559 ms` | `133` / `314 ms` | `1,799` / `1,021 ms` | `2,750` / `1,594 ms` | Cached `libarvel_rt` (`1.97x` Linux / `2.57x–5.77x` Win) |
 
-Full verbatim reports: [V5-PERF-BREAKTHROUGH](docs/reports/V5_PERF_BREAKTHROUGH_REPORT.md) | [V4-OSS-BENCH-2](docs/reports/V4_OSS_BENCH_2_REPORT.md) | [V4-OSS-BENCH-1](docs/reports/V4_OSS_BENCH_1_REPORT.md)
+Full verbatim reports: [V6-GLOBAL-BENCH](docs/reports/V6_GLOBAL_BENCH_REPORT.md) | [V5-PERF-BREAKTHROUGH](docs/reports/V5_PERF_BREAKTHROUGH_REPORT.md) | [V4-OSS-BENCH-2](docs/reports/V4_OSS_BENCH_2_REPORT.md) | [V4-OSS-BENCH-1](docs/reports/V4_OSS_BENCH_1_REPORT.md)
+
+---
+
+## Global Standardized Benchmarks (`V6` — CLBG / `hanabi1224` & Kostya, Linux AMD EPYC CI)
+
+Measured head-to-head against unmodified standard-library **C (`clang-22 -O3`)**, **Rust (`1.100.1`)**, **Zig (`0.14.1`)**, and **Go (`1.26.11`)** on CI Run [`50664180245`](https://github.com/ErenAri/arvel/actions/runs/50664180245) (median of 3 runs, 100% exact output/SHA-256 verification, 0 TSan races):
+
+| Global Benchmark | ARVEL | C (`clang-22`) | Rust | Zig | Go | Verification |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **`binary-trees`** (`N=19`) | **715.5 ms (#1)** | 1,827.0 ms | 2,171.6 ms | 731.6 ms | 2,961.0 ms | Native `Arena[TreeNode]`; exact CLBG stdout SHA-256 |
+| **`n-body`** (`N=20M`, base) | **765.8 ms** (`0.96x` C) | 794.8 ms | 676.7 ms | 621.8 ms | 1,357.9 ms | Exact 9-decimal initial & final energy match |
+| **`spectral-norm`** (`N=3500`, 4T, v3) | **300.6 ms** (`1.15x` C) | 260.3 ms | 260.8 ms | 260.3 ms | 259.0 ms | `1.274224153` exact; `task.scope` TSan 0 races |
+| **`mandelbrot`** (`N=4000`, 4T, v3) | **341.6 ms** (`1.04x` Rust) | 312.1 ms | 329.5 ms | 331.8 ms | 313.1 ms | 2 MB binary PBM bit-exact SHA-256; TSan 0 races |
+| **`fannkuch-redux`** (`N=11`) | **2,299.3 ms** (`1.03x` C) | 2,231.4 ms | 2,102.5 ms | 2,313.6 ms | 2,142.7 ms | Exact `556355` / `Pfannkuchen(11) = 51`; `INV-10` safe |
+| **`brainfuck`** (Kostya `bench.b`) | **1,354.0 ms (#1)** | 1,774.4 ms | 1,609.3 ms | 1,399.2 ms | 1,356.9 ms | 100% bit-exact stdout SHA-256 across all 5 |
+| **`matmul`** (`N=1000`, `x86-64-v3`) | **289.4 ms (#1)** | 547.9 ms | 547.0 ms | 545.9 ms | 526.8 ms | Deterministic `std::simd::f64x4_dot`; exact `-95.583583` |
 
 ---
 
@@ -77,8 +93,8 @@ Full verbatim reports: [V5-PERF-BREAKTHROUGH](docs/reports/V5_PERF_BREAKTHROUGH_
 
 | Benchmark / Gate | Verified Measurement |
 | :--- | :--- |
-| Test Suite (`0` clippy warnings) | **601** workspace tests (Windows & Linux) + **46** Stage 3 bootstrap tests = **647 total** |
-| Warm `arvel daemon` 1-line `.arvel.impl` edit (100K LOC) | **0.301 ms** best / **0.307 ms** median (`bodies_rechecked=1`, 0 API/Layout/Type/Value invalidations) |
+| Test Suite (`0` clippy warnings) | **629** workspace tests (Windows & Linux) + **46** Stage 3 bootstrap tests = **675 total** |
+| Warm `arvel daemon` 1-line `.arvel.impl` edit (100K LOC) | **0.277 ms** best / **0.287 ms** median (`bodies_rechecked=1`, 0 API/Layout/Type/Value invalidations) |
 | `TPDE-LLVM` Tier-1 pure codegen (100K LOC, 20/20 CGUs) | **14.98x** faster than LLVM `-O0` (`71.77 ms` vs `1,074.97 ms`) |
 | `Shared[T]` BRC fast path (50M clone+drop) | **3.80x–12.10x** faster than Atomic `Arc` (`LOCK XADD`) |
 | Real-world `-O3` release parity (bit-exact vs Rust/C++20 `-O3`) | `json-arena` **1.26x** Rust / **1.16x** C++, `graph-sssp` **1.32x**, `lru-kv` **1.43x** |
