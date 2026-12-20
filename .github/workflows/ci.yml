@@ -271,8 +271,10 @@ jobs:
           ARVEL_BUILD_DIR=/tmp/arvel_v7_soa_tsan target/release/arvel build examples/arvel-soa-tsan --release --out /tmp/arvel_soa_rel
           /tmp/arvel_soa_rel | tee /tmp/v7_soa_rel.out
           grep -q "1834953.000000" /tmp/v7_soa_rel.out
-          clang-22 -x ir -O2 -fsanitize=thread -Wno-override-module -c /tmp/arvel_v7_soa_tsan/arvel_build_rel_tier2/*.ll -o /tmp/v7_soa_main_tsan.o
-          clang-22 -fsanitize=thread /tmp/v7_soa_main_tsan.o /tmp/arvel_rt_tsan.o -pthread -lm -o /tmp/v7_soa_tsan_bin
+          for f in /tmp/arvel_v7_soa_tsan/arvel_build_rel_tier2/*.ll; do
+            clang-22 -x ir -O2 -fsanitize=thread -Wno-override-module -c "$f" -o "${f}.tsan.o"
+          done
+          clang-22 -fsanitize=thread /tmp/arvel_v7_soa_tsan/arvel_build_rel_tier2/*.tsan.o /tmp/arvel_rt_tsan.o -pthread -lm -o /tmp/v7_soa_tsan_bin
           /tmp/v7_soa_tsan_bin | tee /tmp/v7_soa_tsan.out
           grep -q "1834953.000000" /tmp/v7_soa_tsan.out
           echo "V7_SOA_FREEZE_TSAN_VERIFIED: OK"
@@ -287,8 +289,10 @@ jobs:
           else
             echo "V7_URING_PROBE_FAILED" && exit 1
           fi
-          clang-22 -x ir -O2 -fsanitize=thread -Wno-override-module -c /tmp/arvel_v7_uring_tsan/arvel_build_rel_tier2/*.ll -o /tmp/v7_uring_main_tsan.o
-          clang-22 -fsanitize=thread /tmp/v7_uring_main_tsan.o /tmp/arvel_rt_tsan.o -pthread -lm -o /tmp/v7_uring_tsan_bin
+          for f in /tmp/arvel_v7_uring_tsan/arvel_build_rel_tier2/*.ll; do
+            clang-22 -x ir -O2 -fsanitize=thread -Wno-override-module -c "$f" -o "${f}.tsan.o"
+          done
+          clang-22 -fsanitize=thread /tmp/arvel_v7_uring_tsan/arvel_build_rel_tier2/*.tsan.o /tmp/arvel_rt_tsan.o -pthread -lm -o /tmp/v7_uring_tsan_bin
           /tmp/v7_uring_tsan_bin | tee /tmp/v7_uring_tsan.out
           grep -qE "0x00000000000003e[89]" /tmp/v7_uring_tsan.out
           echo "V7_URING_TSAN_VERIFIED: OK"
