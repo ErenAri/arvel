@@ -9,3 +9,5 @@ pub fn fs_write_all(let path: String, let data: String) -> Result[i64, i64];
 pub fn fs_read_to_string(let path: String) -> Result[i64, i64];
 pub fn fs_exists(let path: String) -> i64;
 pub fn fs_remove_file(let path: String) -> Result[i64, i64];
+pub fn fs_mmap_readonly(let path: String, let out_len_box: i64) -> Result[i64, i64];
+pub fn fs_munmap(let ptr: i64, let len: i64) -> Result[i64, i64];

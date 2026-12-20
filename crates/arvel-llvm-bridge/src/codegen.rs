@@ -32,6 +32,8 @@ pub struct CodegenConfig {
     pub split_dwarf: bool,
     pub emit_debug_lines: bool,
     pub debug_source_file: Option<String>,
+    /// Optional target CPU / microarchitecture (`baseline`, `x86-64-v3`, `native`).
+    pub target_cpu: Option<String>,
 }
 
 impl CodegenConfig {
@@ -42,6 +44,7 @@ impl CodegenConfig {
             split_dwarf: cfg!(target_os = "linux"),
             emit_debug_lines: true,
             debug_source_file: None,
+            target_cpu: None,
         }
     }
 
@@ -52,6 +55,7 @@ impl CodegenConfig {
             split_dwarf: cfg!(target_os = "linux"),
             emit_debug_lines: true,
             debug_source_file: Some(source_file.into()),
+            target_cpu: None,
         }
     }
 
@@ -62,6 +66,7 @@ impl CodegenConfig {
             split_dwarf: false,
             emit_debug_lines: false,
             debug_source_file: None,
+            target_cpu: None,
         }
     }
 }
@@ -101,11 +106,21 @@ fn fnv1a_update(mut h: u64, bytes: &[u8]) -> u64 {
 
 /// Compute a deterministic content hash key for `runtime/*.c` + `runtime/*.h` + clang version + tier.
 pub fn runtime_cache_key(runtime_c_path: &Path, tier: CodegenTier) -> Result<String, String> {
+    runtime_cache_key_for_cpu(runtime_c_path, tier, None)
+}
+
+/// Compute a deterministic content hash key including target CPU (`baseline`, `x86-64-v3`, `native`).
+pub fn runtime_cache_key_for_cpu(
+    runtime_c_path: &Path,
+    tier: CodegenTier,
+    target_cpu: Option<&str>,
+) -> Result<String, String> {
     let clang = detect_clang().ok_or_else(|| "clang not found on host".to_owned())?;
     let opt = match tier {
         CodegenTier::Tier1Dev => "O0",
         CodegenTier::Tier2Release => "O3",
     };
+    let cpu_tag = target_cpu.unwrap_or("baseline");
     let ver_line = Command::new(&clang)
         .arg("--version")
         .output()
@@ -116,7 +131,7 @@ pub fn runtime_cache_key(runtime_c_path: &Path, tier: CodegenTier) -> Result<Str
 
     let mut h1: u64 = 0xcbf29ce484222325;
     let mut h2: u64 = 0x84222325cbf29ce4;
-    for meta in [std::env::consts::OS, std::env::consts::ARCH, opt, &ver_line] {
+    for meta in [std::env::consts::OS, std::env::consts::ARCH, opt, cpu_tag, &ver_line] {
         h1 = fnv1a_update(h1, meta.as_bytes());
         h2 = fnv1a_update(h2, meta.as_bytes());
         h1 = fnv1a_update(h1, b"\0");
@@ -150,11 +165,22 @@ pub fn runtime_cache_key(runtime_c_path: &Path, tier: CodegenTier) -> Result<Str
         h1 = fnv1a_update(h1, &bytes);
         h2 = fnv1a_update(h2, &bytes);
     }
-    Ok(format!("{opt}_{h1:016x}{h2:016x}"))
+    let clean_cpu = cpu_tag.replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+    Ok(format!("{opt}_{clean_cpu}_{h1:016x}{h2:016x}"))
 }
 
 /// Compile `runtime/arvel_rt.c` into a content-addressed cached native object file (`libarvel_rt_<key>.o`/`.obj`).
 pub fn compile_runtime_obj(runtime_c_path: &Path, out_obj: &Path, tier: CodegenTier) -> Result<PathBuf, String> {
+    compile_runtime_obj_for_cpu(runtime_c_path, out_obj, tier, None)
+}
+
+/// Compile `runtime/arvel_rt.c` with explicit optional `--target-cpu` ISA isolation.
+pub fn compile_runtime_obj_for_cpu(
+    runtime_c_path: &Path,
+    out_obj: &Path,
+    tier: CodegenTier,
+    target_cpu: Option<&str>,
+) -> Result<PathBuf, String> {
     let clang = detect_clang().ok_or_else(|| "clang not found on host".to_owned())?;
     if let Some(parent) = out_obj.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("mkdir failed: {e}"))?;
@@ -163,13 +189,14 @@ pub fn compile_runtime_obj(runtime_c_path: &Path, out_obj: &Path, tier: CodegenT
         CodegenTier::Tier1Dev => "-O0",
         CodegenTier::Tier2Release => "-O3",
     };
+    let march_flag = target_cpu.filter(|c| !c.is_empty() && *c != "baseline").map(|c| format!("-march={c}"));
 
     let disable_cache = std::env::var_os("ARVEL_RT_NO_CACHE")
         .map(|v| v == "1" || v == "true")
         .unwrap_or(false);
 
     if !disable_cache
-        && let Ok(key) = runtime_cache_key(runtime_c_path, tier)
+        && let Ok(key) = runtime_cache_key_for_cpu(runtime_c_path, tier, target_cpu)
     {
         let cache_dir = match std::env::var_os("ARVEL_RT_CACHE_DIR") {
             Some(d) if !d.is_empty() => PathBuf::from(d),
@@ -189,8 +216,13 @@ pub fn compile_runtime_obj(runtime_c_path: &Path, out_obj: &Path, tier: CodegenT
                 "libarvel_rt_{key}.tmp.{}.{ext}",
                 std::process::id()
             ));
-            let out = Command::new(&clang)
-                .args(["-std=c11", opt, "-c"])
+            let mut cmd = Command::new(&clang);
+            cmd.args(["-std=c11", opt]);
+            if let Some(ref mf) = march_flag {
+                cmd.arg(mf);
+            }
+            let out = cmd
+                .arg("-c")
                 .arg(runtime_c_path)
                 .arg("-o")
                 .arg(&tmp_obj)
@@ -218,8 +250,13 @@ pub fn compile_runtime_obj(runtime_c_path: &Path, out_obj: &Path, tier: CodegenT
         }
     }
 
-    let out = Command::new(&clang)
-        .args(["-std=c11", opt, "-c"])
+    let mut cmd = Command::new(&clang);
+    cmd.args(["-std=c11", opt]);
+    if let Some(ref mf) = march_flag {
+        cmd.arg(mf);
+    }
+    let out = cmd
+        .arg("-c")
         .arg(runtime_c_path)
         .arg("-o")
         .arg(out_obj)
@@ -277,6 +314,12 @@ pub fn compile_canon_module_to_obj(
     }
     // Strict IEEE-754: disable implicit FMA contraction
     cmd.arg("-ffp-contract=off");
+    if let Some(ref cpu) = cfg.target_cpu
+        && !cpu.is_empty()
+        && cpu != "baseline"
+    {
+        cmd.arg(format!("-march={cpu}"));
+    }
     cmd.arg("-Wno-override-module");
     cmd.arg(&ll_path);
     cmd.arg("-o");

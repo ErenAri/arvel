@@ -250,6 +250,49 @@ def main() -> None:
             f"rss_kb={rss} text_bytes={b['text_bytes']}"
         )
 
+    # 3b. Equal-ISA x86-64-v3 (AVX2+FMA) 5-language llama2.c comparison (V5 Pillar 2 fairness)
+    print("=== V5_OSS_BENCH [llama2.c x86-64-v3] ===")
+    for lang in langs_l2:
+        out_v3 = work_dir / f"llama2_{lang}_v3{EXE}"
+        env_b = dict(os.environ, ARVEL_BUILD_DIR=str(work_dir / f"ab_llama2_v3_{lang}"))
+        if lang == "arvel":
+            rel_ms = compile_timed(
+                [arvel, "build", str(SUITE / "llama2" / "arvel"), "--release", "--target-cpu=x86-64-v3", "--out", str(out_v3)],
+                env_b,
+            )
+        elif lang == "c":
+            libs = [] if IS_WIN else ["-lm", "-pthread"]
+            rel_ms = compile_timed(
+                [detect_cc(False), "-std=c11", "-ffp-contract=off", "-O3", "-march=x86-64-v3", str(SUITE / "llama2" / "c" / "main.c"), "-o", str(out_v3), *libs]
+            )
+        elif lang == "rust":
+            rel_ms = compile_timed(
+                ["rustc", "--edition", "2021", "-C", "opt-level=3", "-C", "target-cpu=x86-64-v3", str(SUITE / "llama2" / "rust" / "main.rs"), "-o", str(out_v3)]
+            )
+        elif lang == "zig":
+            rel_ms = compile_timed(
+                ["zig", "build-exe", str(SUITE / "llama2" / "zig" / "main.zig"), "-lc", "-OReleaseFast", "-mcpu=x86_64_v3", f"-femit-bin={out_v3}"]
+            )
+        elif lang == "go":
+            env_go = dict(os.environ, GOAMD64="v3")
+            rel_ms = compile_timed(
+                ["go", "build", "-ldflags=-s -w", "-o", str(out_v3), str(SUITE / "llama2" / "go" / "main.go")],
+                env_go,
+            )
+        else:
+            continue
+        env_r = dict(os.environ, OSS_LLAMA2_FILE=str(llama_file))
+        ms, out, rss = run_timed([str(out_v3)], env_r, args.iters)
+        lines = out.decode("utf-8").strip().splitlines()
+        toks_line = lines[0]
+        logits_line = lines[1] if len(lines) > 1 else ""
+        assert toks_line == ref_toks, f"llama2 x86-64-v3 token mismatch for {lang}!"
+        tok_s = 128.0 / (ms / 1000.0)
+        print(
+            f"OSS_LLAMA2_V3 [{lang:5s}]: ms={ms:.2f} tok_s={tok_s:.2f} {logits_line} tok_match=1 "
+            f"rel_ms={rel_ms:.1f} rss_kb={rss} text_bytes={text_section_bytes(out_v3)}"
+        )
+
     # 4. Workload 3: lz4-block
     langs_lz4 = ["c", "rust"] + (["zig"] if has_zig else []) + (["go"] if has_go else []) + ["arvel"]
     b_lz4 = build_all(arvel, "lz4", langs_lz4, work_dir, cpp_mode=False)

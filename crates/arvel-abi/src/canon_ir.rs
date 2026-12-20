@@ -77,6 +77,10 @@ pub enum ArithMode {
     Wrap,
     /// Explicit saturating arithmetic (clamps to MIN/MAX).
     Sat,
+    /// Compiler-proven non-overflowing unsigned+signed arithmetic (`add/sub/mul nsw nuw`, Pillar 1).
+    ProvenNoOverflow,
+    /// Compiler-proven non-overflowing signed arithmetic (`add/sub/mul nsw`, Pillar 1).
+    ProvenNoSignedOverflow,
     /// Forbidden untagged sentinel — always rejected by `verify_canon_module`!
     UntaggedForbidden,
 }
@@ -797,11 +801,13 @@ pub fn lower_air_to_canon(air: &AirBody, params: Vec<(String, CanonTy)>, ret_ty:
         let _ = inserted;
     }
 
-    CanonFn {
+    let mut cf = CanonFn {
         name: air.name.clone(),
         params,
         ret_ty,
         blocks,
         is_exported: true,
-    }
+    };
+    crate::opt::optimize_canon_fn(&mut cf);
+    cf
 }

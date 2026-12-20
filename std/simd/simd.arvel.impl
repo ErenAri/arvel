@@ -1,0 +1,41 @@
+impl module std::simd;
+
+fn f32x8_load(let src: i64, let off: i64, let dst_v: i64) -> i64 {
+    return simd_f32x8_load(let src, let off, let dst_v);
+}
+
+fn f32x8_store(let dst: i64, let off: i64, let src_v: i64) -> i64 {
+    return simd_f32x8_store(let dst, let off, let src_v);
+}
+
+fn f32x8_splat(let bits: i64, let dst_v: i64) -> i64 {
+    return simd_f32x8_splat(let bits, let dst_v);
+}
+
+fn f32x8_add(let a: i64, let b: i64, let dst: i64) -> i64 {
+    return simd_f32x8_add(let a, let b, let dst);
+}
+
+fn f32x8_mul(let a: i64, let b: i64, let dst: i64) -> i64 {
+    return simd_f32x8_mul(let a, let b, let dst);
+}
+
+fn f32x8_fma(let a: i64, let b: i64, let c: i64, let dst: i64) -> i64 {
+    return simd_f32x8_fma(let a, let b, let c, let dst);
+}
+
+fn f32x8_reduce_add(let a: i64) -> i64 {
+    return simd_f32x8_reduce_add(let a);
+}
+
+fn f32x8_dot(let a_ptr: i64, let b_ptr: i64, let n: i64) -> i64 {
+    return simd_f32x8_dot(let a_ptr, let b_ptr, let n);
+}
+
+fn f32x8_sum_sq(let x_ptr: i64, let n: i64) -> i64 {
+    return simd_f32x8_sum_sq(let x_ptr, let n);
+}
+
+fn u8x16_eq_mask(let ptr: i64, let byte_val: i64) -> i64 {
+    return simd_u8x16_eq_mask(let ptr, let byte_val);
+}

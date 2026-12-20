@@ -107,7 +107,9 @@ pub fn emit_llvm_ir_with_debug(
     writeln!(ir, "declare i64 @pal_fs_read_file(i64, i64, i64)").unwrap();
     writeln!(ir, "declare i64 @pal_fs_write_file(i64, i64, i64, i64)").unwrap();
     writeln!(ir, "declare i64 @pal_fs_exists(i64, i64)").unwrap();
-    writeln!(ir, "declare i64 @pal_fs_remove(i64, i64)").unwrap();
+    writeln!(ir, "declare i64 @pal_fs_remove(i64, i64)
+declare i64 @pal_mmap_readonly(i64, i64, i64)
+declare i64 @pal_munmap(i64, i64)").unwrap();
     writeln!(ir, "declare i64 @pal_env_argc()").unwrap();
     writeln!(ir, "declare i64 @pal_env_argv(i64)").unwrap();
     writeln!(ir, "declare i64 @pal_env_var(i64, i64, i64)").unwrap();
@@ -889,6 +891,59 @@ ok:
   store i32 %v, ptr %ep, align 4, !tbaa !17
   ret i64 0
 }
+; Compiler-only preheader-guarded unchecked dense buffer accessors (Pillar 1B ODeSSy loop versioning)
+define internal i64 @rt_buf_get_unchecked(i64 %b, i64 %idx) alwaysinline {
+entry:
+  %p = inttoptr i64 %b to ptr
+  %d = load ptr, ptr %p, align 8, !tbaa !14
+  %ep = getelementptr inbounds i64, ptr %d, i64 %idx
+  %v = load i64, ptr %ep, align 8, !tbaa !17
+  ret i64 %v
+}
+define internal i64 @rt_buf_set_unchecked(i64 %b, i64 %idx, i64 %val) alwaysinline {
+entry:
+  %p = inttoptr i64 %b to ptr
+  %d = load ptr, ptr %p, align 8, !tbaa !14
+  %ep = getelementptr inbounds i64, ptr %d, i64 %idx
+  store i64 %val, ptr %ep, align 8, !tbaa !17
+  ret i64 0
+}
+define internal i64 @rt_u8buf_get_unchecked(i64 %b, i64 %idx) alwaysinline {
+entry:
+  %p = inttoptr i64 %b to ptr
+  %d = load ptr, ptr %p, align 8, !tbaa !14
+  %ep = getelementptr inbounds i8, ptr %d, i64 %idx
+  %v = load i8, ptr %ep, align 1, !tbaa !17
+  %r = zext i8 %v to i64
+  ret i64 %r
+}
+define internal i64 @rt_u8buf_set_unchecked(i64 %b, i64 %idx, i64 %val) alwaysinline {
+entry:
+  %p = inttoptr i64 %b to ptr
+  %d = load ptr, ptr %p, align 8, !tbaa !14
+  %ep = getelementptr inbounds i8, ptr %d, i64 %idx
+  %v = trunc i64 %val to i8
+  store i8 %v, ptr %ep, align 1, !tbaa !17
+  ret i64 0
+}
+define internal i64 @rt_f32buf_get_bits_unchecked(i64 %b, i64 %idx) alwaysinline {
+entry:
+  %p = inttoptr i64 %b to ptr
+  %d = load ptr, ptr %p, align 8, !tbaa !14
+  %ep = getelementptr inbounds float, ptr %d, i64 %idx
+  %v = load i32, ptr %ep, align 4, !tbaa !17
+  %r = zext i32 %v to i64
+  ret i64 %r
+}
+define internal i64 @rt_f32buf_set_bits_unchecked(i64 %b, i64 %idx, i64 %bits) alwaysinline {
+entry:
+  %p = inttoptr i64 %b to ptr
+  %d = load ptr, ptr %p, align 8, !tbaa !14
+  %ep = getelementptr inbounds float, ptr %d, i64 %idx
+  %v = trunc i64 %bits to i32
+  store i32 %v, ptr %ep, align 4, !tbaa !17
+  ret i64 0
+}
 
 ; Strict IEEE-754 f32 arithmetic & explicit @llvm.fma.f32 / @llvm.sqrt.f32 (INV-10)
 define internal i64 @rt_f32_add(i64 %a, i64 %b) alwaysinline {
@@ -987,6 +1042,199 @@ entry:
   %f = sitofp i64 %x to float
   %u = bitcast float %f to i32
   %r = zext i32 %u to i64
+  ret i64 %r
+}
+
+; ---- Pillar 2 (V5): Portable Deterministic SIMD (`f32x8`, `u8x16`) ----
+declare <8 x float> @llvm.fma.v8f32(<8 x float>, <8 x float>, <8 x float>)
+declare i64 @llvm.cttz.i64(i64, i1)
+
+define internal i64 @simd_f32x8_load(i64 %src, i64 %off, i64 %dst_v) alwaysinline {
+entry:
+  %sp = inttoptr i64 %src to ptr
+  %ep = getelementptr inbounds float, ptr %sp, i64 %off
+  %v = load <8 x float>, ptr %ep, align 4, !tbaa !17
+  %dp = inttoptr i64 %dst_v to ptr
+  store <8 x float> %v, ptr %dp, align 4, !tbaa !17
+  ret i64 0
+}
+define internal i64 @simd_f32x8_store(i64 %dst, i64 %off, i64 %src_v) alwaysinline {
+entry:
+  %sp = inttoptr i64 %src_v to ptr
+  %v = load <8 x float>, ptr %sp, align 4, !tbaa !17
+  %dp = inttoptr i64 %dst to ptr
+  %ep = getelementptr inbounds float, ptr %dp, i64 %off
+  store <8 x float> %v, ptr %ep, align 4, !tbaa !17
+  ret i64 0
+}
+define internal i64 @simd_f32x8_splat(i64 %bits, i64 %dst_v) alwaysinline {
+entry:
+  %u = trunc i64 %bits to i32
+  %f = bitcast i32 %u to float
+  %v0 = insertelement <8 x float> zeroinitializer, float %f, i32 0
+  %v = shufflevector <8 x float> %v0, <8 x float> zeroinitializer, <8 x i32> zeroinitializer
+  %dp = inttoptr i64 %dst_v to ptr
+  store <8 x float> %v, ptr %dp, align 4, !tbaa !17
+  ret i64 0
+}
+define internal i64 @simd_f32x8_add(i64 %a, i64 %b, i64 %dst) alwaysinline {
+entry:
+  %ap = inttoptr i64 %a to ptr
+  %bp = inttoptr i64 %b to ptr
+  %dp = inttoptr i64 %dst to ptr
+  %va = load <8 x float>, ptr %ap, align 4, !tbaa !17
+  %vb = load <8 x float>, ptr %bp, align 4, !tbaa !17
+  %vr = fadd <8 x float> %va, %vb
+  store <8 x float> %vr, ptr %dp, align 4, !tbaa !17
+  ret i64 0
+}
+define internal i64 @simd_f32x8_mul(i64 %a, i64 %b, i64 %dst) alwaysinline {
+entry:
+  %ap = inttoptr i64 %a to ptr
+  %bp = inttoptr i64 %b to ptr
+  %dp = inttoptr i64 %dst to ptr
+  %va = load <8 x float>, ptr %ap, align 4, !tbaa !17
+  %vb = load <8 x float>, ptr %bp, align 4, !tbaa !17
+  %vr = fmul <8 x float> %va, %vb
+  store <8 x float> %vr, ptr %dp, align 4, !tbaa !17
+  ret i64 0
+}
+define internal i64 @simd_f32x8_fma(i64 %a, i64 %b, i64 %c, i64 %dst) alwaysinline {
+entry:
+  %ap = inttoptr i64 %a to ptr
+  %bp = inttoptr i64 %b to ptr
+  %cp = inttoptr i64 %c to ptr
+  %dp = inttoptr i64 %dst to ptr
+  %va = load <8 x float>, ptr %ap, align 4, !tbaa !17
+  %vb = load <8 x float>, ptr %bp, align 4, !tbaa !17
+  %vc = load <8 x float>, ptr %cp, align 4, !tbaa !17
+  %vr = call <8 x float> @llvm.fma.v8f32(<8 x float> %va, <8 x float> %vb, <8 x float> %vc)
+  store <8 x float> %vr, ptr %dp, align 4, !tbaa !17
+  ret i64 0
+}
+define internal float @__arvel_f32x8_tree_sum(<8 x float> %v) alwaysinline {
+entry:
+  %lo4 = shufflevector <8 x float> %v, <8 x float> zeroinitializer, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %hi4 = shufflevector <8 x float> %v, <8 x float> zeroinitializer, <4 x i32> <i32 4, i32 5, i32 6, i32 7>
+  %s4 = fadd <4 x float> %lo4, %hi4
+  %lo2 = shufflevector <4 x float> %s4, <4 x float> zeroinitializer, <2 x i32> <i32 0, i32 1>
+  %hi2 = shufflevector <4 x float> %s4, <4 x float> zeroinitializer, <2 x i32> <i32 2, i32 3>
+  %s2 = fadd <2 x float> %lo2, %hi2
+  %e0 = extractelement <2 x float> %s2, i32 0
+  %e1 = extractelement <2 x float> %s2, i32 1
+  %s1 = fadd float %e0, %e1
+  ret float %s1
+}
+define internal i64 @simd_f32x8_reduce_add(i64 %a) alwaysinline {
+entry:
+  %ap = inttoptr i64 %a to ptr
+  %va = load <8 x float>, ptr %ap, align 4, !tbaa !17
+  %s = call float @__arvel_f32x8_tree_sum(<8 x float> %va)
+  %u = bitcast float %s to i32
+  %r = zext i32 %u to i64
+  ret i64 %r
+}
+define internal i64 @simd_f32x8_dot(i64 %a_ptr, i64 %b_ptr, i64 %n) alwaysinline {
+entry:
+  %ap = inttoptr i64 %a_ptr to ptr
+  %bp = inttoptr i64 %b_ptr to ptr
+  %n16 = and i64 %n, -16
+  %n8 = and i64 %n, -8
+  br label %loop16
+loop16:
+  %i16 = phi i64 [ 0, %entry ], [ %i16_next, %body16 ]
+  %acc0 = phi <8 x float> [ zeroinitializer, %entry ], [ %acc0_next, %body16 ]
+  %acc1 = phi <8 x float> [ zeroinitializer, %entry ], [ %acc1_next, %body16 ]
+  %c16 = icmp slt i64 %i16, %n16
+  br i1 %c16, label %body16, label %after16
+body16:
+  %pa0 = getelementptr inbounds float, ptr %ap, i64 %i16
+  %pb0 = getelementptr inbounds float, ptr %bp, i64 %i16
+  %va0 = load <8 x float>, ptr %pa0, align 4, !tbaa !17
+  %vb0 = load <8 x float>, ptr %pb0, align 4, !tbaa !17
+  %acc0_next = call <8 x float> @llvm.fma.v8f32(<8 x float> %va0, <8 x float> %vb0, <8 x float> %acc0)
+  %i16_8 = add nuw nsw i64 %i16, 8
+  %pa1 = getelementptr inbounds float, ptr %ap, i64 %i16_8
+  %pb1 = getelementptr inbounds float, ptr %bp, i64 %i16_8
+  %va1 = load <8 x float>, ptr %pa1, align 4, !tbaa !17
+  %vb1 = load <8 x float>, ptr %pb1, align 4, !tbaa !17
+  %acc1_next = call <8 x float> @llvm.fma.v8f32(<8 x float> %va1, <8 x float> %vb1, <8 x float> %acc1)
+  %i16_next = add nuw nsw i64 %i16, 16
+  br label %loop16
+after16:
+  %acc_m = fadd <8 x float> %acc0, %acc1
+  %c8 = icmp slt i64 %i16, %n8
+  br i1 %c8, label %body8, label %reduce
+body8:
+  %pa2 = getelementptr inbounds float, ptr %ap, i64 %i16
+  %pb2 = getelementptr inbounds float, ptr %bp, i64 %i16
+  %va2 = load <8 x float>, ptr %pa2, align 4, !tbaa !17
+  %vb2 = load <8 x float>, ptr %pb2, align 4, !tbaa !17
+  %acc8 = call <8 x float> @llvm.fma.v8f32(<8 x float> %va2, <8 x float> %vb2, <8 x float> %acc_m)
+  %i8_end = add nuw nsw i64 %i16, 8
+  br label %reduce
+reduce:
+  %acc_fin = phi <8 x float> [ %acc_m, %after16 ], [ %acc8, %body8 ]
+  %i_tail0 = phi i64 [ %i16, %after16 ], [ %i8_end, %body8 ]
+  %sum0 = call float @__arvel_f32x8_tree_sum(<8 x float> %acc_fin)
+  br label %tail
+tail:
+  %it = phi i64 [ %i_tail0, %reduce ], [ %it_next, %tail_body ]
+  %st = phi float [ %sum0, %reduce ], [ %st_next, %tail_body ]
+  %ct = icmp slt i64 %it, %n
+  br i1 %ct, label %tail_body, label %done
+tail_body:
+  %pat = getelementptr inbounds float, ptr %ap, i64 %it
+  %pbt = getelementptr inbounds float, ptr %bp, i64 %it
+  %fat = load float, ptr %pat, align 4, !tbaa !17
+  %fbt = load float, ptr %pbt, align 4, !tbaa !17
+  %st_next = call float @llvm.fma.f32(float %fat, float %fbt, float %st)
+  %it_next = add nuw nsw i64 %it, 1
+  br label %tail
+done:
+  %u = bitcast float %st to i32
+  %r = zext i32 %u to i64
+  ret i64 %r
+}
+define internal i64 @simd_f32x8_sum_sq(i64 %x_ptr, i64 %n) alwaysinline {
+entry:
+  %r = call i64 @simd_f32x8_dot(i64 %x_ptr, i64 %x_ptr, i64 %n)
+  ret i64 %r
+}
+define internal i64 @simd_u8x16_eq_mask(i64 %ptr, i64 %byte_val) alwaysinline {
+entry:
+  %p = inttoptr i64 %ptr to ptr
+  %v = load <16 x i8>, ptr %p, align 1, !tbaa !17
+  %b = trunc i64 %byte_val to i8
+  %s0 = insertelement <16 x i8> zeroinitializer, i8 %b, i32 0
+  %splat = shufflevector <16 x i8> %s0, <16 x i8> zeroinitializer, <16 x i32> zeroinitializer
+  %cmp = icmp eq <16 x i8> %v, %splat
+  %mask16 = bitcast <16 x i1> %cmp to i16
+  %r = zext i16 %mask16 to i64
+  ret i64 %r
+}
+
+; ---- Pillar 3 (V5): 64-bit SWAR Scanning (`rt_ctz64`, `rt_load_u64_le`, `rt_swar_has_byte_u64`) ----
+define internal i64 @rt_ctz64(i64 %x) alwaysinline {
+entry:
+  %r = call i64 @llvm.cttz.i64(i64 %x, i1 false)
+  ret i64 %r
+}
+define internal i64 @rt_load_u64_le(i64 %addr) alwaysinline {
+entry:
+  %p = inttoptr i64 %addr to ptr
+  %v = load i64, ptr %p, align 1, !tbaa !17
+  ret i64 %v
+}
+define internal i64 @rt_swar_has_byte_u64(i64 %word, i64 %byte_val) alwaysinline {
+entry:
+  %b = and i64 %byte_val, 255
+  %rep = mul i64 %b, 72340172838076673
+  %x = xor i64 %word, %rep
+  %m = sub i64 %x, 72340172838076673
+  %nx = xor i64 %x, -1
+  %a1 = and i64 %m, %nx
+  %r = and i64 %a1, -9187201950435737472
   ret i64 %r
 }
 
@@ -1504,6 +1752,14 @@ fn emit_checked_int_op<F: FnMut() -> u32>(
         ArithMode::Wrap => {
             // Explicitly ZERO `nsw`/`nuw`!
             writeln!(ir, "  %v{v} = {plain_op} i64 %v{lhs}, %v{rhs}").unwrap();
+        }
+        ArithMode::ProvenNoOverflow => {
+            // Statically proven non-overflowing signed & unsigned (Pillar 1A range proof)
+            writeln!(ir, "  %v{v} = {plain_op} nsw nuw i64 %v{lhs}, %v{rhs}").unwrap();
+        }
+        ArithMode::ProvenNoSignedOverflow => {
+            // Statically proven non-overflowing signed (Pillar 1A range proof)
+            writeln!(ir, "  %v{v} = {plain_op} nsw i64 %v{lhs}, %v{rhs}").unwrap();
         }
         ArithMode::Sat => {
             if ovf_intr == "sadd" || ovf_intr == "ssub" {

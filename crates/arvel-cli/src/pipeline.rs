@@ -5,7 +5,7 @@ use arvel_air::{LowerTypeEnv, lower_fn_body_to_air_with_env};
 use arvel_base::{FileId, NodeId};
 use arvel_link::{LinkProfile, LinkRequest, host_linker, measure_text_section_bytes};
 use arvel_llvm_bridge::{
-    CodegenConfig, CodegenTier, compile_canon_module_to_obj, compile_runtime_obj,
+    CodegenConfig, CodegenTier, compile_canon_module_to_obj, compile_runtime_obj_for_cpu,
 };
 use arvel_query::Durability;
 use arvel_sema::{SourceInput, Workspace};
@@ -24,6 +24,7 @@ pub struct BuildOptions {
     pub inc_stats: bool,
     pub bench_edit: bool,
     pub out_exe: Option<PathBuf>,
+    pub target_cpu: Option<String>,
 }
 
 pub struct BuildSummary {
@@ -157,6 +158,7 @@ fn lower_package_to_canon(
             || callee.starts_with("arvel_")
             || callee.starts_with("rt_")
             || callee.starts_with("pal_")
+            || callee.starts_with("simd_")
         {
             continue;
         }
@@ -311,7 +313,7 @@ pub fn run_build_pipeline(
     let rt_c = find_runtime_c().ok_or_else(|| "could not locate runtime/arvel_rt.c".to_owned())?;
     let rt_ext = if cfg!(target_os = "windows") { "obj" } else { "o" };
     let rt_obj = build_dir.join(format!("arvel_rt.{rt_ext}"));
-    compile_runtime_obj(&rt_c, &rt_obj, opts.tier)?;
+    compile_runtime_obj_for_cpu(&rt_c, &rt_obj, opts.tier, opts.target_cpu.as_deref())?;
 
     let mut cg_cfg = if opts.debug_info {
         // INV-11: `-g` routes through parallel LLVM `-O0` FastISel + DWARF5 / Split-DWARF
@@ -321,7 +323,7 @@ pub fn run_build_pipeline(
     } else {
         CodegenConfig::dev()
     };
-    let _ = &mut cg_cfg;
+    cg_cfg.target_cpu = opts.target_cpu.clone();
 
     for fname in type_env.sret_fns.keys() {
         if let Some(arity) = all_fn_arities.get_mut(fname) {

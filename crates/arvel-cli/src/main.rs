@@ -239,6 +239,7 @@ fn run_cli() -> ExitCode {
 
     let mut target: Option<PathBuf> = None;
     let mut out_exe: Option<PathBuf> = None;
+    let mut target_cpu: Option<String> = None;
     let mut timings = false;
     let mut inc_stats = false;
     let mut bench_edit = false;
@@ -270,6 +271,15 @@ fn run_cli() -> ExitCode {
             "--color=auto" => color_mode = arvel_diag::ColorMode::Auto,
             "--tier1" => tier_override = Some(CodegenTier::Tier1Dev),
             "--tier2" => tier_override = Some(CodegenTier::Tier2Release),
+            "--target-cpu" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    target_cpu = Some(v.clone());
+                }
+            }
+            s if s.starts_with("--target-cpu=") => {
+                target_cpu = Some(s.trim_start_matches("--target-cpu=").to_owned());
+            }
             "--out" => {
                 i += 1;
                 if let Some(v) = args.get(i) {
@@ -609,6 +619,7 @@ fn run_cli() -> ExitCode {
                 inc_stats,
                 bench_edit,
                 out_exe,
+                target_cpu,
             };
             match run_build_pipeline(loaded, total_lines, read_ms, &opts) {
                 Ok(summary) => {

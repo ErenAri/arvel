@@ -10,9 +10,9 @@ priv fn is_hex(let c: i64) -> i64 {
 priv fn skip_ws(let data: i64, let len: i64, let pos_in: i64) -> i64 {
     var p: i64 = pos_in;
     while p < len {
-        let c = pal_load_u8(let data + p);
+        let c = pal_load_u8(let data +% p);
         if c == 32 || c == 10 || c == 13 || c == 9 {
-            p = p + 1;
+            p = p +% 1;
         } else {
             break;
         }
@@ -21,101 +21,101 @@ priv fn skip_ws(let data: i64, let len: i64, let pos_in: i64) -> i64 {
 }
 
 priv fn parse_str_hash(let data: i64, let len: i64, let state: i64) -> i64 {
-    var p: i64 = rt_buf_get(let state, let 0);
-    if p >= len || pal_load_u8(let data + p) != 34 {
-        rt_buf_set(let state, let 1, let 1);
+    var p: i64 = pal_load_i64(let state);
+    if p >= len || pal_load_u8(let data +% p) != 34 {
+        pal_store_i64(let state +% 8, let 1);
         return 0;
     }
-    p = p + 1;
+    p = p +% 1;
     var h: i64 = 2166136261;
     var slen: i64 = 0;
     while p < len {
-        let c = pal_load_u8(let data + p);
+        let c = pal_load_u8(let data +% p);
         if c == 34 {
-            p = p + 1;
-            rt_buf_set(let state, let 0, let p);
+            p = p +% 1;
+            pal_store_i64(let state, let p);
             return (h ^ ((slen *% 1315423911) & 281474976710655)) & 281474976710655;
         }
         if c == 92 {
-            p = p + 1;
+            p = p +% 1;
             if p >= len {
-                rt_buf_set(let state, let 1, let 1);
+                pal_store_i64(let state +% 8, let 1);
                 return 0;
             }
-            let e = pal_load_u8(let data + p);
-            p = p + 1;
+            let e = pal_load_u8(let data +% p);
+            p = p +% 1;
             if e == 117 {
-                if p + 4 > len {
-                    rt_buf_set(let state, let 1, let 1);
+                if p +% 4 > len {
+                    pal_store_i64(let state +% 8, let 1);
                     return 0;
                 }
                 var k: i64 = 0;
                 while k < 4 {
-                    let hx = pal_load_u8(let data + p);
-                    p = p + 1;
+                    let hx = pal_load_u8(let data +% p);
+                    p = p +% 1;
                     if is_hex(let hx) == 0 {
-                        rt_buf_set(let state, let 1, let 1);
+                        pal_store_i64(let state +% 8, let 1);
                         return 0;
                     }
                     h = ((h ^ hx) *% 16777619) & 281474976710655;
-                    slen = slen + 1;
+                    slen = slen +% 1;
                     k = k + 1;
                 }
             } else if e == 34 || e == 92 || e == 47 || e == 98 || e == 102 || e == 110 || e == 114 || e == 116 {
                 h = ((h ^ e) *% 16777619) & 281474976710655;
-                slen = slen + 1;
+                slen = slen +% 1;
             } else {
-                rt_buf_set(let state, let 1, let 1);
+                pal_store_i64(let state +% 8, let 1);
                 return 0;
             }
         } else if c < 32 {
-            rt_buf_set(let state, let 1, let 1);
+            pal_store_i64(let state +% 8, let 1);
             return 0;
         } else {
             h = ((h ^ c) *% 16777619) & 281474976710655;
-            slen = slen + 1;
-            p = p + 1;
+            slen = slen +% 1;
+            p = p +% 1;
         }
     }
-    rt_buf_set(let state, let 1, let 1);
+    pal_store_i64(let state +% 8, let 1);
     return 0;
 }
 
 priv fn parse_value(let dom: i64, let data: i64, let len: i64, let state: i64) -> i64 {
-    var p: i64 = skip_ws(let data, let len, let rt_buf_get(let state, let 0));
-    rt_buf_set(let state, let 0, let p);
-    if p >= len || rt_buf_get(let state, let 1) != 0 {
-        rt_buf_set(let state, let 1, let 1);
+    var p: i64 = skip_ws(let data, let len, let pal_load_i64(let state));
+    pal_store_i64(let state, let p);
+    if p >= len || pal_load_i64(let state +% 8) != 0 {
+        pal_store_i64(let state +% 8, let 1);
         return 0;
     }
-    let c = pal_load_u8(let data + p);
+    let c = pal_load_u8(let data +% p);
     if c == 123 {
         // Object '{'
-        p = skip_ws(let data, let len, let p + 1);
-        rt_buf_set(let state, let 0, let p);
-        if p < len && pal_load_u8(let data + p) == 125 {
-            rt_buf_set(let state, let 0, let p + 1);
+        p = skip_ws(let data, let len, let p +% 1);
+        pal_store_i64(let state, let p);
+        if p < len && pal_load_u8(let data +% p) == 125 {
+            pal_store_i64(let state, let p +% 1);
             let empty_obj = JsonNode.{ tag: 6, payload: 0, first_child: 0, next_sibling: 0 };
             return rt_arena_insert_ptr(let dom, let empty_obj);
         }
         var first_h: i64 = 0;
         var last_h: i64 = 0;
         var done_obj: i64 = 0;
-        while done_obj == 0 && rt_buf_get(let state, let 1) == 0 {
-            p = skip_ws(let data, let len, let rt_buf_get(let state, let 0));
-            rt_buf_set(let state, let 0, let p);
+        while done_obj == 0 && pal_load_i64(let state +% 8) == 0 {
+            p = skip_ws(let data, let len, let pal_load_i64(let state));
+            pal_store_i64(let state, let p);
             let kh = parse_str_hash(let data, let len, let state);
-            if rt_buf_get(let state, let 1) != 0 {
+            if pal_load_i64(let state +% 8) != 0 {
                 return 0;
             }
-            p = skip_ws(let data, let len, let rt_buf_get(let state, let 0));
-            if p >= len || pal_load_u8(let data + p) != 58 {
-                rt_buf_set(let state, let 1, let 1);
+            p = skip_ws(let data, let len, let pal_load_i64(let state));
+            if p >= len || pal_load_u8(let data +% p) != 58 {
+                pal_store_i64(let state +% 8, let 1);
                 return 0;
             }
-            rt_buf_set(let state, let 0, let p + 1);
+            pal_store_i64(let state, let p +% 1);
             let val_h = parse_value(let dom, let data, let len, let state);
-            if rt_buf_get(let state, let 1) != 0 {
+            if pal_load_i64(let state +% 8) != 0 {
                 return 0;
             }
             let mem_node = JsonNode.{ tag: 7, payload: kh, first_child: val_h, next_sibling: 0 };
@@ -128,19 +128,19 @@ priv fn parse_value(let dom: i64, let data: i64, let len: i64, let state: i64) -
                 rt_arena_set_ptr(let dom, let last_h, let patched);
             }
             last_h = mem_h;
-            p = skip_ws(let data, let len, let rt_buf_get(let state, let 0));
-            rt_buf_set(let state, let 0, let p);
-            if p < len && pal_load_u8(let data + p) == 44 {
-                rt_buf_set(let state, let 0, let p + 1);
-            } else if p < len && pal_load_u8(let data + p) == 125 {
-                rt_buf_set(let state, let 0, let p + 1);
+            p = skip_ws(let data, let len, let pal_load_i64(let state));
+            pal_store_i64(let state, let p);
+            if p < len && pal_load_u8(let data +% p) == 44 {
+                pal_store_i64(let state, let p +% 1);
+            } else if p < len && pal_load_u8(let data +% p) == 125 {
+                pal_store_i64(let state, let p +% 1);
                 done_obj = 1;
             } else {
-                rt_buf_set(let state, let 1, let 1);
+                pal_store_i64(let state +% 8, let 1);
                 done_obj = 1;
             }
         }
-        if rt_buf_get(let state, let 1) != 0 {
+        if pal_load_i64(let state +% 8) != 0 {
             return 0;
         }
         let obj_node = JsonNode.{ tag: 6, payload: 0, first_child: first_h, next_sibling: 0 };
@@ -148,19 +148,19 @@ priv fn parse_value(let dom: i64, let data: i64, let len: i64, let state: i64) -
     }
     if c == 91 {
         // Array '['
-        p = skip_ws(let data, let len, let p + 1);
-        rt_buf_set(let state, let 0, let p);
-        if p < len && pal_load_u8(let data + p) == 93 {
-            rt_buf_set(let state, let 0, let p + 1);
+        p = skip_ws(let data, let len, let p +% 1);
+        pal_store_i64(let state, let p);
+        if p < len && pal_load_u8(let data +% p) == 93 {
+            pal_store_i64(let state, let p +% 1);
             let empty_arr = JsonNode.{ tag: 5, payload: 0, first_child: 0, next_sibling: 0 };
             return rt_arena_insert_ptr(let dom, let empty_arr);
         }
         var first_h: i64 = 0;
         var last_h: i64 = 0;
         var done_arr: i64 = 0;
-        while done_arr == 0 && rt_buf_get(let state, let 1) == 0 {
+        while done_arr == 0 && pal_load_i64(let state +% 8) == 0 {
             let el_h = parse_value(let dom, let data, let len, let state);
-            if rt_buf_get(let state, let 1) != 0 {
+            if pal_load_i64(let state +% 8) != 0 {
                 return 0;
             }
             if first_h == 0 {
@@ -171,19 +171,19 @@ priv fn parse_value(let dom: i64, let data: i64, let len: i64, let state: i64) -
                 rt_arena_set_ptr(let dom, let last_h, let patched);
             }
             last_h = el_h;
-            p = skip_ws(let data, let len, let rt_buf_get(let state, let 0));
-            rt_buf_set(let state, let 0, let p);
-            if p < len && pal_load_u8(let data + p) == 44 {
-                rt_buf_set(let state, let 0, let p + 1);
-            } else if p < len && pal_load_u8(let data + p) == 93 {
-                rt_buf_set(let state, let 0, let p + 1);
+            p = skip_ws(let data, let len, let pal_load_i64(let state));
+            pal_store_i64(let state, let p);
+            if p < len && pal_load_u8(let data +% p) == 44 {
+                pal_store_i64(let state, let p +% 1);
+            } else if p < len && pal_load_u8(let data +% p) == 93 {
+                pal_store_i64(let state, let p +% 1);
                 done_arr = 1;
             } else {
-                rt_buf_set(let state, let 1, let 1);
+                pal_store_i64(let state +% 8, let 1);
                 done_arr = 1;
             }
         }
-        if rt_buf_get(let state, let 1) != 0 {
+        if pal_load_i64(let state +% 8) != 0 {
             return 0;
         }
         let arr_node = JsonNode.{ tag: 5, payload: 0, first_child: first_h, next_sibling: 0 };
@@ -191,7 +191,7 @@ priv fn parse_value(let dom: i64, let data: i64, let len: i64, let state: i64) -
     }
     if c == 34 {
         let sh = parse_str_hash(let data, let len, let state);
-        if rt_buf_get(let state, let 1) != 0 {
+        if pal_load_i64(let state +% 8) != 0 {
             return 0;
         }
         let snode = JsonNode.{ tag: 4, payload: sh, first_child: 0, next_sibling: 0 };
@@ -199,127 +199,127 @@ priv fn parse_value(let dom: i64, let data: i64, let len: i64, let state: i64) -
     }
     if c == 116 {
         // true
-        if p + 4 <= len && pal_load_u8(let data + p + 1) == 114 && pal_load_u8(let data + p + 2) == 117 && pal_load_u8(let data + p + 3) == 101 {
-            rt_buf_set(let state, let 0, let p + 4);
+        if p +% 4 <= len && pal_load_u8(let data +% p +% 1) == 114 && pal_load_u8(let data +% p +% 2) == 117 && pal_load_u8(let data +% p +% 3) == 101 {
+            pal_store_i64(let state, let p +% 4);
             let bnode = JsonNode.{ tag: 2, payload: 1, first_child: 0, next_sibling: 0 };
             return rt_arena_insert_ptr(let dom, let bnode);
         }
-        rt_buf_set(let state, let 1, let 1);
+        pal_store_i64(let state +% 8, let 1);
         return 0;
     }
     if c == 102 {
         // false
-        if p + 5 <= len && pal_load_u8(let data + p + 1) == 97 && pal_load_u8(let data + p + 2) == 108 && pal_load_u8(let data + p + 3) == 115 && pal_load_u8(let data + p + 4) == 101 {
-            rt_buf_set(let state, let 0, let p + 5);
+        if p +% 5 <= len && pal_load_u8(let data +% p +% 1) == 97 && pal_load_u8(let data +% p +% 2) == 108 && pal_load_u8(let data +% p +% 3) == 115 && pal_load_u8(let data +% p +% 4) == 101 {
+            pal_store_i64(let state, let p +% 5);
             let bnode = JsonNode.{ tag: 2, payload: 0, first_child: 0, next_sibling: 0 };
             return rt_arena_insert_ptr(let dom, let bnode);
         }
-        rt_buf_set(let state, let 1, let 1);
+        pal_store_i64(let state +% 8, let 1);
         return 0;
     }
     if c == 110 {
         // null
-        if p + 4 <= len && pal_load_u8(let data + p + 1) == 117 && pal_load_u8(let data + p + 2) == 108 && pal_load_u8(let data + p + 3) == 108 {
-            rt_buf_set(let state, let 0, let p + 4);
+        if p +% 4 <= len && pal_load_u8(let data +% p +% 1) == 117 && pal_load_u8(let data +% p +% 2) == 108 && pal_load_u8(let data +% p +% 3) == 108 {
+            pal_store_i64(let state, let p +% 4);
             let nnode = JsonNode.{ tag: 1, payload: 0, first_child: 0, next_sibling: 0 };
             return rt_arena_insert_ptr(let dom, let nnode);
         }
-        rt_buf_set(let state, let 1, let 1);
+        pal_store_i64(let state +% 8, let 1);
         return 0;
     }
     // Number
     var neg: i64 = 0;
     if c == 45 {
         neg = 1;
-        p = p + 1;
+        p = p +% 1;
     }
     if p >= len {
-        rt_buf_set(let state, let 1, let 1);
+        pal_store_i64(let state +% 8, let 1);
         return 0;
     }
-    let d0 = pal_load_u8(let data + p);
+    let d0 = pal_load_u8(let data +% p);
     if d0 < 48 || d0 > 57 {
-        rt_buf_set(let state, let 1, let 1);
+        pal_store_i64(let state +% 8, let 1);
         return 0;
     }
     var int_part: i64 = 0;
     while p < len {
-        let ch = pal_load_u8(let data + p);
+        let ch = pal_load_u8(let data +% p);
         if ch >= 48 && ch <= 57 {
-            int_part = ((int_part *% 10) +% (ch - 48)) & 140737488355327;
-            p = p + 1;
+            int_part = ((int_part *% 10) +% (ch -% 48)) & 140737488355327;
+            p = p +% 1;
         } else {
             break;
         }
     }
     var frac4: i64 = 0;
-    if p < len && pal_load_u8(let data + p) == 46 {
-        p = p + 1;
+    if p < len && pal_load_u8(let data +% p) == 46 {
+        p = p +% 1;
         if p >= len {
-            rt_buf_set(let state, let 1, let 1);
+            pal_store_i64(let state +% 8, let 1);
             return 0;
         }
-        let fd0 = pal_load_u8(let data + p);
+        let fd0 = pal_load_u8(let data +% p);
         if fd0 < 48 || fd0 > 57 {
-            rt_buf_set(let state, let 1, let 1);
+            pal_store_i64(let state +% 8, let 1);
             return 0;
         }
         var fc: i64 = 0;
         while p < len {
-            let ch = pal_load_u8(let data + p);
+            let ch = pal_load_u8(let data +% p);
             if ch >= 48 && ch <= 57 {
                 if fc < 4 {
-                    frac4 = frac4 * 10 + (ch - 48);
-                    fc = fc + 1;
+                    frac4 = frac4 *% 10 +% (ch -% 48);
+                    fc = fc +% 1;
                 }
-                p = p + 1;
+                p = p +% 1;
             } else {
                 break;
             }
         }
         while fc < 4 {
-            frac4 = frac4 * 10;
-            fc = fc + 1;
+            frac4 = frac4 *% 10;
+            fc = fc +% 1;
         }
     }
     var has_exp: i64 = 0;
     var exp_neg: i64 = 0;
     var exp_val: i64 = 0;
     if p < len {
-        let ec = pal_load_u8(let data + p);
+        let ec = pal_load_u8(let data +% p);
         if ec == 101 || ec == 69 {
             has_exp = 1;
-            p = p + 1;
+            p = p +% 1;
             if p < len {
-                let sc = pal_load_u8(let data + p);
+                let sc = pal_load_u8(let data +% p);
                 if sc == 43 || sc == 45 {
                     if sc == 45 {
                         exp_neg = 1;
                     }
-                    p = p + 1;
+                    p = p +% 1;
                 }
             }
             if p >= len {
-                rt_buf_set(let state, let 1, let 1);
+                pal_store_i64(let state +% 8, let 1);
                 return 0;
             }
-            let ed0 = pal_load_u8(let data + p);
+            let ed0 = pal_load_u8(let data +% p);
             if ed0 < 48 || ed0 > 57 {
-                rt_buf_set(let state, let 1, let 1);
+                pal_store_i64(let state +% 8, let 1);
                 return 0;
             }
             while p < len {
-                let ch = pal_load_u8(let data + p);
+                let ch = pal_load_u8(let data +% p);
                 if ch >= 48 && ch <= 57 {
-                    exp_val = ((exp_val *% 10) +% (ch - 48)) & 65535;
-                    p = p + 1;
+                    exp_val = ((exp_val *% 10) +% (ch -% 48)) & 65535;
+                    p = p +% 1;
                 } else {
                     break;
                 }
             }
         }
     }
-    rt_buf_set(let state, let 0, let p);
+    pal_store_i64(let state, let p);
     var q: i64 = ((int_part *% 10000) +% frac4) & 281474976710655;
     if neg == 1 {
         q = (q ^ 93824992236885) & 281474976710655;
@@ -499,7 +499,7 @@ fn main() -> i64 {
     }
     pal_free(let key_it);
 
-    let data = pal_fs_read_file(let path_buf, let path_len, let len_slot);
+    let data = pal_mmap_readonly(let path_buf, let path_len, let len_slot);
     let fsize = pal_load_i64(let len_slot);
     pal_free(let path_buf);
     pal_free(let len_slot);
@@ -509,22 +509,22 @@ fn main() -> i64 {
 
     let times = rt_buf_zeros(let iters);
     let counts = rt_buf_zeros(let 6);
-    let state = rt_buf_zeros(let 2);
+    let state = pal_alloc(let 16);
     var last_chk: i64 = 0;
     var it: i64 = 0;
     while it < iters {
         let t0 = pal_time_monotonic_ns();
         let dom = rt_arena_new(let 32, let(fsize / 6) + 64, let 1);
-        rt_buf_set(let state, let 0, let 0);
-        rt_buf_set(let state, let 1, let 0);
+        pal_store_i64(let state, let 0);
+        pal_store_i64(let state +% 8, let 0);
         let root = parse_value(let dom, let data, let fsize, let state);
-        let end_p = skip_ws(let data, let fsize, let rt_buf_get(let state, let 0));
-        if rt_buf_get(let state, let 1) != 0 || end_p != fsize || root == 0 {
+        let end_p = skip_ws(let data, let fsize, let pal_load_i64(let state));
+        if pal_load_i64(let state +% 8) != 0 || end_p != fsize || root == 0 {
             rt_arena_drop(let dom);
-            rt_buf_drop(let state);
+            pal_free(let state);
             rt_buf_drop(let counts);
             rt_buf_drop(let times);
-            pal_free(let data);
+            pal_munmap(let data, let fsize);
             return 2;
         }
         last_chk = query_frozen_dom(let dom, let root, let counts);
@@ -647,9 +647,9 @@ fn main() -> i64 {
     pal_write_stdout(let out, let op);
 
     pal_free(let out);
-    rt_buf_drop(let state);
+    pal_free(let state);
     rt_buf_drop(let counts);
     rt_buf_drop(let times);
-    pal_free(let data);
+    pal_munmap(let data, let fsize);
     return 0;
 }

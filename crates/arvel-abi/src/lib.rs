@@ -3,11 +3,13 @@
 
 pub mod canon_ir;
 pub mod legalize;
+pub mod opt;
 
 pub use canon_ir::{
     ArithMode, AtomicOrdering, CanonBlock, CanonFn, CanonInst, CanonModule, CanonOp, CanonTy,
     CanonVerifyError, CmpPred, FpMode, lower_air_to_canon, verify_canon_module,
 };
+pub use opt::{optimize_canon_fn, prove_non_overflow_arith, version_guarded_loops};
 pub use legalize::{
     ArgClass, EnumVariantLayout, FieldLayout, LegalizedEnum, LegalizedSig, LegalizedStruct,
     LegalizedVector, NicheKind, SimdElement, TargetAbi, TargetSimdCap, legalize_enum,

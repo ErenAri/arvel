@@ -50,6 +50,8 @@ int64_t pal_fs_read_file(int64_t path_ptr, int64_t path_len, int64_t out_len_ptr
 int64_t pal_fs_write_file(int64_t path_ptr, int64_t path_len, int64_t data_ptr, int64_t data_len);
 int64_t pal_fs_exists(int64_t path_ptr, int64_t path_len);
 int64_t pal_fs_remove(int64_t path_ptr, int64_t path_len);
+int64_t pal_mmap_readonly(int64_t path_ptr, int64_t path_len, int64_t out_len_ptr);
+int64_t pal_munmap(int64_t ptr, int64_t len);
 
 /* ---- Environment & Monotonic Time ---- */
 void    pal_env_init(int argc, char** argv);

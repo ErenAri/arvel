@@ -1,24 +1,18 @@
 impl module oss::llama2;
 
 priv fn rmsnorm(let o: i64, let x: i64, let w: i64, let size: i64) -> i64 {
-    var ss: i64 = 0; // 0.0f32 bits
-    var j: i64 = 0;
-    while j < size {
-        let xj = rt_load_f32_bits(let x + j * 4);
-        ss = rt_f32_add(let ss, let rt_f32_mul(let xj, let xj));
-        j = j + 1;
-    }
+    var ss: i64 = simd_f32x8_sum_sq(let x, let size);
     let sz_f = rt_f32_from_i64(let size);
     ss = rt_f32_div(let ss, let sz_f);
     ss = rt_f32_add(let ss, let 925353388); // 1e-5f32 = 0x3727C5AC
     let one_f: i64 = 1065353216; // 1.0f32 = 0x3F800000
     ss = rt_f32_div(let one_f, let rt_f32_sqrt(let ss));
-    j = 0;
+    var j: i64 = 0;
     while j < size {
-        let wj = rt_load_f32_bits(let w + j * 4);
-        let xj = rt_load_f32_bits(let x + j * 4);
+        let wj = rt_load_f32_bits(let w +% (j *% 4));
+        let xj = rt_load_f32_bits(let x +% (j *% 4));
         let v = rt_f32_mul(let wj, let rt_f32_mul(let ss, let xj));
-        rt_store_f32_bits(let o + j * 4, let v);
+        rt_store_f32_bits(let o +% (j *% 4), let v);
         j = j + 1;
     }
     return 0;
@@ -53,18 +47,13 @@ priv fn softmax(let x: i64, let size: i64) -> i64 {
 }
 
 priv fn matmul(let xout: i64, let x: i64, let w: i64, let n: i64, let d: i64) -> i64 {
+    let row_bytes = n *% 4;
     var i: i64 = 0;
+    var row: i64 = w;
     while i < d {
-        var val: i64 = 0;
-        let row = w + i * n * 4;
-        var j: i64 = 0;
-        while j < n {
-            let wv = rt_load_f32_bits(let row + j * 4);
-            let xv = rt_load_f32_bits(let x + j * 4);
-            val = rt_f32_fma(let wv, let xv, let val);
-            j = j + 1;
-        }
-        rt_store_f32_bits(let xout + i * 4, let val);
+        let val = simd_f32x8_dot(let row, let x, let n);
+        rt_store_f32_bits(let xout +% (i *% 4), let val);
+        row = row +% row_bytes;
         i = i + 1;
     }
     return 0;

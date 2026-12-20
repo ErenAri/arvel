@@ -72,79 +72,105 @@ priv fn chunk_worker(let ctx: i64) -> i64 {
     let t_cnt = pal_load_i64(let ctx + 72);
     let mask: i64 = 2047;
 
+    let d_hash = pal_load_i64(let t_hash);
+    let d_noff = pal_load_i64(let t_noff);
+    let d_nlen = pal_load_i64(let t_nlen);
+    let d_min = pal_load_i64(let t_min);
+    let d_max = pal_load_i64(let t_max);
+    let d_sum = pal_load_i64(let t_sum);
+    let d_cnt = pal_load_i64(let t_cnt);
+
     var i: i64 = start;
     while i < end {
         let name_start = i;
         var h: i64 = 1469598103934665603;
+        // 8-byte SWAR scan for ';' (59)
+        while (i +% 8) <= end {
+            let w = rt_load_u64_le(let data +% i);
+            let m = rt_swar_has_byte_u64(let w, let 59);
+            if m != 0 {
+                let d = rt_ctz64(let m) >> 3;
+                var k: i64 = 0;
+                while k < d {
+                    h = (h ^ pal_load_u8(let data +% i +% k)) *% 1099511628211;
+                    k = k + 1;
+                }
+                i = i +% d;
+                break;
+            }
+            h = (h ^ w) *% 1099511628211;
+            i = i +% 8;
+        }
         while i < end {
-            let b = pal_load_u8(let data + i);
+            let b = pal_load_u8(let data +% i);
             if b == 59 {
                 break;
             }
             h = (h ^ b) *% 1099511628211;
-            i = i + 1;
+            i = i +% 1;
         }
-        let nlen = i - name_start;
+        let nlen = i -% name_start;
         if i >= end {
             break;
         }
-        i = i + 1; // skip ';'
+        i = i +% 1; // skip ';'
 
         var neg: i64 = 1;
-        if pal_load_u8(let data + i) == 45 {
+        if pal_load_u8(let data +% i) == 45 {
             neg = -1;
-            i = i + 1;
+            i = i +% 1;
         }
         var val: i64 = 0;
-        let c0 = pal_load_u8(let data + i) - 48;
-        let c1 = pal_load_u8(let data + i + 1);
+        let c0 = pal_load_u8(let data +% i) -% 48;
+        let c1 = pal_load_u8(let data +% i +% 1);
         if c1 == 46 {
-            let c2 = pal_load_u8(let data + i + 2) - 48;
-            val = c0 * 10 + c2;
-            i = i + 3;
+            let c2 = pal_load_u8(let data +% i +% 2) -% 48;
+            val = c0 *% 10 +% c2;
+            i = i +% 3;
         } else {
-            let c3 = pal_load_u8(let data + i + 3) - 48;
-            val = c0 * 100 + (c1 - 48) * 10 + c3;
-            i = i + 4;
+            let c3 = pal_load_u8(let data +% i +% 3) -% 48;
+            val = c0 *% 100 +% (c1 -% 48) *% 10 +% c3;
+            i = i +% 4;
         }
-        if i < end && pal_load_u8(let data + i) == 13 {
-            i = i + 1;
+        if i < end && pal_load_u8(let data +% i) == 13 {
+            i = i +% 1;
         }
-        if i < end && pal_load_u8(let data + i) == 10 {
-            i = i + 1;
+        if i < end && pal_load_u8(let data +% i) == 10 {
+            i = i +% 1;
         }
-        let temp = val * neg;
+        let temp = val *% neg;
 
         var idx: i64 = h & mask;
         while 1 == 1 {
-            let cnt = rt_buf_get(let t_cnt, let idx);
+            let boff = idx << 3;
+            let cnt = pal_load_i64(let d_cnt +% boff);
             if cnt == 0 {
-                rt_buf_set(let t_hash, let idx, let h);
-                rt_buf_set(let t_noff, let idx, let name_start);
-                rt_buf_set(let t_nlen, let idx, let nlen);
-                rt_buf_set(let t_min, let idx, let temp);
-                rt_buf_set(let t_max, let idx, let temp);
-                rt_buf_set(let t_sum, let idx, let temp);
-                rt_buf_set(let t_cnt, let idx, let 1);
+                pal_store_i64(let d_hash +% boff, let h);
+                pal_store_i64(let d_noff +% boff, let name_start);
+                pal_store_i64(let d_nlen +% boff, let nlen);
+                pal_store_i64(let d_min +% boff, let temp);
+                pal_store_i64(let d_max +% boff, let temp);
+                pal_store_i64(let d_sum +% boff, let temp);
+                pal_store_i64(let d_cnt +% boff, let 1);
                 break;
             }
-            if rt_buf_get(let t_hash, let idx) == h && rt_buf_get(let t_nlen, let idx) == nlen {
-                let off = rt_buf_get(let t_noff, let idx);
-                if pal_memcmp(let data + off, let data + name_start, let nlen) == 0 {
-                    let cur_min = rt_buf_get(let t_min, let idx);
-                    let cur_max = rt_buf_get(let t_max, let idx);
+            if pal_load_i64(let d_hash +% boff) == h && pal_load_i64(let d_nlen +% boff) == nlen {
+                let off = pal_load_i64(let d_noff +% boff);
+                if pal_memcmp(let data +% off, let data +% name_start, let nlen) == 0 {
+                    let cur_min = pal_load_i64(let d_min +% boff);
+                    let cur_max = pal_load_i64(let d_max +% boff);
                     if temp < cur_min {
-                        rt_buf_set(let t_min, let idx, let temp);
+                        pal_store_i64(let d_min +% boff, let temp);
                     }
                     if temp > cur_max {
-                        rt_buf_set(let t_max, let idx, let temp);
+                        pal_store_i64(let d_max +% boff, let temp);
                     }
-                    rt_buf_set(let t_sum, let idx, let rt_buf_get(let t_sum, let idx) + temp);
-                    rt_buf_set(let t_cnt, let idx, let cnt + 1);
+                    pal_store_i64(let d_sum +% boff, let pal_load_i64(let d_sum +% boff) +% temp);
+                    pal_store_i64(let d_cnt +% boff, let cnt +% 1);
                     break;
                 }
             }
-            idx = (idx + 1) & mask;
+            idx = (idx +% 1) & mask;
         }
     }
     return 0;
@@ -160,7 +186,7 @@ fn main() -> i64 {
     }
 
     let file_len_slot = pal_alloc(let 8);
-    let data = pal_fs_read_file(let path_ptr, let path_len, let file_len_slot);
+    let data = pal_mmap_readonly(let path_ptr, let path_len, let file_len_slot);
     let sz = pal_load_i64(let file_len_slot);
     pal_free(let path_len_slot);
     pal_free(let file_len_slot);
@@ -350,7 +376,7 @@ fn main() -> i64 {
 
     pal_free(let out);
     pal_free(let ctxs);
-    pal_free(let data);
+    pal_munmap(let data, let sz);
     rt_buf_drop(let bounds);
     rt_buf_drop(let occ);
     rt_buf_drop(let m_hash);

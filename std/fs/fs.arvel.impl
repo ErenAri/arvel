@@ -36,3 +36,19 @@ fn fs_remove_file(let path: String) -> Result[i64, i64] {
     }
     Result::Ok(let 0)
 }
+
+fn fs_mmap_readonly(let path: String, let out_len_box: i64) -> Result[i64, i64] {
+    let ptr = pal_mmap_readonly(let path.ptr, let path.len, let out_len_box);
+    if ptr == 0 {
+        return Result::Err(let FS_ERR_IO);
+    }
+    Result::Ok(let ptr)
+}
+
+fn fs_munmap(let ptr: i64, let len: i64) -> Result[i64, i64] {
+    let rc = pal_munmap(let ptr, let len);
+    if rc != 0 {
+        return Result::Err(let FS_ERR_IO);
+    }
+    Result::Ok(let 0)
+}

@@ -34,6 +34,7 @@ typedef SOCKET pal_sock_t;
 #include <pthread.h>
 #include <sys/types.h>
 #include <sys/stat.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -197,6 +198,53 @@ int64_t pal_fs_remove(int64_t path_ptr, int64_t path_len) {
     int rc = remove(path);
     free(path);
     return (rc == 0) ? ARVEL_PAL_OK : ARVEL_PAL_ERR;
+}
+
+int64_t pal_mmap_readonly(int64_t path_ptr, int64_t path_len, int64_t out_len_ptr) {
+    if (out_len_ptr != 0) *(int64_t*)(uintptr_t)out_len_ptr = 0;
+    char* path = pal_copy_cstr(path_ptr, path_len);
+    if (!path) return 0;
+#ifdef _WIN32
+    HANDLE fh = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    free(path);
+    if (fh == INVALID_HANDLE_VALUE) return 0;
+    LARGE_INTEGER sz;
+    if (!GetFileSizeEx(fh, &sz) || sz.QuadPart <= 0) {
+        CloseHandle(fh);
+        return 0;
+    }
+    HANDLE mh = CreateFileMappingA(fh, NULL, PAGE_READONLY, 0, 0, NULL);
+    CloseHandle(fh);
+    if (!mh) return 0;
+    void* view = MapViewOfFile(mh, FILE_MAP_READ, 0, 0, 0);
+    CloseHandle(mh);
+    if (!view) return 0;
+    if (out_len_ptr != 0) *(int64_t*)(uintptr_t)out_len_ptr = (int64_t)sz.QuadPart;
+    return (int64_t)(uintptr_t)view;
+#else
+    int fd = open(path, O_RDONLY);
+    free(path);
+    if (fd < 0) return 0;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size <= 0) {
+        close(fd);
+        return 0;
+    }
+    void* view = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (view == MAP_FAILED) return 0;
+    if (out_len_ptr != 0) *(int64_t*)(uintptr_t)out_len_ptr = (int64_t)st.st_size;
+    return (int64_t)(uintptr_t)view;
+#endif
+}
+
+int64_t pal_munmap(int64_t ptr, int64_t len) {
+    if (ptr == 0 || len <= 0) return ARVEL_PAL_OK;
+#ifdef _WIN32
+    return UnmapViewOfFile((LPCVOID)(uintptr_t)ptr) ? ARVEL_PAL_OK : ARVEL_PAL_ERR;
+#else
+    return (munmap((void*)(uintptr_t)ptr, (size_t)len) == 0) ? ARVEL_PAL_OK : ARVEL_PAL_ERR;
+#endif
 }
 
 /* =========================================================================
