@@ -59,6 +59,8 @@ fn build_and_run(test_name: &str, module: &CanonModule, tier: CodegenTier) -> (i
             },
             split_dwarf: false,
             dynamic_components: Vec::new(),
+            kind: arvel_link::LinkKind::Executable,
+            exported_symbols: Vec::new(),
         })
         .expect("link");
 
@@ -777,6 +779,8 @@ fn run_cross_tier_pair(test_name: &str, caller: &CanonModule, callee: &CanonModu
             profile: LinkProfile::Dev,
             split_dwarf: false,
             dynamic_components: Vec::new(),
+            kind: arvel_link::LinkKind::Executable,
+            exported_symbols: Vec::new(),
         })
         .expect("cross-tier link");
     let out = Command::new(&exe).output().expect("exec");
@@ -936,6 +940,8 @@ fn v3_33_dwarf5_debug_obj_compiles_links_and_executes_cleanly() {
             profile: LinkProfile::Dev,
             split_dwarf: false,
             dynamic_components: Vec::new(),
+            kind: arvel_link::LinkKind::Executable,
+            exported_symbols: Vec::new(),
         })
         .expect("debug link");
     let out = Command::new(&exe).output().expect("exec");

@@ -1,0 +1,23 @@
+api module std::uring;
+
+// V7-BATCH-1 Pillar 3: sink-leased, CancelToken-safe zero-copy io_uring.
+// Submitting a read/write consumes the IoBuf via `sink` (statically preventing UAF / E-MEM-001).
+
+pub struct IoBuf {
+    pub handle: i64,
+}
+
+pub fn uring_new(let entries: i64, let buf_count: i64, let buf_size: i64) -> i64;
+pub fn uring_kernel_active(let ring: i64) -> i64;
+pub fn uring_leased_count(let ring: i64) -> i64;
+pub fn uring_acquire_buf(let ring: i64) -> i64;
+pub fn uring_buf_ptr(let ring: i64, let buf_handle: i64) -> i64;
+pub fn uring_buf_release(let ring: i64, let buf_handle: i64) -> i64;
+pub fn uring_submit_read(let ring: i64, let fd: i64, let offset: i64, let len: i64, sink buf: i64) -> i64;
+pub fn uring_submit_write(let ring: i64, let fd: i64, let offset: i64, let len: i64, sink buf: i64) -> i64;
+pub fn uring_submit_fsync(let ring: i64, let fd: i64) -> i64;
+pub fn uring_submit_nop(let ring: i64) -> i64;
+pub fn uring_submit_batch(let ring: i64) -> i64;
+pub fn uring_wait_one(let ring: i64, let cancel_tok: i64, let out_res_ptr: i64) -> i64;
+pub fn uring_cancel_and_drain(let ring: i64, let cancel_tok: i64) -> i64;
+pub fn uring_drop(let ring: i64) -> i64;

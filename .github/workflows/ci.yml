@@ -265,6 +265,44 @@ jobs:
           GLOBAL_MANDEL_N=400 /tmp/mb_arvel_tsan > /tmp/mb_tsan.pbm
           test -s /tmp/mb_tsan.pbm
           echo "V6_GLOBAL_TSAN_VERIFIED: OK"
+      - name: V7-BATCH-1 Data-Oriented Core Gates (@soa/freeze TSan, Linux io_uring TSan, Live C & Python C-ABI)
+        run: |
+          # 1. @soa + SoaArena + freeze + task.scope multi-core TSan 0-race + microbenchmark
+          ARVEL_BUILD_DIR=/tmp/arvel_v7_soa_tsan target/release/arvel build examples/arvel-soa-tsan --release --out /tmp/arvel_soa_rel
+          /tmp/arvel_soa_rel | tee /tmp/v7_soa_rel.out
+          grep -q "1834953.000000" /tmp/v7_soa_rel.out
+          clang-22 -x ir -O2 -fsanitize=thread -Wno-override-module -c /tmp/arvel_v7_soa_tsan/arvel_build_rel_tier2/*.ll -o /tmp/v7_soa_main_tsan.o
+          clang-22 -fsanitize=thread /tmp/v7_soa_main_tsan.o /tmp/arvel_rt_tsan.o -pthread -lm -o /tmp/v7_soa_tsan_bin
+          /tmp/v7_soa_tsan_bin | tee /tmp/v7_soa_tsan.out
+          grep -q "1834953.000000" /tmp/v7_soa_tsan.out
+          echo "V7_SOA_FREEZE_TSAN_VERIFIED: OK"
+
+          # 2. Linux io_uring kernel probe + CancelToken CQE drain + TSan 0-race
+          ARVEL_BUILD_DIR=/tmp/arvel_v7_uring_tsan target/release/arvel build examples/arvel-uring-tsan --release --out /tmp/arvel_uring_rel
+          /tmp/arvel_uring_rel | tee /tmp/v7_uring_rel.out
+          if grep -q "0x00000000000003e9" /tmp/v7_uring_rel.out; then
+            echo "V7_URING_KERNEL_ACTIVE: OK (real Linux io_uring syscalls active)"
+          elif grep -q "0x00000000000003e8" /tmp/v7_uring_rel.out; then
+            echo "V7_URING_KERNEL_FALLBACK: OK (seccomp-restricted kernel; fallback verified)"
+          else
+            echo "V7_URING_PROBE_FAILED" && exit 1
+          fi
+          clang-22 -x ir -O2 -fsanitize=thread -Wno-override-module -c /tmp/arvel_v7_uring_tsan/arvel_build_rel_tier2/*.ll -o /tmp/v7_uring_main_tsan.o
+          clang-22 -fsanitize=thread /tmp/v7_uring_main_tsan.o /tmp/arvel_rt_tsan.o -pthread -lm -o /tmp/v7_uring_tsan_bin
+          /tmp/v7_uring_tsan_bin | tee /tmp/v7_uring_tsan.out
+          grep -qE "0x00000000000003e[89]" /tmp/v7_uring_tsan.out
+          echo "V7_URING_TSAN_VERIFIED: OK"
+
+          # 3. Pillar 4: .arvel.api-only C header + cdylib (.so) + staticlib (.a) + live Python ctypes & C caller
+          mkdir -p /tmp/arvel_v7_cabi
+          target/release/arvel build examples/arvel-cabi-soa --release --lib --crate-type=cdylib --emit-c-header /tmp/arvel_v7_cabi/arvel_soa_engine.h --out /tmp/arvel_v7_cabi/libarvel_soa.so | tee /tmp/v7_cabi_hdr.out
+          grep -q "impl_files_read=0" /tmp/v7_cabi_hdr.out
+          cat /tmp/arvel_v7_cabi/arvel_soa_engine.h
+          python3 examples/arvel-cabi-soa/caller.py /tmp/arvel_v7_cabi/libarvel_soa.so
+          target/release/arvel build examples/arvel-cabi-soa --release --lib --crate-type=staticlib --out /tmp/arvel_v7_cabi/libarvel_soa.a
+          clang-22 -O2 -I/tmp/arvel_v7_cabi examples/arvel-cabi-soa/caller.c /tmp/arvel_v7_cabi/libarvel_soa.a -lm -pthread -o /tmp/arvel_v7_cabi/caller_c
+          /tmp/arvel_v7_cabi/caller_c
+          echo "V7_CABI_LINUX_EMBED_VERIFIED: OK"
       - name: V3-BATCH-3 Self-Contained Release Bundle + Smoke Test
         run: |
           cargo build --release --bin arvel-lsp

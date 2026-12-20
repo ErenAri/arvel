@@ -585,6 +585,37 @@ int64_t rt_f64buf_drop(int64_t b_i64) {
     return 0;
 }
 
+int64_t rt_f64buf_push_bits(int64_t b_i64, int64_t bits) {
+    ArvelF64Buf* b = (ArvelF64Buf*)(uintptr_t)b_i64;
+    if (b->len == b->cap) {
+        size_t ncap = b->cap ? b->cap * 2 : 64;
+        double* nd = (double*)realloc(b->data, ncap * sizeof(double));
+        if (!nd) { fputs("ARVEL_TRAP:OOM\n", stderr); exit(105); }
+        b->data = nd;
+        b->cap = ncap;
+    }
+    double d;
+    memcpy(&d, &bits, sizeof(double));
+    b->data[b->len++] = d;
+    return 0;
+}
+
+int64_t rt_f32buf_push_bits(int64_t b_i64, int64_t bits) {
+    ArvelF32Buf* b = (ArvelF32Buf*)(uintptr_t)b_i64;
+    if (b->len == b->cap) {
+        size_t ncap = b->cap ? b->cap * 2 : 64;
+        float* nd = (float*)realloc(b->data, ncap * sizeof(float));
+        if (!nd) { fputs("ARVEL_TRAP:OOM\n", stderr); exit(105); }
+        b->data = nd;
+        b->cap = ncap;
+    }
+    uint32_t u = (uint32_t)(uint64_t)bits;
+    float f;
+    memcpy(&f, &u, sizeof(float));
+    b->data[b->len++] = f;
+    return 0;
+}
+
 typedef struct ArvelI32Buf {
     int32_t* data;
     size_t len;
@@ -613,6 +644,19 @@ int64_t rt_i32buf_zeros(int64_t len) {
     return (int64_t)(uintptr_t)b;
 }
 
+int64_t rt_i32buf_push(int64_t b_i64, int64_t val) {
+    ArvelI32Buf* b = (ArvelI32Buf*)(uintptr_t)b_i64;
+    if (b->len == b->cap) {
+        size_t ncap = b->cap ? b->cap * 2 : 64;
+        int32_t* nd = (int32_t*)realloc(b->data, ncap * sizeof(int32_t));
+        if (!nd) { fputs("ARVEL_TRAP:OOM\n", stderr); exit(105); }
+        b->data = nd;
+        b->cap = ncap;
+    }
+    b->data[b->len++] = (int32_t)val;
+    return 0;
+}
+
 int64_t rt_i32buf_drop(int64_t b_i64) {
     ArvelI32Buf* b = (ArvelI32Buf*)(uintptr_t)b_i64;
     if (b) { free(b->data); free(b); }
@@ -633,8 +677,176 @@ int64_t rt_print_f64_fixed6(int64_t bits) {
     return 0;
 }
 
+/* ---- V7-BATCH-1 Pillar 2: First-Class 32-Byte SIMD-Aligned Generational SoaArena ---- */
+static void* arvel_aligned32_calloc(size_t bytes) {
+    size_t sz = bytes > 0 ? ((bytes + 31) & ~(size_t)31) : 32;
+#ifdef _WIN32
+    void* p = _aligned_malloc(sz, 32);
+    if (!p) { fputs("ARVEL_TRAP:OOM\n", stderr); exit(105); }
+    memset(p, 0, sz);
+    return p;
+#else
+    void* p = NULL;
+    if (posix_memalign(&p, 32, sz) != 0 || !p) {
+        fputs("ARVEL_TRAP:OOM\n", stderr);
+        exit(105);
+    }
+    memset(p, 0, sz);
+    return p;
+#endif
+}
+
+static void arvel_aligned32_free(void* p) {
+    if (!p) return;
+#ifdef _WIN32
+    _aligned_free(p);
+#else
+    free(p);
+#endif
+}
+
+typedef struct ArvelSoaArena {
+    uint32_t ncols;
+    uint32_t cap;
+    uint32_t len;       /* high-water mark (dense when no removals) */
+    uint32_t live_cnt;
+    uint32_t free_head;
+    uint8_t  col_strides[32]; /* 8, 4, or 1 bytes per element */
+    uint8_t* cols[32];        /* 32-byte SIMD-aligned contiguous column arrays */
+    uint32_t* gen;            /* 32-bit generation per slot (odd = live, even = dead) */
+    uint32_t* free_next;
+} ArvelSoaArena;
+
+int64_t rt_soa_arena_new(int64_t ncols_i64, int64_t init_cap, int64_t stride_mask) {
+    ArvelSoaArena* a = (ArvelSoaArena*)calloc(1, sizeof(ArvelSoaArena));
+    if (!a) { fputs("ARVEL_TRAP:OOM\n", stderr); exit(105); }
+    uint32_t ncols = (ncols_i64 > 0 && ncols_i64 <= 32) ? (uint32_t)ncols_i64 : 1;
+    uint32_t cap = (init_cap > 0) ? (uint32_t)init_cap : 64;
+    a->ncols = ncols;
+    a->cap = cap;
+    a->len = 0;
+    a->live_cnt = 0;
+    a->free_head = UINT32_MAX;
+    a->gen = (uint32_t*)calloc(cap, sizeof(uint32_t));
+    a->free_next = (uint32_t*)malloc(cap * sizeof(uint32_t));
+    if (!a->gen || !a->free_next) { fputs("ARVEL_TRAP:OOM\n", stderr); exit(105); }
+    for (uint32_t c = 0; c < ncols; c++) {
+        int code = (int)((stride_mask >> (c * 2)) & 3);
+        uint8_t st = (code == 1) ? 4 : (code == 2 ? 1 : 8);
+        a->col_strides[c] = st;
+        a->cols[c] = (uint8_t*)arvel_aligned32_calloc((size_t)cap * (size_t)st);
+    }
+    return (int64_t)(uintptr_t)a;
+}
+
+static void soa_arena_grow(ArvelSoaArena* a) {
+    uint32_t ncap = a->cap ? a->cap * 2 : 64;
+    uint32_t* ngen = (uint32_t*)calloc(ncap, sizeof(uint32_t));
+    uint32_t* nfn = (uint32_t*)malloc(ncap * sizeof(uint32_t));
+    if (!ngen || !nfn) { fputs("ARVEL_TRAP:OOM\n", stderr); exit(105); }
+    memcpy(ngen, a->gen, a->cap * sizeof(uint32_t));
+    memcpy(nfn, a->free_next, a->cap * sizeof(uint32_t));
+    free(a->gen);
+    free(a->free_next);
+    a->gen = ngen;
+    a->free_next = nfn;
+    for (uint32_t c = 0; c < a->ncols; c++) {
+        size_t st = a->col_strides[c];
+        uint8_t* nc = (uint8_t*)arvel_aligned32_calloc((size_t)ncap * st);
+        memcpy(nc, a->cols[c], (size_t)a->cap * st);
+        arvel_aligned32_free(a->cols[c]);
+        a->cols[c] = nc;
+    }
+    a->cap = ncap;
+}
+
+int64_t rt_soa_arena_insert(int64_t a_i64, int64_t struct_ptr, int64_t ncols_i64) {
+    ArvelSoaArena* a = (ArvelSoaArena*)(uintptr_t)a_i64;
+    uint32_t slot;
+    if (a->free_head != UINT32_MAX) {
+        slot = a->free_head;
+        a->free_head = a->free_next[slot];
+    } else {
+        if (a->len == a->cap) soa_arena_grow(a);
+        slot = a->len++;
+    }
+    uint32_t g = (a->gen[slot] + 1u) | 1u; /* odd = live */
+    a->gen[slot] = g;
+    a->live_cnt++;
+    const uint8_t* src = (const uint8_t*)(uintptr_t)struct_ptr;
+    uint32_t nc = (uint32_t)ncols_i64;
+    if (nc > a->ncols) nc = a->ncols;
+    for (uint32_t c = 0; c < nc; c++) {
+        size_t st = a->col_strides[c];
+        memcpy(a->cols[c] + (size_t)slot * st, src + (size_t)c * 8, st);
+    }
+    uint64_t handle = ((uint64_t)g << 32) | (uint64_t)slot;
+    return (int64_t)handle;
+}
+
+int64_t rt_soa_arena_remove(int64_t a_i64, int64_t handle_i64) {
+    ArvelSoaArena* a = (ArvelSoaArena*)(uintptr_t)a_i64;
+    uint64_t h = (uint64_t)handle_i64;
+    uint32_t slot = (uint32_t)(h & 0xFFFFFFFFu);
+    uint32_t g = (uint32_t)(h >> 32);
+    if (slot >= a->len || (g & 1u) == 0 || a->gen[slot] != g) {
+        arvel_trap_arena_stale();
+    }
+    a->gen[slot] = g + 1u; /* even = dead; next insert gets g + 2 */
+    a->free_next[slot] = a->free_head;
+    a->free_head = slot;
+    a->live_cnt--;
+    return 1;
+}
+
+int64_t rt_soa_arena_get(int64_t a_i64, int64_t handle_i64, int64_t out_struct_ptr) {
+    ArvelSoaArena* a = (ArvelSoaArena*)(uintptr_t)a_i64;
+    uint64_t h = (uint64_t)handle_i64;
+    uint32_t slot = (uint32_t)(h & 0xFFFFFFFFu);
+    uint32_t g = (uint32_t)(h >> 32);
+    if (slot >= a->len || (g & 1u) == 0 || a->gen[slot] != g) {
+        arvel_trap_arena_stale();
+    }
+    uint8_t* dst = (uint8_t*)(uintptr_t)out_struct_ptr;
+    for (uint32_t c = 0; c < a->ncols; c++) {
+        size_t st = a->col_strides[c];
+        memset(dst + (size_t)c * 8, 0, 8);
+        memcpy(dst + (size_t)c * 8, a->cols[c] + (size_t)slot * st, st);
+    }
+    return 0;
+}
+
+int64_t rt_soa_arena_len(int64_t a_i64) {
+    ArvelSoaArena* a = (ArvelSoaArena*)(uintptr_t)a_i64;
+    return (int64_t)a->len;
+}
+
+int64_t rt_soa_arena_col_slice(int64_t a_i64, int64_t col_idx, int64_t out_slice_ptr) {
+    ArvelSoaArena* a = (ArvelSoaArena*)(uintptr_t)a_i64;
+    if (col_idx < 0 || (uint32_t)col_idx >= a->ncols) {
+        arvel_trap_unreachable();
+    }
+    int64_t* sl = (int64_t*)(uintptr_t)out_slice_ptr;
+    sl[0] = (int64_t)(uintptr_t)a->cols[(uint32_t)col_idx];
+    sl[1] = (int64_t)a->len;
+    return 0;
+}
+
+int64_t rt_soa_arena_drop(int64_t a_i64) {
+    ArvelSoaArena* a = (ArvelSoaArena*)(uintptr_t)a_i64;
+    if (!a) return 0;
+    for (uint32_t c = 0; c < a->ncols; c++) {
+        arvel_aligned32_free(a->cols[c]);
+    }
+    free(a->gen);
+    free(a->free_next);
+    free(a);
+    return 0;
+}
+
 /* V1 Runtime (Biased RC Shared[T]/Weak[T] + Colorless Structured Concurrency) */
 #include "arvel_v1.c"
 
 /* V3-BATCH-2 Minimal OS PAL & Non-Blocking Cancellable Reactor (epoll/WSAPoll) */
 #include "arvel_pal.c"
+#include "arvel_pal_uring.c"

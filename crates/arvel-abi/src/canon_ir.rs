@@ -154,6 +154,14 @@ pub enum CanonOp {
     FMin { mode: FpMode, lhs: ValId, rhs: ValId },
     FMax { mode: FpMode, lhs: ValId, rhs: ValId },
     CanonNan { src: ValId },
+    FSqrt { src: ValId },
+    FNeg { src: ValId },
+    Sitofp { src: ValId },
+    Fptosi { src: ValId },
+    FpExt { src: ValId },
+    FpTrunc { src: ValId },
+    BitcastToI64 { src: ValId },
+    BitcastFromI64 { src: ValId },
 
     // Comparisons
     ICmp { pred: CmpPred, lhs: ValId, rhs: ValId },
@@ -399,7 +407,15 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
                         used_vals.push(*b);
                         used_vals.push(*c);
                     }
-                    CanonOp::CanonNan { src } => used_vals.push(*src),
+                    CanonOp::CanonNan { src }
+                    | CanonOp::FSqrt { src }
+                    | CanonOp::FNeg { src }
+                    | CanonOp::Sitofp { src }
+                    | CanonOp::Fptosi { src }
+                    | CanonOp::FpExt { src }
+                    | CanonOp::FpTrunc { src }
+                    | CanonOp::BitcastToI64 { src }
+                    | CanonOp::BitcastFromI64 { src } => used_vals.push(*src),
                     CanonOp::Load { ptr } => used_vals.push(*ptr),
                     CanonOp::Store { ptr, val } => {
                         used_vals.push(*ptr);
@@ -530,17 +546,96 @@ pub fn lower_air_to_canon(air: &AirBody, params: Vec<(String, CanonTy)>, ret_ty:
             air_flags::ARITH_SAT => ArithMode::Sat,
             _ => ArithMode::Trap,
         };
+        let air_to_canon_ty = |t: arvel_base::TypeId| -> CanonTy {
+            if t == arvel_base::prim::F64 {
+                CanonTy::F64
+            } else if t == arvel_base::prim::F32 {
+                CanonTy::F32
+            } else if t == arvel_base::prim::BOOL {
+                CanonTy::Bool
+            } else {
+                CanonTy::I64
+            }
+        };
+        let is_float_val = |vid: ValId| -> bool {
+            let idx = vid as usize;
+            idx < air.types.len()
+                && (air.types[idx] == arvel_base::prim::F64
+                    || air.types[idx] == arvel_base::prim::F32)
+        };
         let (ty, cop) = match op {
             AirOp::ConstInt => (
                 CanonTy::I64,
                 CanonOp::ConstI64(air.int_consts[air.lhs[i] as usize]),
             ),
             AirOp::ConstFloat => (
-                CanonTy::F64,
+                if air.types[i] == arvel_base::prim::F32 {
+                    CanonTy::F32
+                } else {
+                    CanonTy::F64
+                },
                 CanonOp::ConstF64(air.float_consts[air.lhs[i] as usize]),
             ),
             AirOp::ConstBool => (CanonTy::Bool, CanonOp::ConstBool(air.lhs[i] != 0)),
-            AirOp::Param => (CanonTy::I64, CanonOp::Param(air.lhs[i])),
+            AirOp::Param => (air_to_canon_ty(air.types[i]), CanonOp::Param(air.lhs[i])),
+            AirOp::FAdd => (
+                air_to_canon_ty(air.types[i]),
+                CanonOp::FAdd {
+                    mode: FpMode::StrictIeee754,
+                    lhs: air.lhs[i],
+                    rhs: air.rhs[i],
+                },
+            ),
+            AirOp::FSub => (
+                air_to_canon_ty(air.types[i]),
+                CanonOp::FSub {
+                    mode: FpMode::StrictIeee754,
+                    lhs: air.lhs[i],
+                    rhs: air.rhs[i],
+                },
+            ),
+            AirOp::FMul => (
+                air_to_canon_ty(air.types[i]),
+                CanonOp::FMul {
+                    mode: FpMode::StrictIeee754,
+                    lhs: air.lhs[i],
+                    rhs: air.rhs[i],
+                },
+            ),
+            AirOp::FDiv => (
+                air_to_canon_ty(air.types[i]),
+                CanonOp::FDiv {
+                    mode: FpMode::StrictIeee754,
+                    lhs: air.lhs[i],
+                    rhs: air.rhs[i],
+                },
+            ),
+            AirOp::Fma => {
+                let start = air.lhs[i] as usize;
+                let a = air.extra_u32[start];
+                let b_v = air.extra_u32[start + 1];
+                let c_v = air.extra_u32[start + 2];
+                (
+                    air_to_canon_ty(air.types[i]),
+                    CanonOp::Fma {
+                        mode: FpMode::StrictIeee754,
+                        a,
+                        b: b_v,
+                        c: c_v,
+                    },
+                )
+            }
+            AirOp::FSqrt => (air_to_canon_ty(air.types[i]), CanonOp::FSqrt { src: air.lhs[i] }),
+            AirOp::FNeg => (air_to_canon_ty(air.types[i]), CanonOp::FNeg { src: air.lhs[i] }),
+            AirOp::Sitofp => (air_to_canon_ty(air.types[i]), CanonOp::Sitofp { src: air.lhs[i] }),
+            AirOp::Fptosi => (CanonTy::I64, CanonOp::Fptosi { src: air.lhs[i] }),
+            AirOp::FpExt => (CanonTy::F64, CanonOp::FpExt { src: air.lhs[i] }),
+            AirOp::FpTrunc => (CanonTy::F32, CanonOp::FpTrunc { src: air.lhs[i] }),
+            AirOp::BitcastToI64 => (CanonTy::I64, CanonOp::BitcastToI64 { src: air.lhs[i] }),
+            AirOp::BitcastFromI64 => (
+                air_to_canon_ty(air.types[i]),
+                CanonOp::BitcastFromI64 { src: air.lhs[i] },
+            ),
             AirOp::Add => (
                 CanonTy::I64,
                 CanonOp::Add {
@@ -616,50 +711,50 @@ pub fn lower_air_to_canon(air: &AirBody, params: Vec<(String, CanonTy)>, ret_ty:
             ),
             AirOp::CmpEq => (
                 CanonTy::Bool,
-                CanonOp::ICmp {
-                    pred: CmpPred::Eq,
-                    lhs: air.lhs[i],
-                    rhs: air.rhs[i],
+                if is_float_val(air.lhs[i]) {
+                    CanonOp::FCmp { pred: CmpPred::Oeq, lhs: air.lhs[i], rhs: air.rhs[i] }
+                } else {
+                    CanonOp::ICmp { pred: CmpPred::Eq, lhs: air.lhs[i], rhs: air.rhs[i] }
                 },
             ),
             AirOp::CmpNe => (
                 CanonTy::Bool,
-                CanonOp::ICmp {
-                    pred: CmpPred::Ne,
-                    lhs: air.lhs[i],
-                    rhs: air.rhs[i],
+                if is_float_val(air.lhs[i]) {
+                    CanonOp::FCmp { pred: CmpPred::One, lhs: air.lhs[i], rhs: air.rhs[i] }
+                } else {
+                    CanonOp::ICmp { pred: CmpPred::Ne, lhs: air.lhs[i], rhs: air.rhs[i] }
                 },
             ),
             AirOp::CmpLt => (
                 CanonTy::Bool,
-                CanonOp::ICmp {
-                    pred: CmpPred::Slt,
-                    lhs: air.lhs[i],
-                    rhs: air.rhs[i],
+                if is_float_val(air.lhs[i]) {
+                    CanonOp::FCmp { pred: CmpPred::Olt, lhs: air.lhs[i], rhs: air.rhs[i] }
+                } else {
+                    CanonOp::ICmp { pred: CmpPred::Slt, lhs: air.lhs[i], rhs: air.rhs[i] }
                 },
             ),
             AirOp::CmpLe => (
                 CanonTy::Bool,
-                CanonOp::ICmp {
-                    pred: CmpPred::Sle,
-                    lhs: air.lhs[i],
-                    rhs: air.rhs[i],
+                if is_float_val(air.lhs[i]) {
+                    CanonOp::FCmp { pred: CmpPred::Ole, lhs: air.lhs[i], rhs: air.rhs[i] }
+                } else {
+                    CanonOp::ICmp { pred: CmpPred::Sle, lhs: air.lhs[i], rhs: air.rhs[i] }
                 },
             ),
             AirOp::CmpGt => (
                 CanonTy::Bool,
-                CanonOp::ICmp {
-                    pred: CmpPred::Sgt,
-                    lhs: air.lhs[i],
-                    rhs: air.rhs[i],
+                if is_float_val(air.lhs[i]) {
+                    CanonOp::FCmp { pred: CmpPred::Ogt, lhs: air.lhs[i], rhs: air.rhs[i] }
+                } else {
+                    CanonOp::ICmp { pred: CmpPred::Sgt, lhs: air.lhs[i], rhs: air.rhs[i] }
                 },
             ),
             AirOp::CmpGe => (
                 CanonTy::Bool,
-                CanonOp::ICmp {
-                    pred: CmpPred::Sge,
-                    lhs: air.lhs[i],
-                    rhs: air.rhs[i],
+                if is_float_val(air.lhs[i]) {
+                    CanonOp::FCmp { pred: CmpPred::Oge, lhs: air.lhs[i], rhs: air.rhs[i] }
+                } else {
+                    CanonOp::ICmp { pred: CmpPred::Sge, lhs: air.lhs[i], rhs: air.rhs[i] }
                 },
             ),
             AirOp::Phi => {
@@ -671,11 +766,7 @@ pub fn lower_air_to_canon(air: &AirBody, params: Vec<(String, CanonTy)>, ret_ty:
                     let vi = air.extra_u32[start + k * 2 + 1];
                     incoming.push((pb, vi));
                 }
-                let pty = if air.types[i] == arvel_base::prim::BOOL {
-                    CanonTy::Bool
-                } else {
-                    CanonTy::I64
-                };
+                let pty = air_to_canon_ty(air.types[i]);
                 (pty, CanonOp::Phi { incoming })
             }
             AirOp::Call => {
@@ -687,7 +778,7 @@ pub fn lower_air_to_canon(air: &AirBody, params: Vec<(String, CanonTy)>, ret_ty:
                 for k in 0..argc {
                     args.push(air.extra_u32[start + 1 + k]);
                 }
-                (CanonTy::I64, CanonOp::Call { callee, args })
+                (air_to_canon_ty(air.types[i]), CanonOp::Call { callee, args })
             }
             AirOp::Br => (CanonTy::Void, CanonOp::Br { target: air.lhs[i] }),
             AirOp::CondBr => {

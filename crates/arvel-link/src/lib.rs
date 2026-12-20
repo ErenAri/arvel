@@ -17,6 +17,14 @@ pub enum LinkProfile {
     Release,
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
+pub enum LinkKind {
+    #[default]
+    Executable,
+    SharedLib,
+    StaticLib,
+}
+
 #[derive(Clone, Debug)]
 pub struct LinkRequest {
     pub objects: Vec<PathBuf>,
@@ -24,6 +32,54 @@ pub struct LinkRequest {
     pub profile: LinkProfile,
     pub split_dwarf: bool,
     pub dynamic_components: Vec<PathBuf>,
+    pub kind: LinkKind,
+    pub exported_symbols: Vec<String>,
+}
+
+fn detect_archiver() -> Option<PathBuf> {
+    for cand in ["llvm-ar", "ar"] {
+        if let Ok(out) = Command::new(cand).arg("--version").output()
+            && out.status.success()
+        {
+            return Some(PathBuf::from(cand));
+        }
+    }
+    let win_default = PathBuf::from(r"C:\Program Files\LLVM\bin\llvm-ar.exe");
+    if win_default.exists() {
+        return Some(win_default);
+    }
+    None
+}
+
+fn archive_static_lib(req: &LinkRequest) -> Result<LinkReport, String> {
+    let ar = detect_archiver().ok_or_else(|| "llvm-ar / ar not found for staticlib".to_owned())?;
+    if let Some(parent) = req.output_exe.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("mkdir failed: {e}"))?;
+    }
+    let _ = std::fs::remove_file(&req.output_exe);
+    let t0 = Instant::now();
+    let mut cmd = Command::new(&ar);
+    cmd.arg("rcs").arg(&req.output_exe);
+    for obj in &req.objects {
+        cmd.arg(obj);
+    }
+    let out = cmd
+        .output()
+        .map_err(|e| format!("failed to spawn archiver {}: {e}", ar.display()))?;
+    let link_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    if !out.status.success() {
+        return Err(format!(
+            "staticlib archive failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    let exe_bytes = std::fs::metadata(&req.output_exe).map(|m| m.len()).unwrap_or(0);
+    Ok(LinkReport {
+        driver_name: "llvm-ar",
+        output_exe: req.output_exe.clone(),
+        link_ms,
+        exe_bytes,
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -48,11 +104,19 @@ impl LinkerDriver for MoldDriver {
     }
 
     fn link(&self, req: &LinkRequest) -> Result<LinkReport, String> {
+        if req.kind == LinkKind::StaticLib {
+            return archive_static_lib(req);
+        }
         let clang = detect_clang().ok_or_else(|| "clang driver not found for mold".to_owned())?;
+        if let Some(parent) = req.output_exe.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("mkdir failed: {e}"))?;
+        }
         let t0 = Instant::now();
         let mut cmd = Command::new(clang);
         cmd.arg("-fuse-ld=mold");
-        if req.split_dwarf {
+        if req.kind == LinkKind::SharedLib {
+            cmd.arg("-shared");
+        } else if req.split_dwarf {
             cmd.arg("-Wl,--gdb-index");
         }
         for obj in &req.objects {
@@ -93,6 +157,9 @@ impl LinkerDriver for LldLinkDriver {
     }
 
     fn link(&self, req: &LinkRequest) -> Result<LinkReport, String> {
+        if req.kind == LinkKind::StaticLib {
+            return archive_static_lib(req);
+        }
         let clang = detect_clang().ok_or_else(|| "clang driver not found for lld-link".to_owned())?;
         if let Some(parent) = req.output_exe.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("mkdir failed: {e}"))?;
@@ -100,7 +167,12 @@ impl LinkerDriver for LldLinkDriver {
         let t0 = Instant::now();
         let mut cmd = Command::new(clang);
         cmd.arg("-fuse-ld=lld");
-        if req.profile == LinkProfile::Dev {
+        if req.kind == LinkKind::SharedLib {
+            cmd.arg("-shared");
+            for sym in &req.exported_symbols {
+                cmd.arg(format!("-Wl,/EXPORT:{sym}"));
+            }
+        } else if req.profile == LinkProfile::Dev {
             cmd.arg("-Wl,/DEBUG:NONE");
         }
         for obj in &req.objects {
@@ -140,10 +212,19 @@ impl LinkerDriver for LdPrimeDriver {
     }
 
     fn link(&self, req: &LinkRequest) -> Result<LinkReport, String> {
+        if req.kind == LinkKind::StaticLib {
+            return archive_static_lib(req);
+        }
         let clang = detect_clang().ok_or_else(|| "clang driver not found for ld-prime".to_owned())?;
+        if let Some(parent) = req.output_exe.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("mkdir failed: {e}"))?;
+        }
         let t0 = Instant::now();
         let mut cmd = Command::new(clang);
         cmd.arg("-Wl,-ld_new");
+        if req.kind == LinkKind::SharedLib {
+            cmd.arg("-dynamiclib");
+        }
         for obj in &req.objects {
             cmd.arg(obj);
         }

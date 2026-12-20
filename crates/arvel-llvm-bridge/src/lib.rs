@@ -13,4 +13,4 @@ pub use codegen::{
     compile_runtime_obj, compile_runtime_obj_for_cpu, detect_clang, runtime_cache_key,
     runtime_cache_key_for_cpu,
 };
-pub use llvm_ir::{emit_llvm_ir, emit_llvm_ir_with_debug};
+pub use llvm_ir::{emit_llvm_ir, emit_llvm_ir_with_debug, emit_llvm_ir_with_options};

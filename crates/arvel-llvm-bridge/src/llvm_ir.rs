@@ -13,13 +13,22 @@ use std::fmt::Write;
 
 /// Emit one single legalized LLVM IR text module from a verified `CanonModule`.
 pub fn emit_llvm_ir(module: &CanonModule) -> Result<String, String> {
-    emit_llvm_ir_with_debug(module, None)
+    emit_llvm_ir_with_options(module, None, "baseline")
 }
 
 /// Emit legalized LLVM IR with optional DWARF5 debug metadata (`-g` / `-gsplit-dwarf`).
 pub fn emit_llvm_ir_with_debug(
     module: &CanonModule,
     debug_source_file: Option<&str>,
+) -> Result<String, String> {
+    emit_llvm_ir_with_options(module, debug_source_file, "baseline")
+}
+
+/// Emit legalized LLVM IR with optional DWARF5 debug metadata and target CPU ISA hint.
+pub fn emit_llvm_ir_with_options(
+    module: &CanonModule,
+    debug_source_file: Option<&str>,
+    target_cpu: &str,
 ) -> Result<String, String> {
     if let Err(errs) = verify_canon_module(module) {
         return Err(format!("CanonIr verification failed: {errs:?}"));
@@ -99,11 +108,22 @@ pub fn emit_llvm_ir_with_debug(
     writeln!(ir, "declare i64 @rt_f64buf_new(i64)").unwrap();
     writeln!(ir, "declare i64 @rt_f64buf_zeros(i64)").unwrap();
     writeln!(ir, "declare i64 @rt_f64buf_drop(i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_f64buf_push_bits(i64, i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_f32buf_push_bits(i64, i64)").unwrap();
     writeln!(ir, "declare i64 @rt_i32buf_new(i64)").unwrap();
     writeln!(ir, "declare i64 @rt_i32buf_zeros(i64)").unwrap();
     writeln!(ir, "declare i64 @rt_i32buf_drop(i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_i32buf_push(i64, i64)").unwrap();
     writeln!(ir, "declare i64 @rt_print_f64_fixed9(i64)").unwrap();
     writeln!(ir, "declare i64 @rt_print_f64_fixed6(i64)").unwrap();
+    writeln!(ir, "; ---- V7-BATCH-1 Pillar 2: Generational SoaArena ----").unwrap();
+    writeln!(ir, "declare i64 @rt_soa_arena_new(i64, i64, i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_soa_arena_insert(i64, i64, i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_soa_arena_remove(i64, i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_soa_arena_get(i64, i64, i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_soa_arena_len(i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_soa_arena_col_slice(i64, i64, i64)").unwrap();
+    writeln!(ir, "declare i64 @rt_soa_arena_drop(i64)").unwrap();
     writeln!(ir, "; ---- V3-BATCH-2 Minimal OS PAL Declarations ----").unwrap();
     writeln!(ir, "declare i64 @pal_alloc(i64)").unwrap();
     writeln!(ir, "declare i64 @pal_realloc(i64, i64)").unwrap();
@@ -150,6 +170,23 @@ declare i64 @pal_munmap(i64, i64)").unwrap();
     writeln!(ir, "declare i64 @pal_scope_spawn_i64(i64, i64, i64)").unwrap();
     writeln!(ir, "declare i64 @pal_cpu_count()").unwrap();
     writeln!(ir, "declare i64 @pal_open_socket_count()").unwrap();
+    writeln!(ir, "; ---- V7-BATCH-1 Pillar 3: sink-Leased Zero-Copy io_uring PAL ----").unwrap();
+    writeln!(ir, "declare i64 @pal_uring_new(i64, i64, i64)").unwrap();
+    writeln!(ir, "declare i64 @pal_uring_kernel_active(i64)").unwrap();
+    writeln!(ir, "declare i64 @pal_uring_leased_count(i64)").unwrap();
+    writeln!(ir, "declare i64 @pal_uring_acquire_buf(i64)").unwrap();
+    writeln!(ir, "declare i64 @pal_uring_buf_ptr(i64, i64)").unwrap();
+    writeln!(ir, "declare i64 @pal_uring_buf_release(i64, i64)").unwrap();
+    writeln!(ir, "declare i64 @pal_uring_open_file(i64, i64, i64)").unwrap();
+    writeln!(ir, "declare i64 @pal_uring_close_file(i64)").unwrap();
+    writeln!(ir, "declare i64 @pal_uring_submit_read(i64, i64, i64, i64, i64)").unwrap();
+    writeln!(ir, "declare i64 @pal_uring_submit_write(i64, i64, i64, i64, i64)").unwrap();
+    writeln!(ir, "declare i64 @pal_uring_submit_fsync(i64, i64)").unwrap();
+    writeln!(ir, "declare i64 @pal_uring_submit_nop(i64)").unwrap();
+    writeln!(ir, "declare i64 @pal_uring_submit_batch(i64)").unwrap();
+    writeln!(ir, "declare i64 @pal_uring_wait_one(i64, i64, i64)").unwrap();
+    writeln!(ir, "declare i64 @pal_uring_cancel_and_drain(i64, i64)").unwrap();
+    writeln!(ir, "declare i64 @pal_uring_drop(i64)").unwrap();
     writeln!(ir).unwrap();
 
     // ---- Step 0: Inline LLVM GEP Hot-Path Intrinsics for Arena[T] & Buf (alwaysinline + !invariant.load) ----
@@ -1580,7 +1617,7 @@ entry:
   %r = bitcast double %s to i64
   ret i64 %r
 }
-define internal i64 @simd_f64x4_dot(i64 %a_ptr, i64 %b_ptr, i64 %n) alwaysinline {
+define internal i64 @simd_f64x4_dot_fma(i64 %a_ptr, i64 %b_ptr, i64 %n) alwaysinline {
 entry:
   %ap = inttoptr i64 %a_ptr to ptr
   %bp = inttoptr i64 %b_ptr to ptr
@@ -1641,6 +1678,212 @@ done:
   %r = bitcast double %st to i64
   ret i64 %r
 }
+define internal i64 @simd_f64x4_dot_nofma(i64 %a_ptr, i64 %b_ptr, i64 %n) alwaysinline {
+entry:
+  %ap = inttoptr i64 %a_ptr to ptr
+  %bp = inttoptr i64 %b_ptr to ptr
+  %n8 = and i64 %n, -8
+  %n4 = and i64 %n, -4
+  br label %loop8
+loop8:
+  %i8 = phi i64 [ 0, %entry ], [ %i8_next, %body8 ]
+  %acc0 = phi <4 x double> [ zeroinitializer, %entry ], [ %acc0_next, %body8 ]
+  %acc1 = phi <4 x double> [ zeroinitializer, %entry ], [ %acc1_next, %body8 ]
+  %c8 = icmp slt i64 %i8, %n8
+  br i1 %c8, label %body8, label %after8
+body8:
+  %pa0 = getelementptr inbounds double, ptr %ap, i64 %i8
+  %pb0 = getelementptr inbounds double, ptr %bp, i64 %i8
+  %va0 = load <4 x double>, ptr %pa0, align 8, !tbaa !17
+  %vb0 = load <4 x double>, ptr %pb0, align 8, !tbaa !17
+  %p0 = fmul <4 x double> %va0, %vb0
+  %acc0_next = fadd <4 x double> %acc0, %p0
+  %i8_4 = add nuw nsw i64 %i8, 4
+  %pa1 = getelementptr inbounds double, ptr %ap, i64 %i8_4
+  %pb1 = getelementptr inbounds double, ptr %bp, i64 %i8_4
+  %va1 = load <4 x double>, ptr %pa1, align 8, !tbaa !17
+  %vb1 = load <4 x double>, ptr %pb1, align 8, !tbaa !17
+  %p1 = fmul <4 x double> %va1, %vb1
+  %acc1_next = fadd <4 x double> %acc1, %p1
+  %i8_next = add nuw nsw i64 %i8, 8
+  br label %loop8
+after8:
+  %acc_m = fadd <4 x double> %acc0, %acc1
+  %c4 = icmp slt i64 %i8, %n4
+  br i1 %c4, label %body4, label %reduce
+body4:
+  %pa2 = getelementptr inbounds double, ptr %ap, i64 %i8
+  %pb2 = getelementptr inbounds double, ptr %bp, i64 %i8
+  %va2 = load <4 x double>, ptr %pa2, align 8, !tbaa !17
+  %vb2 = load <4 x double>, ptr %pb2, align 8, !tbaa !17
+  %p2 = fmul <4 x double> %va2, %vb2
+  %acc4 = fadd <4 x double> %acc_m, %p2
+  %i4_end = add nuw nsw i64 %i8, 4
+  br label %reduce
+reduce:
+  %acc_fin = phi <4 x double> [ %acc_m, %after8 ], [ %acc4, %body4 ]
+  %i_tail0 = phi i64 [ %i8, %after8 ], [ %i4_end, %body4 ]
+  %sum0 = call double @__arvel_f64x4_tree_sum(<4 x double> %acc_fin)
+  br label %tail
+tail:
+  %it = phi i64 [ %i_tail0, %reduce ], [ %it_next, %tail_body ]
+  %st = phi double [ %sum0, %reduce ], [ %st_next, %tail_body ]
+  %ct = icmp slt i64 %it, %n
+  br i1 %ct, label %tail_body, label %done
+tail_body:
+  %pat = getelementptr inbounds double, ptr %ap, i64 %it
+  %pbt = getelementptr inbounds double, ptr %bp, i64 %it
+  %fat = load double, ptr %pat, align 8, !tbaa !17
+  %fbt = load double, ptr %pbt, align 8, !tbaa !17
+  %pt = fmul double %fat, %fbt
+  %st_next = fadd double %st, %pt
+  %it_next = add nuw nsw i64 %it, 1
+  br label %tail
+done:
+  %r = bitcast double %st to i64
+  ret i64 %r
+}
+; Frozen/read-only Slice[T] views (16B {ptr, len} with !invariant.load + cold bounds traps)
+define internal i64 @rt_slice_len(i64 %s) alwaysinline {
+entry:
+  %p = inttoptr i64 %s to ptr
+  %lp = getelementptr inbounds i8, ptr %p, i64 8
+  %len = load i64, ptr %lp, align 8, !tbaa !14
+  ret i64 %len
+}
+define internal i64 @rt_slice_data(i64 %s) alwaysinline {
+entry:
+  %p = inttoptr i64 %s to ptr
+  %d = load ptr, ptr %p, align 8, !tbaa !14
+  %r = ptrtoint ptr %d to i64
+  ret i64 %r
+}
+define internal i64 @rt_slice_get_f64(i64 %s, i64 %idx) alwaysinline {
+entry:
+  %p = inttoptr i64 %s to ptr
+  %lp = getelementptr inbounds i8, ptr %p, i64 8
+  %len = load i64, ptr %lp, align 8, !tbaa !14
+  %oob = icmp uge i64 %idx, %len
+  br i1 %oob, label %trap, label %ok, !prof !8
+trap:
+  call void @arvel_trap_unreachable()
+  unreachable
+ok:
+  %d = load ptr, ptr %p, align 8, !tbaa !14
+  %ep = getelementptr inbounds double, ptr %d, i64 %idx
+  %v = load i64, ptr %ep, align 8, !tbaa !17, !invariant.load !0
+  ret i64 %v
+}
+define internal i64 @rt_slice_get_f64_unchecked(i64 %s, i64 %idx) alwaysinline {
+entry:
+  %p = inttoptr i64 %s to ptr
+  %d = load ptr, ptr %p, align 8, !tbaa !14
+  %ep = getelementptr inbounds double, ptr %d, i64 %idx
+  %v = load i64, ptr %ep, align 8, !tbaa !17, !invariant.load !0
+  ret i64 %v
+}
+define internal i64 @rt_slice_get_f32(i64 %s, i64 %idx) alwaysinline {
+entry:
+  %p = inttoptr i64 %s to ptr
+  %lp = getelementptr inbounds i8, ptr %p, i64 8
+  %len = load i64, ptr %lp, align 8, !tbaa !14
+  %oob = icmp uge i64 %idx, %len
+  br i1 %oob, label %trap, label %ok, !prof !8
+trap:
+  call void @arvel_trap_unreachable()
+  unreachable
+ok:
+  %d = load ptr, ptr %p, align 8, !tbaa !14
+  %ep = getelementptr inbounds float, ptr %d, i64 %idx
+  %v = load i32, ptr %ep, align 4, !tbaa !17, !invariant.load !0
+  %r = zext i32 %v to i64
+  ret i64 %r
+}
+define internal i64 @rt_slice_get_f32_unchecked(i64 %s, i64 %idx) alwaysinline {
+entry:
+  %p = inttoptr i64 %s to ptr
+  %d = load ptr, ptr %p, align 8, !tbaa !14
+  %ep = getelementptr inbounds float, ptr %d, i64 %idx
+  %v = load i32, ptr %ep, align 4, !tbaa !17, !invariant.load !0
+  %r = zext i32 %v to i64
+  ret i64 %r
+}
+define internal i64 @rt_slice_get_i64(i64 %s, i64 %idx) alwaysinline {
+entry:
+  %p = inttoptr i64 %s to ptr
+  %lp = getelementptr inbounds i8, ptr %p, i64 8
+  %len = load i64, ptr %lp, align 8, !tbaa !14
+  %oob = icmp uge i64 %idx, %len
+  br i1 %oob, label %trap, label %ok, !prof !8
+trap:
+  call void @arvel_trap_unreachable()
+  unreachable
+ok:
+  %d = load ptr, ptr %p, align 8, !tbaa !14
+  %ep = getelementptr inbounds i64, ptr %d, i64 %idx
+  %v = load i64, ptr %ep, align 8, !tbaa !17, !invariant.load !0
+  ret i64 %v
+}
+define internal i64 @rt_slice_get_i64_unchecked(i64 %s, i64 %idx) alwaysinline {
+entry:
+  %p = inttoptr i64 %s to ptr
+  %d = load ptr, ptr %p, align 8, !tbaa !14
+  %ep = getelementptr inbounds i64, ptr %d, i64 %idx
+  %v = load i64, ptr %ep, align 8, !tbaa !17, !invariant.load !0
+  ret i64 %v
+}
+define internal i64 @rt_slice_get_i32(i64 %s, i64 %idx) alwaysinline {
+entry:
+  %p = inttoptr i64 %s to ptr
+  %lp = getelementptr inbounds i8, ptr %p, i64 8
+  %len = load i64, ptr %lp, align 8, !tbaa !14
+  %oob = icmp uge i64 %idx, %len
+  br i1 %oob, label %trap, label %ok, !prof !8
+trap:
+  call void @arvel_trap_unreachable()
+  unreachable
+ok:
+  %d = load ptr, ptr %p, align 8, !tbaa !14
+  %ep = getelementptr inbounds i32, ptr %d, i64 %idx
+  %v = load i32, ptr %ep, align 4, !tbaa !17, !invariant.load !0
+  %r = sext i32 %v to i64
+  ret i64 %r
+}
+define internal i64 @rt_slice_get_i32_unchecked(i64 %s, i64 %idx) alwaysinline {
+entry:
+  %p = inttoptr i64 %s to ptr
+  %d = load ptr, ptr %p, align 8, !tbaa !14
+  %ep = getelementptr inbounds i32, ptr %d, i64 %idx
+  %v = load i32, ptr %ep, align 4, !tbaa !17, !invariant.load !0
+  %r = sext i32 %v to i64
+  ret i64 %r
+}
+define internal i64 @rt_slice_get_u8(i64 %s, i64 %idx) alwaysinline {
+entry:
+  %p = inttoptr i64 %s to ptr
+  %lp = getelementptr inbounds i8, ptr %p, i64 8
+  %len = load i64, ptr %lp, align 8, !tbaa !14
+  %oob = icmp uge i64 %idx, %len
+  br i1 %oob, label %trap, label %ok, !prof !8
+trap:
+  call void @arvel_trap_unreachable()
+  unreachable
+ok:
+  %d = load ptr, ptr %p, align 8, !tbaa !14
+  %ep = getelementptr inbounds i8, ptr %d, i64 %idx
+  %v = load i8, ptr %ep, align 1, !tbaa !17, !invariant.load !0
+  %r = zext i8 %v to i64
+  ret i64 %r
+}
+define internal i64 @rt_slice_get_u8_unchecked(i64 %s, i64 %idx) alwaysinline {
+entry:
+  %p = inttoptr i64 %s to ptr
+  %d = load ptr, ptr %p, align 8, !tbaa !14
+  %ep = getelementptr inbounds i8, ptr %d, i64 %idx
+  %v = load i8, ptr %ep, align 1, !tbaa !17, !invariant.load !0
+  %r = zext i8 %v to i64
+  ret i64 %r
+}
 
 ; ---- Pillar 3 (V5): 64-bit SWAR Scanning (`rt_ctz64`, `rt_load_u64_le`, `rt_swar_has_byte_u64`) ----
 define internal i64 @rt_ctz64(i64 %x) alwaysinline {
@@ -1679,6 +1922,13 @@ entry:
 !18 = !{!"arvel_payload", !10, i64 0}
 !17 = !{!18, !18, i64 0}
 "#);
+    let has_hw_fma = matches!(target_cpu, "x86-64-v3" | "x86-64-v4" | "native");
+    let dot_target = if has_hw_fma { "@simd_f64x4_dot_fma" } else { "@simd_f64x4_dot_nofma" };
+    writeln!(
+        ir,
+        "define internal i64 @simd_f64x4_dot(i64 %a_ptr, i64 %b_ptr, i64 %n) alwaysinline {{\nentry:\n  %r = call i64 {dot_target}(i64 %a_ptr, i64 %b_ptr, i64 %n)\n  ret i64 %r\n}}"
+    )
+    .unwrap();
     writeln!(ir, "declare {{ i64, i1 }} @llvm.sadd.with.overflow.i64(i64, i64)").unwrap();
     writeln!(ir, "declare {{ i64, i1 }} @llvm.ssub.with.overflow.i64(i64, i64)").unwrap();
     writeln!(ir, "declare {{ i64, i1 }} @llvm.smul.with.overflow.i64(i64, i64)").unwrap();
@@ -1884,8 +2134,13 @@ fn emit_fn(
                     writeln!(body_buf, "  %v{v} = add {ty} 0, {c}").unwrap();
                 }
                 CanonOp::ConstF64(c) => {
-                    let bits = c.to_bits();
-                    writeln!(body_buf, "  %v{v} = bitcast i64 {bits} to double").unwrap();
+                    if inst.ty == CanonTy::F32 {
+                        let bits = (*c as f32).to_bits();
+                        writeln!(body_buf, "  %v{v} = bitcast i32 {bits} to float").unwrap();
+                    } else {
+                        let bits = c.to_bits();
+                        writeln!(body_buf, "  %v{v} = bitcast i64 {bits} to double").unwrap();
+                    }
                 }
                 CanonOp::ConstBool(c) => {
                     writeln!(body_buf, "  %v{v} = or i1 false, {}", if *c { "true" } else { "false" }).unwrap();
@@ -1948,12 +2203,13 @@ fn emit_fn(
                     writeln!(body_buf, "  %t{t} = and i64 %v{rhs}, 63").unwrap();
                     writeln!(body_buf, "  %v{v} = ashr i64 %v{lhs}, %t{t}").unwrap();
                 }
-                CanonOp::FAdd { lhs, rhs, .. } => writeln!(body_buf, "  %v{v} = fadd double %v{lhs}, %v{rhs}").unwrap(),
-                CanonOp::FSub { lhs, rhs, .. } => writeln!(body_buf, "  %v{v} = fsub double %v{lhs}, %v{rhs}").unwrap(),
-                CanonOp::FMul { lhs, rhs, .. } => writeln!(body_buf, "  %v{v} = fmul double %v{lhs}, %v{rhs}").unwrap(),
-                CanonOp::FDiv { lhs, rhs, .. } => writeln!(body_buf, "  %v{v} = fdiv double %v{lhs}, %v{rhs}").unwrap(),
+                CanonOp::FAdd { lhs, rhs, .. } => writeln!(body_buf, "  %v{v} = fadd {ty} %v{lhs}, %v{rhs}").unwrap(),
+                CanonOp::FSub { lhs, rhs, .. } => writeln!(body_buf, "  %v{v} = fsub {ty} %v{lhs}, %v{rhs}").unwrap(),
+                CanonOp::FMul { lhs, rhs, .. } => writeln!(body_buf, "  %v{v} = fmul {ty} %v{lhs}, %v{rhs}").unwrap(),
+                CanonOp::FDiv { lhs, rhs, .. } => writeln!(body_buf, "  %v{v} = fdiv {ty} %v{lhs}, %v{rhs}").unwrap(),
                 CanonOp::Fma { a, b, c, .. } => {
-                    writeln!(body_buf, "  %v{v} = call double @llvm.fma.f64(double %v{a}, double %v{b}, double %v{c})").unwrap();
+                    let intr = if inst.ty == CanonTy::F32 { "@llvm.fma.f32" } else { "@llvm.fma.f64" };
+                    writeln!(body_buf, "  %v{v} = call {ty} {intr}({ty} %v{a}, {ty} %v{b}, {ty} %v{c})").unwrap();
                 }
                 CanonOp::FMin { lhs, rhs, .. } => {
                     writeln!(body_buf, "  %v{v} = call double @llvm.minnum.f64(double %v{lhs}, double %v{rhs})").unwrap();
@@ -1967,6 +2223,45 @@ fn emit_fn(
                     writeln!(body_buf, "  %t{t0} = fcmp uno double %v{src}, %v{src}").unwrap();
                     writeln!(body_buf, "  %t{t1} = bitcast i64 9221120237041090560 to double").unwrap();
                     writeln!(body_buf, "  %v{v} = select i1 %t{t0}, double %t{t1}, double %v{src}").unwrap();
+                }
+                CanonOp::FSqrt { src } => {
+                    let intr = if inst.ty == CanonTy::F32 { "@llvm.sqrt.f32" } else { "@llvm.sqrt.f64" };
+                    writeln!(body_buf, "  %v{v} = call {ty} {intr}({ty} %v{src})").unwrap();
+                }
+                CanonOp::FNeg { src } => {
+                    writeln!(body_buf, "  %v{v} = fneg {ty} %v{src}").unwrap();
+                }
+                CanonOp::Sitofp { src } => {
+                    writeln!(body_buf, "  %v{v} = sitofp i64 %v{src} to {ty}").unwrap();
+                }
+                CanonOp::Fptosi { src } => {
+                    let sty = val_tys.get(src).copied().unwrap_or(CanonTy::F64);
+                    writeln!(body_buf, "  %v{v} = fptosi {} %v{src} to i64", sty.llvm_name()).unwrap();
+                }
+                CanonOp::FpExt { src } => {
+                    writeln!(body_buf, "  %v{v} = fpext float %v{src} to double").unwrap();
+                }
+                CanonOp::FpTrunc { src } => {
+                    writeln!(body_buf, "  %v{v} = fptrunc double %v{src} to float").unwrap();
+                }
+                CanonOp::BitcastToI64 { src } => {
+                    let sty = val_tys.get(src).copied().unwrap_or(CanonTy::F64);
+                    if sty == CanonTy::F32 {
+                        let t0 = next_tmp();
+                        writeln!(body_buf, "  %t{t0} = bitcast float %v{src} to i32").unwrap();
+                        writeln!(body_buf, "  %v{v} = zext i32 %t{t0} to i64").unwrap();
+                    } else {
+                        writeln!(body_buf, "  %v{v} = bitcast double %v{src} to i64").unwrap();
+                    }
+                }
+                CanonOp::BitcastFromI64 { src } => {
+                    if inst.ty == CanonTy::F32 {
+                        let t0 = next_tmp();
+                        writeln!(body_buf, "  %t{t0} = trunc i64 %v{src} to i32").unwrap();
+                        writeln!(body_buf, "  %v{v} = bitcast i32 %t{t0} to float").unwrap();
+                    } else {
+                        writeln!(body_buf, "  %v{v} = bitcast i64 %v{src} to double").unwrap();
+                    }
                 }
                 CanonOp::ICmp { pred, lhs, rhs } => {
                     let p = match pred {
@@ -1994,7 +2289,8 @@ fn emit_fn(
                         CmpPred::Oge => "oge",
                         _ => "oeq",
                     };
-                    writeln!(body_buf, "  %v{v} = fcmp {p} double %v{lhs}, %v{rhs}").unwrap();
+                    let fty = val_tys.get(lhs).copied().unwrap_or(CanonTy::F64);
+                    writeln!(body_buf, "  %v{v} = fcmp {p} {} %v{lhs}, %v{rhs}", fty.llvm_name()).unwrap();
                 }
                 CanonOp::Alloca { .. } => {
                     // Already hoisted to entry block `bb0` for zero stack growth & full SROA/mem2reg

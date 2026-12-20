@@ -233,7 +233,7 @@ fn main() -> i64 {
         rt_f64buf_set_bits(let b, let i, let fj);
         i = i + 1;
     }
-    let dot = simd_f64x4_dot(let rt_f64buf_data(let a), let rt_f64buf_data(let b), let 19);
+    let dot = simd_f64x4_dot_fma(let rt_f64buf_data(let a), let rt_f64buf_data(let b), let 19);
     rt_f64buf_drop(let a);
     rt_f64buf_drop(let b);
     return dot;

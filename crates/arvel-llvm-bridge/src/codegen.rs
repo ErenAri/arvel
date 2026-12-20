@@ -1,6 +1,6 @@
 //! Dual-Tier Native Object Codegen Driver consuming ONE Single Legalized LLVM IR (`INV-11`).
 
-use crate::llvm_ir::emit_llvm_ir_with_debug;
+use crate::llvm_ir::emit_llvm_ir_with_options;
 use arvel_abi::CanonModule;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -34,6 +34,8 @@ pub struct CodegenConfig {
     pub debug_source_file: Option<String>,
     /// Optional target CPU / microarchitecture (`baseline`, `x86-64-v3`, `native`).
     pub target_cpu: Option<String>,
+    /// Emit Position-Independent Code (`-fPIC` on ELF/Mach-O) for shared/static libraries.
+    pub pic: bool,
 }
 
 impl CodegenConfig {
@@ -45,6 +47,7 @@ impl CodegenConfig {
             emit_debug_lines: true,
             debug_source_file: None,
             target_cpu: None,
+            pic: false,
         }
     }
 
@@ -56,6 +59,7 @@ impl CodegenConfig {
             emit_debug_lines: true,
             debug_source_file: Some(source_file.into()),
             target_cpu: None,
+            pic: false,
         }
     }
 
@@ -67,6 +71,7 @@ impl CodegenConfig {
             emit_debug_lines: false,
             debug_source_file: None,
             target_cpu: None,
+            pic: false,
         }
     }
 }
@@ -218,6 +223,9 @@ pub fn compile_runtime_obj_for_cpu(
             ));
             let mut cmd = Command::new(&clang);
             cmd.args(["-std=c11", opt]);
+            if !cfg!(target_os = "windows") {
+                cmd.arg("-fPIC");
+            }
             if let Some(ref mf) = march_flag {
                 cmd.arg(mf);
             }
@@ -252,6 +260,9 @@ pub fn compile_runtime_obj_for_cpu(
 
     let mut cmd = Command::new(&clang);
     cmd.args(["-std=c11", opt]);
+    if !cfg!(target_os = "windows") {
+        cmd.arg("-fPIC");
+    }
     if let Some(ref mf) = march_flag {
         cmd.arg(mf);
     }
@@ -278,7 +289,11 @@ pub fn compile_canon_module_to_obj(
     cfg: &CodegenConfig,
 ) -> Result<CodegenResult, String> {
     fs::create_dir_all(out_dir).map_err(|e| format!("create_dir_all failed: {e}"))?;
-    let ir_text = emit_llvm_ir_with_debug(module, cfg.debug_source_file.as_deref())?;
+    let ir_text = emit_llvm_ir_with_options(
+        module,
+        cfg.debug_source_file.as_deref(),
+        cfg.target_cpu.as_deref().unwrap_or("baseline"),
+    )?;
     let ll_path = out_dir.join(format!("{}.ll", module.name));
     let ext = if cfg!(target_os = "windows") { "obj" } else { "o" };
     let obj_path = out_dir.join(format!("{}.{ext}", module.name));
@@ -314,6 +329,9 @@ pub fn compile_canon_module_to_obj(
     }
     // Strict IEEE-754: disable implicit FMA contraction
     cmd.arg("-ffp-contract=off");
+    if cfg.pic && !cfg!(target_os = "windows") {
+        cmd.arg("-fPIC");
+    }
     if let Some(ref cpu) = cfg.target_cpu
         && !cpu.is_empty()
         && cpu != "baseline"

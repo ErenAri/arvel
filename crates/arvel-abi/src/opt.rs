@@ -64,6 +64,7 @@ fn known_call_interval(callee: &str) -> Option<Interval> {
         | "rt_f32buf_len"
         | "rt_f64buf_len"
         | "rt_i32buf_len"
+        | "rt_slice_len"
         | "pal_cpu_count"
         | "pal_open_socket_count" => Some(Interval::range(0, 1i64 << 44)),
         _ => None,
@@ -336,6 +337,11 @@ fn unchecked_buf_callee(callee: &str) -> Option<(&'static str, &'static str)> {
         "rt_f64buf_set_bits" => Some(("rt_f64buf_set_bits_unchecked", "rt_f64buf_len")),
         "rt_i32buf_get" => Some(("rt_i32buf_get_unchecked", "rt_i32buf_len")),
         "rt_i32buf_set" => Some(("rt_i32buf_set_unchecked", "rt_i32buf_len")),
+        "rt_slice_get_f64" => Some(("rt_slice_get_f64_unchecked", "rt_slice_len")),
+        "rt_slice_get_f32" => Some(("rt_slice_get_f32_unchecked", "rt_slice_len")),
+        "rt_slice_get_i64" => Some(("rt_slice_get_i64_unchecked", "rt_slice_len")),
+        "rt_slice_get_i32" => Some(("rt_slice_get_i32_unchecked", "rt_slice_len")),
+        "rt_slice_get_u8" => Some(("rt_slice_get_u8_unchecked", "rt_slice_len")),
         "rt_buf_get" => Some(("rt_buf_get_unchecked", "rt_buf_len")),
         "rt_buf_set" => Some(("rt_buf_set_unchecked", "rt_buf_len")),
         _ => None,
@@ -364,6 +370,14 @@ fn remap_op(op: &CanonOp, vmap: &FxHashMap<ValId, ValId>, bmap: &FxHashMap<u32, 
         CanonOp::FMin { mode, lhs, rhs } => CanonOp::FMin { mode: *mode, lhs: rv(*lhs), rhs: rv(*rhs) },
         CanonOp::FMax { mode, lhs, rhs } => CanonOp::FMax { mode: *mode, lhs: rv(*lhs), rhs: rv(*rhs) },
         CanonOp::CanonNan { src } => CanonOp::CanonNan { src: rv(*src) },
+        CanonOp::FSqrt { src } => CanonOp::FSqrt { src: rv(*src) },
+        CanonOp::FNeg { src } => CanonOp::FNeg { src: rv(*src) },
+        CanonOp::Sitofp { src } => CanonOp::Sitofp { src: rv(*src) },
+        CanonOp::Fptosi { src } => CanonOp::Fptosi { src: rv(*src) },
+        CanonOp::FpExt { src } => CanonOp::FpExt { src: rv(*src) },
+        CanonOp::FpTrunc { src } => CanonOp::FpTrunc { src: rv(*src) },
+        CanonOp::BitcastToI64 { src } => CanonOp::BitcastToI64 { src: rv(*src) },
+        CanonOp::BitcastFromI64 { src } => CanonOp::BitcastFromI64 { src: rv(*src) },
         CanonOp::ICmp { pred, lhs, rhs } => CanonOp::ICmp { pred: *pred, lhs: rv(*lhs), rhs: rv(*rhs) },
         CanonOp::FCmp { pred, lhs, rhs } => CanonOp::FCmp { pred: *pred, lhs: rv(*lhs), rhs: rv(*rhs) },
         CanonOp::Load { ptr } => CanonOp::Load { ptr: rv(*ptr) },
@@ -754,7 +768,15 @@ fn collect_uses(op: &CanonOp, out: &mut Vec<ValId>) {
             out.push(*b);
             out.push(*c);
         }
-        CanonOp::CanonNan { src } => out.push(*src),
+        CanonOp::CanonNan { src }
+        | CanonOp::FSqrt { src }
+        | CanonOp::FNeg { src }
+        | CanonOp::Sitofp { src }
+        | CanonOp::Fptosi { src }
+        | CanonOp::FpExt { src }
+        | CanonOp::FpTrunc { src }
+        | CanonOp::BitcastToI64 { src }
+        | CanonOp::BitcastFromI64 { src } => out.push(*src),
         CanonOp::Load { ptr } | CanonOp::PtrToInt { ptr } | CanonOp::AtomicLoad { ptr, .. } => out.push(*ptr),
         CanonOp::IntToPtr { val } => out.push(*val),
         CanonOp::Store { ptr, val } | CanonOp::AtomicStore { ptr, val, .. } => {

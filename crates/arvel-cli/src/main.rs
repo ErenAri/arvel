@@ -1,9 +1,11 @@
 //! Unified ARVEL CLI (`parse`, `check`, `build`, `run`, `test`, `new`, `init`, `fmt`, `doc`, `daemon`).
 
+mod c_header;
 mod daemon;
 mod pipeline;
 
 use arvel_base::FileId;
+use arvel_link::LinkKind;
 use arvel_llvm_bridge::CodegenTier;
 use arvel_query::Durability;
 use arvel_sema::{SourceInput, Workspace};
@@ -124,7 +126,7 @@ fn print_usage() {
     eprintln!("  arvel daemon <start|stop|status> [dir]");
     eprintln!("  arvel parse  [dir-or-file] [--timings] [--threads N]");
     eprintln!("  arvel check  [dir-or-file] [--daemon] [--locked] [--timings] [--incremental-stats] [--bench-edit] [--threads N]");
-    eprintln!("  arvel build  [dir-or-file] [--release] [--locked] [--tier1|--tier2] [-g] [--timings] [--out <exe>] [--threads N]");
+    eprintln!("  arvel build  [dir-or-file] [--release] [--lib] [--crate-type=cdylib|staticlib] [--emit-c-header <path.h>] [--locked] [--tier1|--tier2] [-g] [--timings] [--out <exe>] [--threads N]");
     eprintln!("  arvel run    [dir-or-file] [--release] [--locked] [--tier1|--tier2] [--timings]");
     eprintln!("  arvel test   [dir-or-file] [--release] [--locked]");
 }
@@ -240,6 +242,9 @@ fn run_cli() -> ExitCode {
     let mut target: Option<PathBuf> = None;
     let mut out_exe: Option<PathBuf> = None;
     let mut target_cpu: Option<String> = None;
+    let mut is_lib_build = false;
+    let mut crate_type: Option<LinkKind> = None;
+    let mut emit_c_header: Option<PathBuf> = None;
     let mut timings = false;
     let mut inc_stats = false;
     let mut bench_edit = false;
@@ -271,6 +276,60 @@ fn run_cli() -> ExitCode {
             "--color=auto" => color_mode = arvel_diag::ColorMode::Auto,
             "--tier1" => tier_override = Some(CodegenTier::Tier1Dev),
             "--tier2" => tier_override = Some(CodegenTier::Tier2Release),
+            "--lib" => is_lib_build = true,
+            "--crate-type" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    match v.as_str() {
+                        "cdylib" => {
+                            is_lib_build = true;
+                            crate_type = Some(LinkKind::SharedLib);
+                        }
+                        "staticlib" => {
+                            is_lib_build = true;
+                            crate_type = Some(LinkKind::StaticLib);
+                        }
+                        "bin" => {
+                            is_lib_build = false;
+                            crate_type = Some(LinkKind::Executable);
+                        }
+                        other => {
+                            eprintln!("unknown --crate-type value: {other} (expected cdylib|staticlib|bin)");
+                            return ExitCode::FAILURE;
+                        }
+                    }
+                }
+            }
+            s if s.starts_with("--crate-type=") => {
+                let v = s.trim_start_matches("--crate-type=");
+                match v {
+                    "cdylib" => {
+                        is_lib_build = true;
+                        crate_type = Some(LinkKind::SharedLib);
+                    }
+                    "staticlib" => {
+                        is_lib_build = true;
+                        crate_type = Some(LinkKind::StaticLib);
+                    }
+                    "bin" => {
+                        is_lib_build = false;
+                        crate_type = Some(LinkKind::Executable);
+                    }
+                    other => {
+                        eprintln!("unknown --crate-type value: {other} (expected cdylib|staticlib|bin)");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            "--emit-c-header" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    emit_c_header = Some(PathBuf::from(v));
+                }
+            }
+            s if s.starts_with("--emit-c-header=") => {
+                emit_c_header = Some(PathBuf::from(s.trim_start_matches("--emit-c-header=")));
+            }
             "--target-cpu" => {
                 i += 1;
                 if let Some(v) = args.get(i) {
@@ -405,6 +464,28 @@ fn run_cli() -> ExitCode {
     // Fast path: `arvel check --daemon [dir]`
     if cmd == "check" && use_daemon {
         return daemon::check_via_daemon(&root);
+    }
+
+    // Pillar 4 (RL-1): Generate C99/C++20 `.h` strictly from `.arvel.api` files (`impl_files_read=0`)
+    if cmd == "build"
+        && let Some(ref hdr_path) = emit_c_header
+    {
+        match c_header::generate_c_header_from_api_only(&root, hdr_path) {
+            Ok(rep) => {
+                println!(
+                    "arvel emit-c-header: generated {} (api_files_read={}, impl_files_read={}, structs={}, fns={})",
+                    rep.out_path.display(),
+                    rep.api_files_read,
+                    rep.impl_files_read,
+                    rep.structs_emitted,
+                    rep.fns_emitted
+                );
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
     }
 
     let mut paths_with_pkg: Vec<(PathBuf, String)> = Vec::new();
@@ -611,6 +692,11 @@ fn run_cli() -> ExitCode {
             } else {
                 CodegenTier::Tier1Dev
             });
+            let lib_kind = if is_lib_build {
+                Some(crate_type.unwrap_or(LinkKind::SharedLib))
+            } else {
+                None
+            };
             let opts = BuildOptions {
                 tier,
                 release,
@@ -620,6 +706,7 @@ fn run_cli() -> ExitCode {
                 bench_edit,
                 out_exe,
                 target_cpu,
+                lib_kind,
             };
             match run_build_pipeline(loaded, total_lines, read_ms, &opts) {
                 Ok(summary) => {

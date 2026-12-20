@@ -1,0 +1,75 @@
+impl module examples::uring_tsan;
+
+import std::uring;
+
+priv fn cancel_worker(let scope: i64) -> i64 {
+    let _s = pal_sleep_ms(let 1);
+    let _c = pal_scope_cancel(let scope);
+    return 0;
+}
+
+fn main() -> i64 {
+    let ring = pal_uring_new(let 32, let 8, let 4096);
+    let active = pal_uring_kernel_active(let ring);
+
+    let path = "arvel_v7_uring_tsan_probe.tmp";
+    let fd = pal_uring_open_file(let path, let 29, let 1);
+
+    // Phase 1: Batched zero-copy write + fsync + read via leased buffers
+    let wbuf = pal_uring_acquire_buf(let ring);
+    let wptr = pal_uring_buf_ptr(let ring, let wbuf);
+    var k = 0;
+    while k < 64 {
+        pal_store_u8(let wptr + k, let(k + 65) % 127);
+        k = k + 1;
+    }
+    let _sqw = pal_uring_submit_write(let ring, let fd, let 0, let 64, let wbuf);
+    let _sqf = pal_uring_submit_fsync(let ring, let fd);
+    let _sb1 = pal_uring_submit_batch(let ring);
+
+    let out_res = pal_alloc(let 8);
+    let wb_ret = pal_uring_wait_one(let ring, let 0, let out_res);
+    let _wr = pal_load_i64(let out_res);
+    let _fb_ret = pal_uring_wait_one(let ring, let 0, let out_res);
+    let _rel_w = pal_uring_buf_release(let ring, let wb_ret);
+
+    let rbuf = pal_uring_acquire_buf(let ring);
+    let _sqr = pal_uring_submit_read(let ring, let fd, let 0, let 64, let rbuf);
+    let _sb2 = pal_uring_submit_batch(let ring);
+    let rb_ret = pal_uring_wait_one(let ring, let 0, let out_res);
+    let rptr = pal_uring_buf_ptr(let ring, let rb_ret);
+
+    var ok_bytes = 0;
+    var j = 0;
+    while j < 64 {
+        let b = pal_load_u8(let rptr + j);
+        if b == (j + 65) % 127 {
+            ok_bytes = ok_bytes + 1;
+        }
+        j = j + 1;
+    }
+    let _rel_r = pal_uring_buf_release(let ring, let rb_ret);
+
+    // Phase 2: Multi-threaded CancelToken + deterministic CQE drain (leased_bufs == 0)
+    let scope = pal_scope_new();
+    let tok = pal_scope_cancel_token(let scope);
+    let _sp = pal_scope_spawn_i64(let scope, let cancel_worker, let scope);
+    let _n1 = pal_uring_submit_nop(let ring);
+    let _n2 = pal_uring_submit_nop(let ring);
+    let _sb3 = pal_uring_submit_batch(let ring);
+    let _j = pal_scope_join_all(let scope);
+    let _drained = pal_uring_cancel_and_drain(let ring, let tok);
+    let leased_after = pal_uring_leased_count(let ring);
+    let _sd = pal_scope_drop(let scope);
+
+    let _cf = pal_uring_close_file(let fd);
+    let _rm = pal_fs_remove(let path, let 29);
+    let _dr = pal_uring_drop(let ring);
+    pal_free(let out_res);
+
+    if ok_bytes != 64 || leased_after != 0 {
+        return -1;
+    }
+    // Encode: 1000 + active (1001 if real Linux io_uring kernel ring, 1000 if fallback)
+    return 1000 + active;
+}

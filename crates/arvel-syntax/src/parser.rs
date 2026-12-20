@@ -344,6 +344,7 @@ impl<'a> Parser<'a> {
                 "specialize" => attr_flags |= flags::HAS_SPECIALIZE,
                 "stable_abi" => attr_flags |= flags::HAS_STABLE_ABI,
                 "no_rc" => attr_flags |= flags::HAS_NO_RC,
+                "soa" => attr_flags |= flags::HAS_SOA,
                 _ => {}
             }
             let mut args = Vec::new();

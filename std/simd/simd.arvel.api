@@ -23,3 +23,4 @@ pub fn f64x4_mul(let a: i64, let b: i64, let dst: i64) -> i64;
 pub fn f64x4_fma(let a: i64, let b: i64, let c: i64, let dst: i64) -> i64;
 pub fn f64x4_reduce_add(let a: i64) -> i64;
 pub fn f64x4_dot(let a_ptr: i64, let b_ptr: i64, let n: i64) -> i64;
+pub fn f64x4_dot_fma(let a_ptr: i64, let b_ptr: i64, let n: i64) -> i64;

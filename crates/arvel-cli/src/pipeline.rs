@@ -3,7 +3,7 @@
 use arvel_abi::{CanonBlock, CanonFn, CanonInst, CanonModule, CanonOp, CanonTy, lower_air_to_canon};
 use arvel_air::{LowerTypeEnv, lower_fn_body_to_air_with_env};
 use arvel_base::{FileId, NodeId};
-use arvel_link::{LinkProfile, LinkRequest, host_linker, measure_text_section_bytes};
+use arvel_link::{LinkKind, LinkProfile, LinkRequest, host_linker, measure_text_section_bytes};
 use arvel_llvm_bridge::{
     CodegenConfig, CodegenTier, compile_canon_module_to_obj, compile_runtime_obj_for_cpu,
 };
@@ -25,6 +25,7 @@ pub struct BuildOptions {
     pub bench_edit: bool,
     pub out_exe: Option<PathBuf>,
     pub target_cpu: Option<String>,
+    pub lib_kind: Option<LinkKind>,
 }
 
 pub struct BuildSummary {
@@ -60,6 +61,7 @@ fn lower_package_to_canon(
     files: &[(FileId, String)],
     all_fn_arities: &FxHashMap<String, usize>,
     type_env: &LowerTypeEnv,
+    emit_c_main: bool,
 ) -> CanonModule {
     let mut functions: Vec<CanonFn> = Vec::new();
     let mut defined_names: FxHashSet<String> = FxHashSet::default();
@@ -79,16 +81,41 @@ fn lower_package_to_canon(
                 }
                 let air = lower_fn_body_to_air_with_env(ast, src, &fname, sig_node, body_node, type_env);
                 let sret_extra = usize::from(type_env.sret_fns.contains_key(&fname));
-                let param_count = count_sig_params(ast, sig_node) + sret_extra;
-                let params: Vec<(String, CanonTy)> = (0..param_count)
-                    .map(|i| (format!("p{i}"), CanonTy::I64))
-                    .collect();
-                let ret_ty = if fname == "main" {
-                    CanonTy::I32
-                } else {
+                let mut params: Vec<(String, CanonTy)> = Vec::new();
+                if sret_extra > 0 {
+                    params.push(("__sret".into(), CanonTy::I64));
+                }
+                let sms = ast.lhs[sig_node.index()] as usize;
+                let pslice = ast.extra_slice(ast.extra_data[sms + 3], ast.extra_data[sms + 4]);
+                for (i, &praw) in pslice.iter().enumerate() {
+                    let pn = NodeId::new(praw);
+                    let pty_n = NodeId::new(ast.rhs[pn.index()]);
+                    let cty = if pty_n.is_valid() && ast.tags[pty_n.index()] == NodeTag::TypePath {
+                        match ast.token_slice(src, ast.main_tokens[pty_n.index()]) {
+                            "f64" => CanonTy::F64,
+                            "f32" => CanonTy::F32,
+                            _ => CanonTy::I64,
+                        }
+                    } else {
+                        CanonTy::I64
+                    };
+                    params.push((format!("p{i}"), cty));
+                }
+                let fn_ret_ty = if fname == "main" {
                     CanonTy::I64
+                } else {
+                    let ret_n = NodeId::new(ast.extra_data[sms + 5]);
+                    if ret_n.is_valid() && ast.tags[ret_n.index()] == NodeTag::TypePath {
+                        match ast.token_slice(src, ast.main_tokens[ret_n.index()]) {
+                            "f64" => CanonTy::F64,
+                            "f32" => CanonTy::F32,
+                            _ => CanonTy::I64,
+                        }
+                    } else {
+                        CanonTy::I64
+                    }
                 };
-                let mut cfn = lower_air_to_canon(&air, params, CanonTy::I64);
+                let mut cfn = lower_air_to_canon(&air, params, fn_ret_ty);
                 if fname == "main" {
                     // Wrap `main` to return i32 0 (after printing checksum if computed)
                     cfn.name = "arvel_user_main".into();
@@ -103,14 +130,13 @@ fn lower_package_to_canon(
                         }
                     }
                 }
-                let _ = ret_ty;
                 functions.push(cfn);
             }
         }
     }
 
     // If this CGU defines `arvel_user_main`, emit C-ABI `int main()` entrypoint calling it and printing hex checksum!
-    if defined_names.contains("arvel_user_main") {
+    if emit_c_main && defined_names.contains("arvel_user_main") {
         functions.push(CanonFn {
             name: "main".into(),
             params: Vec::new(),
@@ -324,6 +350,7 @@ pub fn run_build_pipeline(
         CodegenConfig::dev()
     };
     cg_cfg.target_cpu = opts.target_cpu.clone();
+    cg_cfg.pic = opts.lib_kind.is_some();
 
     for fname in type_env.sret_fns.keys() {
         if let Some(arity) = all_fn_arities.get_mut(fname) {
@@ -333,8 +360,15 @@ pub fn run_build_pipeline(
 
     // In Release mode, prepare `@specialize` bodies from `.arvel.api` for cross-CGU inlining (`INV-09`).
     let is_release_build = opts.release || opts.tier == CodegenTier::Tier2Release;
+    let emit_c_main = opts.lib_kind.is_none();
     let spec_canon_fns: FxHashMap<String, CanonFn> = if is_release_build && !spec_api_files.is_empty() {
-        let spec_mod = lower_package_to_canon("__arvel_spec__", &spec_api_files, &all_fn_arities, &type_env);
+        let spec_mod = lower_package_to_canon(
+            "__arvel_spec__",
+            &spec_api_files,
+            &all_fn_arities,
+            &type_env,
+            false,
+        );
         spec_mod
             .functions
             .into_iter()
@@ -354,10 +388,22 @@ pub fn run_build_pipeline(
     let mut cmods: Vec<(String, CanonModule)> = pkg_entries
         .par_iter()
         .map(|(pkg, files)| {
-            let cmod = lower_package_to_canon(pkg, files, &all_fn_arities, &type_env);
+            let cmod = lower_package_to_canon(pkg, files, &all_fn_arities, &type_env, emit_c_main);
             (pkg.clone(), cmod)
         })
         .collect();
+    let mut exported_symbols: Vec<String> = Vec::new();
+    if opts.lib_kind.is_some() {
+        for (_, cmod) in &cmods {
+            for f in &cmod.functions {
+                if f.name != "main" && f.name != "arvel_user_main" && !priv_fns.contains(&f.name) {
+                    exported_symbols.push(f.name.clone());
+                }
+            }
+        }
+        exported_symbols.sort();
+        exported_symbols.dedup();
+    }
     if is_release_build {
         // Cross-CGU `@specialize` inlining (`INV-09`) + internal linkage for binary-local functions
         // (functions not called from any other CGU, matching `rustc` binary-crate IPO).
@@ -376,7 +422,8 @@ pub fn run_build_pipeline(
         for (_, cmod) in &mut cmods {
             for f in &mut cmod.functions {
                 if f.name != "main"
-                    && (priv_fns.contains(&f.name) || !cross_cgu_refs.contains(&f.name))
+                    && (priv_fns.contains(&f.name)
+                        || (opts.lib_kind.is_none() && !cross_cgu_refs.contains(&f.name)))
                 {
                     f.is_exported = false;
                 }
@@ -411,9 +458,28 @@ pub fn run_build_pipeline(
     let pkg_objs = cg_results?;
     let codegen_ms = t_cg.elapsed().as_secs_f64() * 1000.0;
 
-    let exe_path = opts.out_exe.clone().unwrap_or_else(|| {
-        let ext = if cfg!(target_os = "windows") { "exe" } else { "out" };
-        build_dir.join(format!("arvel_app.{ext}"))
+    let link_kind = opts.lib_kind.unwrap_or(LinkKind::Executable);
+    let exe_path = opts.out_exe.clone().unwrap_or_else(|| match link_kind {
+        LinkKind::Executable => {
+            let ext = if cfg!(target_os = "windows") { "exe" } else { "out" };
+            build_dir.join(format!("arvel_app.{ext}"))
+        }
+        LinkKind::SharedLib => {
+            if cfg!(target_os = "windows") {
+                build_dir.join("arvel_lib.dll")
+            } else if cfg!(target_os = "macos") {
+                build_dir.join("libarvel_lib.dylib")
+            } else {
+                build_dir.join("libarvel_lib.so")
+            }
+        }
+        LinkKind::StaticLib => {
+            if cfg!(target_os = "windows") {
+                build_dir.join("arvel_lib.lib")
+            } else {
+                build_dir.join("libarvel_lib.a")
+            }
+        }
     });
 
     let mut all_objs: Vec<PathBuf> = pkg_objs.iter().map(|(_, p)| p.clone()).collect();
@@ -430,6 +496,8 @@ pub fn run_build_pipeline(
         },
         split_dwarf: cg_cfg.split_dwarf,
         dynamic_components: Vec::new(),
+        kind: link_kind,
+        exported_symbols: exported_symbols.clone(),
     })?;
     let total_ms = t_total.elapsed().as_secs_f64() * 1000.0;
     let text_bytes = measure_text_section_bytes(&exe_path);
@@ -474,7 +542,7 @@ pub fn run_build_pipeline(
                     *txt = mutated.clone();
                 }
             }
-            let cmod = lower_package_to_canon(&edited_pkg, files, &all_fn_arities, &type_env);
+            let cmod = lower_package_to_canon(&edited_pkg, files, &all_fn_arities, &type_env, emit_c_main);
             let _ = compile_canon_module_to_obj(&cmod, &build_dir, &cg_cfg)?;
         }
         let inc_cg_ms = t_inc_cg.elapsed().as_secs_f64() * 1000.0;
@@ -490,6 +558,8 @@ pub fn run_build_pipeline(
             },
             split_dwarf: cg_cfg.split_dwarf,
             dynamic_components: Vec::new(),
+            kind: link_kind,
+            exported_symbols,
         })?;
         let inc_total_ms = t_inc_total.elapsed().as_secs_f64() * 1000.0;
         let s = &inc_report.stats;

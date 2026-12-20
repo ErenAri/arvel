@@ -322,6 +322,8 @@ fn compile_and_run(
         },
         split_dwarf: false,
         dynamic_components: vec![],
+        kind: arvel_link::LinkKind::Executable,
+        exported_symbols: vec![],
     })?;
     let out = Command::new(&exe)
         .output()

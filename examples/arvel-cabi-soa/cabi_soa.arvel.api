@@ -1,0 +1,17 @@
+api module examples::cabi_soa;
+
+@soa
+pub struct MetricRow {
+    key: i64,
+    weight: f64,
+    value: f64,
+}
+
+@stable_abi
+pub struct ScanResult {
+    count: i64,
+    weighted_sum: f64,
+}
+
+pub fn arvel_soa_weighted_sum(let n: i64, let scale: f64) -> f64;
+pub fn arvel_soa_checksum(let n: i64) -> i64;

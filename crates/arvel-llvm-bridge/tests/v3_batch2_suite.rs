@@ -239,6 +239,8 @@ fn compile_and_run_arvel(tag: &str, user_files: &[(&str, &str)], debug: bool) ->
             output_exe: exe.clone(),
             profile: LinkProfile::Dev,
             split_dwarf: false,
+            kind: arvel_link::LinkKind::Executable,
+            exported_symbols: Vec::new(),
         })
         .expect("link exe");
 

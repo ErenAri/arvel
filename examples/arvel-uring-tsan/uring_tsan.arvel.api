@@ -1,0 +1,3 @@
+api module examples::uring_tsan;
+
+pub fn main() -> i64;

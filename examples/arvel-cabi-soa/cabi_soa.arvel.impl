@@ -1,0 +1,50 @@
+impl module examples::cabi_soa;
+
+import std::simd;
+
+fn arvel_soa_weighted_sum(let n: i64, let scale: f64) -> f64 {
+    let rows: SoaArena[MetricRow] = soa_arena_new(let n);
+    var i = 0;
+    while i < n {
+        let w = ((i % 7) + 1) as f64;
+        let v = ((i % 13) + 1) as f64 * scale;
+        let row = MetricRow.{ key: i, weight: w, value: v };
+        let _h = rows.insert(let row);
+        i = i + 1;
+    }
+    var total = 0.0;
+    freeze (rows as ro) {
+        let w_col = ro.col_weight();
+        let v_col = ro.col_value();
+        let w_ptr = w_col.data();
+        let v_ptr = v_col.data();
+        let bits = simd_f64x4_dot(let w_ptr, let v_ptr, let w_col.len());
+        total = rt_f64_from_bits(let bits);
+    }
+    rows.drop();
+    return total;
+}
+
+fn arvel_soa_checksum(let n: i64) -> i64 {
+    let rows: SoaArena[MetricRow] = soa_arena_new(let n);
+    var i = 0;
+    while i < n {
+        let w = 1.0;
+        let v = (i * 2) as f64;
+        let row = MetricRow.{ key: i + 1, weight: w, value: v };
+        let _h = rows.insert(let row);
+        i = i + 1;
+    }
+    var sum = 0;
+    freeze (rows as ro) {
+        let k_col = ro.col_key();
+        var j = 0;
+        let len = k_col.len();
+        while j < len {
+            sum = sum + k_col[j];
+            j = j + 1;
+        }
+    }
+    rows.drop();
+    return sum;
+}

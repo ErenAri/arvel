@@ -75,6 +75,14 @@ pub enum AirOp {
     FMin = 30,
     FMax = 31,
     CanonNan = 32,
+    FSqrt = 33,
+    FNeg = 34,
+    Sitofp = 35,
+    Fptosi = 36,
+    FpExt = 37,
+    FpTrunc = 38,
+    BitcastToI64 = 39,
+    BitcastFromI64 = 46,
 
     // Comparisons
     CmpEq = 40,
@@ -151,6 +159,9 @@ pub struct StructLayoutInfo {
     pub name: String,
     /// `(field_name, byte_offset)`
     pub fields: Vec<(String, u64)>,
+    /// `(field_name, field_type_name)` for `@soa struct` column typing & native float field access
+    pub field_types: Vec<(String, String)>,
+    pub is_soa: bool,
     pub size_bytes: u64,
     pub align_bytes: u64,
 }
@@ -177,6 +188,8 @@ pub struct LowerTypeEnv {
     pub sret_fns: rustc_hash::FxHashMap<String, u64>,
     /// Known top-level function names (for first-class function-address lowering `FnAddr`).
     pub fn_names: rustc_hash::FxHashSet<String>,
+    /// Known top-level function return scalar types (`f64`, `f32`, `bool`, `i64`).
+    pub fn_ret_types: rustc_hash::FxHashMap<String, TypeId>,
 }
 
 impl LowerTypeEnv {
@@ -215,6 +228,8 @@ impl LowerTypeEnv {
             StructLayoutInfo {
                 name: "Slice".into(),
                 fields: vec![("ptr".into(), 0), ("len".into(), 8)],
+                field_types: vec![("ptr".into(), "i64".into()), ("len".into(), "i64".into())],
+                is_soa: false,
                 size_bytes: 16,
                 align_bytes: 8,
             },
@@ -281,13 +296,25 @@ impl LowerTypeEnv {
                 NodeTag::StructDecl => {
                     let sname = ast.token_slice(src, ast.main_tokens[idx]).to_owned();
                     let ms = ast.lhs[idx] as usize;
+                    let item_flags = ast.extra_data[ms];
+                    let is_soa = (item_flags & arvel_syntax::flags::HAS_SOA) != 0;
                     let fslice = ast.extra_slice(ast.extra_data[ms + 5], ast.extra_data[ms + 6]);
                     let mut fields = Vec::with_capacity(fslice.len());
+                    let mut field_types = Vec::with_capacity(fslice.len());
                     let mut offset = 0u64;
                     for &fraw in fslice {
                         let fnid = NodeId::new(fraw);
                         let fname = ast.token_slice(src, ast.main_tokens[fnid.index()]).to_owned();
-                        fields.push((fname, offset));
+                        let fty_node = NodeId::new(ast.rhs[fnid.index()]);
+                        let fty_name = if fty_node.is_valid()
+                            && ast.tags[fty_node.index()] == NodeTag::TypePath
+                        {
+                            ast.token_slice(src, ast.main_tokens[fty_node.index()]).to_owned()
+                        } else {
+                            "i64".to_owned()
+                        };
+                        fields.push((fname.clone(), offset));
+                        field_types.push((fname, fty_name));
                         offset += 8;
                     }
                     let size_bytes = offset.max(8);
@@ -296,6 +323,8 @@ impl LowerTypeEnv {
                         StructLayoutInfo {
                             name: sname,
                             fields,
+                            field_types,
+                            is_soa,
                             size_bytes,
                             align_bytes: 8,
                         },
@@ -377,6 +406,13 @@ impl LowerTypeEnv {
                     let ret_node = NodeId::new(ast.extra_data[sms + 5]);
                     if ret_node.is_valid() && ast.tags[ret_node.index()] == NodeTag::TypePath {
                         let rname = ast.token_slice(src, ast.main_tokens[ret_node.index()]);
+                        if rname == "f64" {
+                            self.fn_ret_types.insert(fname.clone(), prim::F64);
+                        } else if rname == "f32" {
+                            self.fn_ret_types.insert(fname.clone(), prim::F32);
+                        } else if rname == "bool" {
+                            self.fn_ret_types.insert(fname.clone(), prim::BOOL);
+                        }
                         if let Some(sz) = self.aggregate_size(rname) {
                             self.sret_fns.insert(fname, sz);
                         }

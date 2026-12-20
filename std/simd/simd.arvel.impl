@@ -75,3 +75,7 @@ fn f64x4_reduce_add(let a: i64) -> i64 {
 fn f64x4_dot(let a_ptr: i64, let b_ptr: i64, let n: i64) -> i64 {
     return simd_f64x4_dot(let a_ptr, let b_ptr, let n);
 }
+
+fn f64x4_dot_fma(let a_ptr: i64, let b_ptr: i64, let n: i64) -> i64 {
+    return simd_f64x4_dot_fma(let a_ptr, let b_ptr, let n);
+}

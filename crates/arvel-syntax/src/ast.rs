@@ -182,4 +182,5 @@ pub mod flags {
     pub const HAS_SPECIALIZE: u32 = 1 << 10;
     pub const HAS_STABLE_ABI: u32 = 1 << 11;
     pub const HAS_NO_RC: u32 = 1 << 12;
+    pub const HAS_SOA: u32 = 1 << 13;
 }

@@ -63,6 +63,8 @@ fn build_and_run_canon(
             },
             split_dwarf: false,
             dynamic_components: Vec::new(),
+            kind: arvel_link::LinkKind::Executable,
+            exported_symbols: Vec::new(),
         })
         .expect("native link");
 
@@ -614,6 +616,8 @@ fn diff_13_cross_tier_abi_tier1_caller_tier2_callee() {
             profile: LinkProfile::Dev,
             split_dwarf: false,
             dynamic_components: Vec::new(),
+            kind: arvel_link::LinkKind::Executable,
+            exported_symbols: Vec::new(),
         })
         .unwrap();
 

@@ -1,0 +1,57 @@
+impl module std::uring;
+
+fn uring_new(let entries: i64, let buf_count: i64, let buf_size: i64) -> i64 {
+    return pal_uring_new(let entries, let buf_count, let buf_size);
+}
+
+fn uring_kernel_active(let ring: i64) -> i64 {
+    return pal_uring_kernel_active(let ring);
+}
+
+fn uring_leased_count(let ring: i64) -> i64 {
+    return pal_uring_leased_count(let ring);
+}
+
+fn uring_acquire_buf(let ring: i64) -> i64 {
+    return pal_uring_acquire_buf(let ring);
+}
+
+fn uring_buf_ptr(let ring: i64, let buf_handle: i64) -> i64 {
+    return pal_uring_buf_ptr(let ring, let buf_handle);
+}
+
+fn uring_buf_release(let ring: i64, let buf_handle: i64) -> i64 {
+    return pal_uring_buf_release(let ring, let buf_handle);
+}
+
+fn uring_submit_read(let ring: i64, let fd: i64, let offset: i64, let len: i64, sink buf: i64) -> i64 {
+    return pal_uring_submit_read(let ring, let fd, let offset, let len, let buf);
+}
+
+fn uring_submit_write(let ring: i64, let fd: i64, let offset: i64, let len: i64, sink buf: i64) -> i64 {
+    return pal_uring_submit_write(let ring, let fd, let offset, let len, let buf);
+}
+
+fn uring_submit_fsync(let ring: i64, let fd: i64) -> i64 {
+    return pal_uring_submit_fsync(let ring, let fd);
+}
+
+fn uring_submit_nop(let ring: i64) -> i64 {
+    return pal_uring_submit_nop(let ring);
+}
+
+fn uring_submit_batch(let ring: i64) -> i64 {
+    return pal_uring_submit_batch(let ring);
+}
+
+fn uring_wait_one(let ring: i64, let cancel_tok: i64, let out_res_ptr: i64) -> i64 {
+    return pal_uring_wait_one(let ring, let cancel_tok, let out_res_ptr);
+}
+
+fn uring_cancel_and_drain(let ring: i64, let cancel_tok: i64) -> i64 {
+    return pal_uring_cancel_and_drain(let ring, let cancel_tok);
+}
+
+fn uring_drop(let ring: i64) -> i64 {
+    return pal_uring_drop(let ring);
+}

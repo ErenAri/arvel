@@ -1,0 +1,10 @@
+api module examples::soa_tsan;
+
+@soa
+pub struct Record {
+    id: i64,
+    weight: f64,
+    value: f64,
+}
+
+pub fn main() -> i64;

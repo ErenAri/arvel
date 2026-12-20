@@ -931,7 +931,37 @@ impl<'a> BodyChecker<'a> {
         self.locks.truncate(lock_mark);
         self.scopes.pop();
         self.depth -= 1;
+        if let Some(sk) = self.find_escaping_skolem(&res_ty, self.depth) {
+            self.diags.push(
+                DiagCode::EMem008,
+                self.span_of(body),
+                format!(
+                    "branded freeze handle/slice (Skolem({}, #{})) cannot escape its 'freeze' block",
+                    sk.level, sk.brand_id
+                ),
+            );
+            return Ty::Error;
+        }
         res_ty
+    }
+
+    fn find_escaping_skolem(&self, ty: &Ty, max_level: u32) -> Option<SkolemBrand> {
+        match self.infer.resolve(ty) {
+            Ty::PinnedHandle { skolem, .. } | Ty::FrozenArena { skolem, .. } => {
+                if skolem.level > max_level {
+                    Some(skolem)
+                } else {
+                    None
+                }
+            }
+            Ty::Named { args, .. } => args
+                .iter()
+                .find_map(|a| self.find_escaping_skolem(a, max_level)),
+            Ty::Tuple(elems) => elems
+                .iter()
+                .find_map(|e| self.find_escaping_skolem(e, max_level)),
+            _ => None,
+        }
     }
 
     fn check_call_expr(&mut self, expr: NodeId) -> Ty {
@@ -961,7 +991,7 @@ impl<'a> BodyChecker<'a> {
 
         // Handle mutating Arena methods (`insert`, `remove`, `with_mut`, `with2_mut`) against `freeze`!
         if let (Some(rpath), Some(mname)) = (&method_receiver_path, &method_name)
-            && matches!(mname.as_str(), "insert" | "remove" | "with_mut" | "with2_mut" | "clear")
+            && matches!(mname.as_str(), "insert" | "remove" | "with_mut" | "with2_mut" | "clear" | "drop")
         {
             self.check_access(rpath, AccessMode::Write, span);
         }
@@ -1031,6 +1061,17 @@ impl<'a> BodyChecker<'a> {
         {
             return Ty::Named {
                 name: "Option".into(),
+                args: vec![Ty::PinnedHandle { elem, skolem }],
+            };
+        }
+
+        // Special return-type synthesis for `ro_soa.col_<field>()` -> Skolem-branded `Slice` (cannot escape `freeze`!)
+        if let Some(ref m) = method_name
+            && m.starts_with("col_")
+            && let Some(Ty::FrozenArena { elem, skolem }) = receiver_ty
+        {
+            return Ty::Named {
+                name: "Slice".into(),
                 args: vec![Ty::PinnedHandle { elem, skolem }],
             };
         }

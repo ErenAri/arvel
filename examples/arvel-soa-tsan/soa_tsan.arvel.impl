@@ -1,0 +1,74 @@
+impl module examples::soa_tsan;
+
+import std::simd;
+
+priv fn worker_scan(let arg: i64) -> i64 {
+    let w_ptr = pal_load_i64(let arg + 0);
+    let v_ptr = pal_load_i64(let arg + 8);
+    let len = pal_load_i64(let arg + 16);
+    let out_ptr = pal_load_i64(let arg + 24);
+    let bits = simd_f64x4_dot(let w_ptr, let v_ptr, let len);
+    pal_store_i64(let out_ptr, let bits);
+    return 0;
+}
+
+fn main() -> i64 {
+    let n = 65536;
+    let rows: SoaArena[Record] = soa_arena_new(let n);
+    var i = 0;
+    while i < n {
+        let w = ((i % 7) + 1) as f64;
+        let v = ((i % 13) + 1) as f64;
+        let rec = Record.{ id: i, weight: w, value: v };
+        let _h = rows.insert(let rec);
+        i = i + 1;
+    }
+
+    let t0 = pal_time_monotonic_ns();
+    var total_bits = 0;
+    freeze (rows as ro) {
+        let w_col = ro.col_weight();
+        let v_col = ro.col_value();
+        let w_base = w_col.data();
+        let v_base = v_col.data();
+        let half = w_col.len() / 2;
+
+        let out_a = pal_alloc(let 8);
+        let out_b = pal_alloc(let 8);
+        let arg_a = pal_alloc(let 32);
+        let arg_b = pal_alloc(let 32);
+
+        pal_store_i64(let arg_a + 0, let w_base);
+        pal_store_i64(let arg_a + 8, let v_base);
+        pal_store_i64(let arg_a + 16, let half);
+        pal_store_i64(let arg_a + 24, let out_a);
+
+        pal_store_i64(let arg_b + 0, let w_base + half * 8);
+        pal_store_i64(let arg_b + 8, let v_base + half * 8);
+        pal_store_i64(let arg_b + 16, let w_col.len() - half);
+        pal_store_i64(let arg_b + 24, let out_b);
+
+        let scope = pal_scope_new();
+        let _s1 = pal_scope_spawn_i64(let scope, let worker_scan, let arg_a);
+        let _s2 = pal_scope_spawn_i64(let scope, let worker_scan, let arg_b);
+        let _j = pal_scope_join_all(let scope);
+        let _d = pal_scope_drop(let scope);
+
+        let sum_a = rt_f64_from_bits(let pal_load_i64(let out_a));
+        let sum_b = rt_f64_from_bits(let pal_load_i64(let out_b));
+        let sum = sum_a + sum_b;
+        print_f64_fixed6(let sum);
+        total_bits = sum as i64;
+
+        pal_free(let out_a);
+        pal_free(let out_b);
+        pal_free(let arg_a);
+        pal_free(let arg_b);
+    }
+    let dt_ns = pal_time_monotonic_ns() - t0;
+    rows.drop();
+    if dt_ns < 0 {
+        return -1;
+    }
+    return total_bits;
+}

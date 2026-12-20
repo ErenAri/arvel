@@ -123,6 +123,8 @@ fn build_and_run_canon(
             },
             split_dwarf: false,
             dynamic_components: Vec::new(),
+            kind: arvel_link::LinkKind::Executable,
+            exported_symbols: Vec::new(),
         })
         .expect("native link");
 

@@ -54,6 +54,68 @@ fn unescape_string_lit(raw: &str) -> Vec<u8> {
     out
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VecElemKind {
+    U8,
+    I32,
+    I64,
+    F32,
+    F64,
+}
+
+impl VecElemKind {
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "u8" => Some(Self::U8),
+            "i32" => Some(Self::I32),
+            "i64" => Some(Self::I64),
+            "f32" => Some(Self::F32),
+            "f64" => Some(Self::F64),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ContainerTy {
+    Vec(VecElemKind),
+    Slice(VecElemKind),
+    SoaArena(String),
+}
+
+fn parse_container_ty(ast: &Ast, src: &str, ty_node: NodeId) -> Option<ContainerTy> {
+    if !ty_node.is_valid() || ast.tags[ty_node.index()] != NodeTag::TypePath {
+        return None;
+    }
+    let base = ast.token_slice(src, ast.main_tokens[ty_node.index()]);
+    let ms = ast.lhs[ty_node.index()] as usize;
+    if ms + 4 > ast.extra_data.len() {
+        return None;
+    }
+    let args = ast.extra_slice(ast.extra_data[ms + 2], ast.extra_data[ms + 3]);
+    let arg0 = args.first().copied().map(NodeId::new)?;
+    if !arg0.is_valid() || ast.tags[arg0.index()] != NodeTag::TypePath {
+        return None;
+    }
+    let inner = ast.token_slice(src, ast.main_tokens[arg0.index()]);
+    match base {
+        "Vec" => VecElemKind::from_name(inner).map(ContainerTy::Vec),
+        "Slice" => VecElemKind::from_name(inner).map(ContainerTy::Slice),
+        "SoaArena" => Some(ContainerTy::SoaArena(inner.to_owned())),
+        _ => None,
+    }
+}
+
+fn emit_call_sym(b: &mut BraunBuilder, sym: &str, args: &[InstId], ret_ty: arvel_base::TypeId) -> InstId {
+    let sym_id = b.body.push_symbol(sym);
+    let extra_start = b.body.extra_u32.len() as u32;
+    b.body.extra_u32.push(sym_id);
+    for a in args {
+        b.body.extra_u32.push(a.0);
+    }
+    b.body.push_inst(AirOp::Call, 0, ret_ty, extra_start, args.len() as u32, b.cur_block)
+}
+
 pub struct BraunBuilder {
     pub body: AirBody,
     pub cur_block: BlockId,
@@ -74,6 +136,14 @@ pub struct BraunBuilder {
     var_struct_ty: FxHashMap<VarId, String>,
     /// Instruction -> known struct type name
     inst_struct_ty: FxHashMap<InstId, String>,
+    /// Variable -> known container type (`Vec[T]`, `Slice[T]`, `SoaArena[Row]`)
+    var_container_ty: FxHashMap<VarId, ContainerTy>,
+    /// Variable -> known primitive type (`f64`, `f32`, `bool`, `i64`) for unsealed loop Phis
+    var_prim_ty: FxHashMap<VarId, arvel_base::TypeId>,
+    /// Instruction -> known container type
+    inst_container_ty: FxHashMap<InstId, ContainerTy>,
+    /// Expected container type for type-directed `vec_zeros`/`vec_new`/`soa_arena_new`
+    pending_container_ty: Option<ContainerTy>,
     /// Hidden `sret` destination pointer + byte size if current fn returns a multi-word aggregate
     sret_slot: Option<(InstId, u64)>,
 }
@@ -92,6 +162,10 @@ impl BraunBuilder {
             loop_stack: Vec::new(),
             var_struct_ty: FxHashMap::default(),
             inst_struct_ty: FxHashMap::default(),
+            var_container_ty: FxHashMap::default(),
+            var_prim_ty: FxHashMap::default(),
+            inst_container_ty: FxHashMap::default(),
+            pending_container_ty: None,
             sret_slot: None,
         }
     }
@@ -119,6 +193,10 @@ impl BraunBuilder {
 
     pub fn write_variable(&mut self, var: VarId, block: BlockId, val: InstId) {
         let val = self.resolve(val);
+        let vt = self.body.types[val.index()];
+        if vt == prim::F64 || vt == prim::F32 || vt == prim::BOOL {
+            self.var_prim_ty.insert(var, vt);
+        }
         self.current_def.insert((var, block), val);
     }
 
@@ -130,11 +208,12 @@ impl BraunBuilder {
     }
 
     fn read_variable_recursive(&mut self, var: VarId, block: BlockId) -> InstId {
+        let phi_ty = self.var_prim_ty.get(&var).copied().unwrap_or(prim::I64);
         let val = if !self.body.cfg_blocks[block.index()].sealed {
             // Incomplete CFG (e.g., loop header): insert placeholder Phi
             let phi = self
                 .body
-                .push_inst(AirOp::Phi, 0, prim::I64, 0, 0, block);
+                .push_inst(AirOp::Phi, 0, phi_ty, 0, 0, block);
             self.phi_operands.insert(phi, Vec::new());
             self.incomplete_phis.entry(block).or_default().push((var, phi));
             phi
@@ -143,7 +222,7 @@ impl BraunBuilder {
             if preds.is_empty() {
                 // Zero `undef` in ARVEL: reading an undefined var in a root block emits `UnreachableTrap`
                 self.body
-                    .push_inst(AirOp::UnreachableTrap, 0, prim::I64, 0, 0, block)
+                    .push_inst(AirOp::UnreachableTrap, 0, phi_ty, 0, 0, block)
             } else if preds.len() == 1 {
                 // Optimize common case: single predecessor needs no Phi
                 self.read_variable(var, preds[0])
@@ -151,7 +230,7 @@ impl BraunBuilder {
                 // Break potential cycles with operandless Phi first
                 let phi = self
                     .body
-                    .push_inst(AirOp::Phi, 0, prim::I64, 0, 0, block);
+                    .push_inst(AirOp::Phi, 0, phi_ty, 0, 0, block);
                 self.phi_operands.insert(phi, Vec::new());
                 self.write_variable(var, block, phi);
                 self.add_phi_operands(var, phi, block)
@@ -178,8 +257,9 @@ impl BraunBuilder {
         self.body.rhs[phi.index()] = ops.len() as u32;
         if let Some(&(_, first_v)) = ops.first() {
             let fv = self.resolve(first_v);
-            if self.body.types[fv.index()] == prim::BOOL {
-                self.body.types[phi.index()] = prim::BOOL;
+            let ft = self.body.types[fv.index()];
+            if ft == prim::BOOL || ft == prim::F64 || ft == prim::F32 {
+                self.body.types[phi.index()] = ft;
             }
         }
         self.phi_operands.insert(phi, ops);
@@ -313,6 +393,15 @@ impl BraunBuilder {
             | AirOp::CmpLe
             | AirOp::CmpGt
             | AirOp::CmpGe => prim::BOOL,
+            AirOp::FAdd | AirOp::FSub | AirOp::FMul | AirOp::FDiv => {
+                if self.body.types[lhs.index()] == prim::F32
+                    || self.body.types[rhs.index()] == prim::F32
+                {
+                    prim::F32
+                } else {
+                    prim::F64
+                }
+            }
             _ => self.body.types[lhs.index()],
         };
         self.body.push_inst(op, flags, ty, lhs.0, rhs.0, blk)
@@ -359,6 +448,10 @@ impl BraunBuilder {
                 | AirOp::Mul
                 | AirOp::Div
                 | AirOp::Rem
+                | AirOp::FAdd
+                | AirOp::FSub
+                | AirOp::FMul
+                | AirOp::FDiv
                 | AirOp::BitAnd
                 | AirOp::BitOr
                 | AirOp::BitXor
@@ -379,8 +472,23 @@ impl BraunBuilder {
                 | AirOp::Load
                 | AirOp::FieldPtr
                 | AirOp::PtrToInt
-                | AirOp::IntToPtr => {
+                | AirOp::IntToPtr
+                | AirOp::FSqrt
+                | AirOp::FNeg
+                | AirOp::Sitofp
+                | AirOp::Fptosi
+                | AirOp::FpExt
+                | AirOp::FpTrunc
+                | AirOp::BitcastToI64
+                | AirOp::BitcastFromI64 => {
                     self.body.lhs[i] = self.resolve(InstId::new(self.body.lhs[i])).0;
+                }
+                AirOp::Fma => {
+                    let start = self.body.lhs[i] as usize;
+                    for k in 0..3 {
+                        let vi = InstId::new(self.body.extra_u32[start + k]);
+                        self.body.extra_u32[start + k] = self.resolve(vi).0;
+                    }
                 }
                 AirOp::Phi => {
                     let start = self.body.lhs[i] as usize;
@@ -493,22 +601,36 @@ pub fn lower_fn_body_to_air_with_env(
             let pname = ast.token_slice(src, ast.main_tokens[pn.index()]);
             let pline = line_of_offset(src, ast.tokens.starts[ast.main_tokens[pn.index()].index()]);
             let var = b.intern_var(pname);
+            let pty_n = NodeId::new(ast.rhs[pn.index()]);
+            let param_air_ty = if pty_n.is_valid() && ast.tags[pty_n.index()] == NodeTag::TypePath {
+                match ast.token_slice(src, ast.main_tokens[pty_n.index()]) {
+                    "f64" => prim::F64,
+                    "f32" => prim::F32,
+                    "bool" => prim::BOOL,
+                    _ => prim::I64,
+                }
+            } else {
+                prim::I64
+            };
             let pinst = b.body.push_inst(
                 AirOp::Param,
                 0,
-                prim::I64,
+                param_air_ty,
                 pidx as u32 + param_offset,
                 0,
                 BlockId::ENTRY,
             );
             b.write_variable(var, BlockId::ENTRY, pinst);
-            // Record struct type annotation on parameter if present
-            let pty_n = NodeId::new(ast.rhs[pn.index()]);
+            // Record struct / container type annotation on parameter if present
             if pty_n.is_valid() && ast.tags[pty_n.index()] == NodeTag::TypePath {
                 let tname = ast.token_slice(src, ast.main_tokens[pty_n.index()]);
                 if env.structs.contains_key(tname) {
                     b.var_struct_ty.insert(var, tname.to_owned());
                     b.inst_struct_ty.insert(pinst, tname.to_owned());
+                }
+                if let Some(cty) = parse_container_ty(ast, src, pty_n) {
+                    b.var_container_ty.insert(var, cty.clone());
+                    b.inst_container_ty.insert(pinst, cty);
                 }
             }
             b.body.debug_locals.push(AirDebugLocal {
@@ -565,6 +687,27 @@ fn lower_block(
     last
 }
 
+fn resolve_container_type_for_expr(
+    b: &BraunBuilder,
+    ast: &Ast,
+    src: &str,
+    expr: NodeId,
+    val_inst: InstId,
+) -> Option<ContainerTy> {
+    if let Some(c) = b.inst_container_ty.get(&val_inst) {
+        return Some(c.clone());
+    }
+    if expr.is_valid() && ast.tags[expr.index()] == NodeTag::IdentExpr {
+        let name = ast.token_slice(src, ast.main_tokens[expr.index()]);
+        if let Some(&var) = b.var_names.get(name)
+            && let Some(c) = b.var_container_ty.get(&var)
+        {
+            return Some(c.clone());
+        }
+    }
+    None
+}
+
 fn resolve_struct_type_for_expr(
     b: &BraunBuilder,
     ast: &Ast,
@@ -600,13 +743,29 @@ fn lower_stmt(
             let pat = NodeId::new(ast.extra_data[ms + 1]);
             let ty_node = NodeId::new(ast.extra_data[ms + 2]);
             let init = NodeId::new(ast.extra_data[ms + 3]);
-            let val = lower_expr(b, ast, src, init, env);
+            let parsed_cty = parse_container_ty(ast, src, ty_node);
+            b.pending_container_ty = parsed_cty.clone();
+            let mut val = lower_expr(b, ast, src, init, env);
+            b.pending_container_ty = None;
+            // Coerce f64 float literal to f32 when explicitly annotated `: f32`
+            if ty_node.is_valid() && ast.tags[ty_node.index()] == NodeTag::TypePath {
+                let tname = ast.token_slice(src, ast.main_tokens[ty_node.index()]);
+                if tname == "f32" && b.body.types[val.index()] == prim::F64 {
+                    val = b.body.push_inst(AirOp::FpTrunc, 0, prim::F32, val.0, 0, b.cur_block);
+                }
+            }
             if ast.tags[pat.index()] == NodeTag::PatIdent {
                 let name = ast.token_slice(src, ast.main_tokens[pat.index()]);
                 let line = line_of_offset(src, ast.tokens.starts[ast.main_tokens[pat.index()].index()]);
                 let var = b.intern_var(name);
                 b.write_variable(var, b.cur_block, val);
-                // Track struct type from explicit annotation or initializer expression
+                // Track struct / container type from explicit annotation or initializer expression
+                if let Some(cty) = parsed_cty {
+                    b.var_container_ty.insert(var, cty.clone());
+                    b.inst_container_ty.insert(val, cty);
+                } else if let Some(cty) = b.inst_container_ty.get(&val).cloned() {
+                    b.var_container_ty.insert(var, cty);
+                }
                 if ty_node.is_valid() && ast.tags[ty_node.index()] == NodeTag::TypePath {
                     let tname = ast.token_slice(src, ast.main_tokens[ty_node.index()]);
                     if env.structs.contains_key(tname) {
@@ -637,19 +796,68 @@ fn lower_stmt(
                 let final_val = match op_tok {
                     TokenTag::PlusEq => {
                         let old = b.read_variable(var, b.cur_block);
-                        b.emit_binop(AirOp::Add, air_flags::ARITH_TRAP, old, rval)
+                        let ft = b.body.types[old.index()];
+                        if ft == prim::F64 || ft == prim::F32 {
+                            b.emit_binop(AirOp::FAdd, air_flags::FP_STRICT, old, rval)
+                        } else {
+                            b.emit_binop(AirOp::Add, air_flags::ARITH_TRAP, old, rval)
+                        }
                     }
                     TokenTag::MinusEq => {
                         let old = b.read_variable(var, b.cur_block);
-                        b.emit_binop(AirOp::Sub, air_flags::ARITH_TRAP, old, rval)
+                        let ft = b.body.types[old.index()];
+                        if ft == prim::F64 || ft == prim::F32 {
+                            b.emit_binop(AirOp::FSub, air_flags::FP_STRICT, old, rval)
+                        } else {
+                            b.emit_binop(AirOp::Sub, air_flags::ARITH_TRAP, old, rval)
+                        }
                     }
                     TokenTag::StarEq => {
                         let old = b.read_variable(var, b.cur_block);
-                        b.emit_binop(AirOp::Mul, air_flags::ARITH_TRAP, old, rval)
+                        let ft = b.body.types[old.index()];
+                        if ft == prim::F64 || ft == prim::F32 {
+                            b.emit_binop(AirOp::FMul, air_flags::FP_STRICT, old, rval)
+                        } else {
+                            b.emit_binop(AirOp::Mul, air_flags::ARITH_TRAP, old, rval)
+                        }
                     }
                     _ => rval,
                 };
                 b.write_variable(var, b.cur_block, final_val);
+            } else if ast.tags[lhs.index()] == NodeTag::IndexExpr {
+                // Zero-cost typed `Vec[T]` indexed store: `v[i] = x`
+                let base_node = NodeId::new(ast.lhs[lhs.index()]);
+                let idx_node = NodeId::new(ast.rhs[lhs.index()]);
+                let base_val = lower_expr(b, ast, src, base_node, env);
+                let idx_val = lower_expr(b, ast, src, idx_node, env);
+                let cty = resolve_container_type_for_expr(b, ast, src, base_node, base_val);
+                match cty {
+                    Some(ContainerTy::Vec(VecElemKind::F64)) => {
+                        let bits = if b.body.types[rval.index()] == prim::F64 {
+                            b.body.push_inst(AirOp::BitcastToI64, 0, prim::I64, rval.0, 0, b.cur_block)
+                        } else {
+                            rval
+                        };
+                        emit_call_sym(b, "rt_f64buf_set_bits", &[base_val, idx_val, bits], prim::I64);
+                    }
+                    Some(ContainerTy::Vec(VecElemKind::F32)) => {
+                        let bits = if b.body.types[rval.index()] == prim::F32 {
+                            b.body.push_inst(AirOp::BitcastToI64, 0, prim::I64, rval.0, 0, b.cur_block)
+                        } else {
+                            rval
+                        };
+                        emit_call_sym(b, "rt_f32buf_set_bits", &[base_val, idx_val, bits], prim::I64);
+                    }
+                    Some(ContainerTy::Vec(VecElemKind::I32)) => {
+                        emit_call_sym(b, "rt_i32buf_set", &[base_val, idx_val, rval], prim::I64);
+                    }
+                    Some(ContainerTy::Vec(VecElemKind::U8)) => {
+                        emit_call_sym(b, "rt_u8buf_set", &[base_val, idx_val, rval], prim::I64);
+                    }
+                    _ => {
+                        emit_call_sym(b, "rt_buf_set", &[base_val, idx_val, rval], prim::I64);
+                    }
+                }
             } else if ast.tags[lhs.index()] == NodeTag::FieldExpr {
                 // Native struct field store: `p.x = val;` / `p.x += val;`
                 let base_node = NodeId::new(ast.lhs[lhs.index()]);
@@ -842,6 +1050,9 @@ fn lower_expr(
             if let Some(st) = b.var_struct_ty.get(&var).cloned() {
                 b.inst_struct_ty.insert(inst, st);
             }
+            if let Some(ct) = b.var_container_ty.get(&var).cloned() {
+                b.inst_container_ty.insert(inst, ct);
+            }
             inst
         }
         NodeTag::PathSegExpr => {
@@ -872,7 +1083,11 @@ fn lower_expr(
             for (fi, fraw) in fields_raw.iter().enumerate() {
                 let fnid = NodeId::new(*fraw);
                 let fname = ast.token_slice(src, ast.main_tokens[fnid.index()]);
-                let fval = lower_expr(b, ast, src, NodeId::new(ast.lhs[fnid.index()]), env);
+                let mut fval = lower_expr(b, ast, src, NodeId::new(ast.lhs[fnid.index()]), env);
+                let ft = b.body.types[fval.index()];
+                if ft == prim::F64 || ft == prim::F32 {
+                    fval = b.body.push_inst(AirOp::BitcastToI64, 0, prim::I64, fval.0, 0, b.cur_block);
+                }
                 let off = env
                     .field_offset(Some(&sname), fname)
                     .unwrap_or((fi * 8) as u64) as u32;
@@ -894,13 +1109,29 @@ fn lower_expr(
             let base_val = lower_expr(b, ast, src, base_node, env);
             let st_name = resolve_struct_type_for_expr(b, ast, src, base_node, base_val);
             let off = env.field_offset(st_name.as_deref(), field_name).unwrap_or(0) as u32;
+            let f_air_ty = st_name
+                .as_deref()
+                .and_then(|sn| env.structs.get(sn))
+                .and_then(|st| st.field_types.iter().find(|(f, _)| f == field_name))
+                .map(|(_, tn)| match tn.as_str() {
+                    "f64" => prim::F64,
+                    "f32" => prim::F32,
+                    "bool" => prim::BOOL,
+                    _ => prim::I64,
+                })
+                .unwrap_or(prim::I64);
             let base_ptr = b
                 .body
                 .push_inst(AirOp::IntToPtr, 0, prim::I64, base_val.0, 0, b.cur_block);
             let fp = b
                 .body
                 .push_inst(AirOp::FieldPtr, 0, prim::I64, base_ptr.0, off, b.cur_block);
-            b.body.push_inst(AirOp::Load, 0, prim::I64, fp.0, 0, b.cur_block)
+            let raw = b.body.push_inst(AirOp::Load, 0, prim::I64, fp.0, 0, b.cur_block);
+            if f_air_ty == prim::F64 || f_air_ty == prim::F32 {
+                b.body.push_inst(AirOp::BitcastFromI64, 0, f_air_ty, raw.0, 0, b.cur_block)
+            } else {
+                raw
+            }
         }
         NodeTag::TryExpr => {
             // Postfix `?`: checks Result tag (0 = Ok, non-zero = Err); early-returns Err or extracts Ok payload
@@ -932,13 +1163,59 @@ fn lower_expr(
             let inner = lower_expr(b, ast, src, NodeId::new(ast.lhs[idx]), env);
             let tok = ast.tokens.tags[ast.main_tokens[idx].index()];
             if tok == TokenTag::Minus {
-                let zero = b.body.push_int_const(0, prim::I64, b.cur_block);
-                b.emit_binop(AirOp::Sub, air_flags::ARITH_TRAP, zero, inner)
+                let it = b.body.types[inner.index()];
+                if it == prim::F64 || it == prim::F32 {
+                    b.body.push_inst(AirOp::FNeg, air_flags::FP_STRICT, it, inner.0, 0, b.cur_block)
+                } else {
+                    let zero = b.body.push_int_const(0, prim::I64, b.cur_block);
+                    b.emit_binop(AirOp::Sub, air_flags::ARITH_TRAP, zero, inner)
+                }
             } else if tok == TokenTag::Bang {
                 let f = b.body.push_bool_const(false, b.cur_block);
                 b.emit_binop(AirOp::CmpEq, 0, inner, f)
             } else {
                 inner
+            }
+        }
+        NodeTag::IndexExpr => {
+            let base_node = NodeId::new(ast.lhs[idx]);
+            let idx_node = NodeId::new(ast.rhs[idx]);
+            let base_val = lower_expr(b, ast, src, base_node, env);
+            let idx_val = lower_expr(b, ast, src, idx_node, env);
+            let cty = resolve_container_type_for_expr(b, ast, src, base_node, base_val);
+            match cty {
+                Some(ContainerTy::Vec(VecElemKind::F64)) => {
+                    let bits = emit_call_sym(b, "rt_f64buf_get_bits", &[base_val, idx_val], prim::I64);
+                    b.body.push_inst(AirOp::BitcastFromI64, 0, prim::F64, bits.0, 0, b.cur_block)
+                }
+                Some(ContainerTy::Vec(VecElemKind::F32)) => {
+                    let bits = emit_call_sym(b, "rt_f32buf_get_bits", &[base_val, idx_val], prim::I64);
+                    b.body.push_inst(AirOp::BitcastFromI64, 0, prim::F32, bits.0, 0, b.cur_block)
+                }
+                Some(ContainerTy::Vec(VecElemKind::I32)) => {
+                    emit_call_sym(b, "rt_i32buf_get", &[base_val, idx_val], prim::I64)
+                }
+                Some(ContainerTy::Vec(VecElemKind::U8)) => {
+                    emit_call_sym(b, "rt_u8buf_get", &[base_val, idx_val], prim::I64)
+                }
+                Some(ContainerTy::Slice(VecElemKind::F64)) => {
+                    let bits = emit_call_sym(b, "rt_slice_get_f64", &[base_val, idx_val], prim::I64);
+                    b.body.push_inst(AirOp::BitcastFromI64, 0, prim::F64, bits.0, 0, b.cur_block)
+                }
+                Some(ContainerTy::Slice(VecElemKind::F32)) => {
+                    let bits = emit_call_sym(b, "rt_slice_get_f32", &[base_val, idx_val], prim::I64);
+                    b.body.push_inst(AirOp::BitcastFromI64, 0, prim::F32, bits.0, 0, b.cur_block)
+                }
+                Some(ContainerTy::Slice(VecElemKind::I32)) => {
+                    emit_call_sym(b, "rt_slice_get_i32", &[base_val, idx_val], prim::I64)
+                }
+                Some(ContainerTy::Slice(VecElemKind::U8)) => {
+                    emit_call_sym(b, "rt_slice_get_u8", &[base_val, idx_val], prim::I64)
+                }
+                Some(ContainerTy::Slice(VecElemKind::I64)) => {
+                    emit_call_sym(b, "rt_slice_get_i64", &[base_val, idx_val], prim::I64)
+                }
+                _ => emit_call_sym(b, "rt_buf_get", &[base_val, idx_val], prim::I64),
             }
         }
         NodeTag::BinaryExpr => {
@@ -966,6 +1243,25 @@ fn lower_expr(
             }
             let l = lower_expr(b, ast, src, NodeId::new(ast.lhs[idx]), env);
             let r = lower_expr(b, ast, src, NodeId::new(ast.rhs[idx]), env);
+            let lt = b.body.types[l.index()];
+            let rt = b.body.types[r.index()];
+            let is_fp = lt == prim::F64 || lt == prim::F32 || rt == prim::F64 || rt == prim::F32;
+            if is_fp {
+                let (op, fl) = match tok {
+                    TokenTag::Plus => (AirOp::FAdd, air_flags::FP_STRICT),
+                    TokenTag::Minus => (AirOp::FSub, air_flags::FP_STRICT),
+                    TokenTag::Star => (AirOp::FMul, air_flags::FP_STRICT),
+                    TokenTag::Slash => (AirOp::FDiv, air_flags::FP_STRICT),
+                    TokenTag::EqEq => (AirOp::CmpEq, 0),
+                    TokenTag::BangEq => (AirOp::CmpNe, 0),
+                    TokenTag::Lt => (AirOp::CmpLt, 0),
+                    TokenTag::LtEq => (AirOp::CmpLe, 0),
+                    TokenTag::Gt => (AirOp::CmpGt, 0),
+                    TokenTag::GtEq => (AirOp::CmpGe, 0),
+                    _ => (AirOp::FAdd, air_flags::FP_STRICT),
+                };
+                return b.emit_binop(op, fl, l, r);
+            }
             let (op, fl) = match tok {
                 TokenTag::Plus => (AirOp::Add, air_flags::ARITH_TRAP),
                 TokenTag::Minus => (AirOp::Sub, air_flags::ARITH_TRAP),
@@ -993,7 +1289,41 @@ fn lower_expr(
             };
             b.emit_binop(op, fl, l, r)
         }
-        NodeTag::CastExpr => lower_expr(b, ast, src, NodeId::new(ast.lhs[idx]), env),
+        NodeTag::CastExpr => {
+            let inner = lower_expr(b, ast, src, NodeId::new(ast.lhs[idx]), env);
+            let ty_node = NodeId::new(ast.rhs[idx]);
+            if ty_node.is_valid() && ast.tags[ty_node.index()] == NodeTag::TypePath {
+                let target = ast.token_slice(src, ast.main_tokens[ty_node.index()]);
+                let src_ty = b.body.types[inner.index()];
+                match target {
+                    "f64" => {
+                        if src_ty == prim::F64 {
+                            return inner;
+                        } else if src_ty == prim::F32 {
+                            return b.body.push_inst(AirOp::FpExt, 0, prim::F64, inner.0, 0, b.cur_block);
+                        } else {
+                            return b.body.push_inst(AirOp::Sitofp, 0, prim::F64, inner.0, 0, b.cur_block);
+                        }
+                    }
+                    "f32" => {
+                        if src_ty == prim::F32 {
+                            return inner;
+                        } else if src_ty == prim::F64 {
+                            return b.body.push_inst(AirOp::FpTrunc, 0, prim::F32, inner.0, 0, b.cur_block);
+                        } else {
+                            return b.body.push_inst(AirOp::Sitofp, 0, prim::F32, inner.0, 0, b.cur_block);
+                        }
+                    }
+                    "i64" | "i32" | "u8" => {
+                        if src_ty == prim::F64 || src_ty == prim::F32 {
+                            return b.body.push_inst(AirOp::Fptosi, 0, prim::I64, inner.0, 0, b.cur_block);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            inner
+        }
         NodeTag::FreezeExpr => {
             let ms = ast.lhs[idx] as usize;
             let binds: Vec<u32> = ast
@@ -1016,6 +1346,12 @@ fn lower_expr(
                     };
                     let alias_var = b.intern_var(alias_name);
                     b.write_variable(alias_var, b.cur_block, root_val);
+                    if let Some(ct) = b.var_container_ty.get(&root_var).cloned() {
+                        b.var_container_ty.insert(alias_var, ct);
+                    }
+                    if let Some(st) = b.var_struct_ty.get(&root_var).cloned() {
+                        b.var_struct_ty.insert(alias_var, st);
+                    }
                 }
             }
             lower_block(b, ast, src, body_n, env)
@@ -1244,13 +1580,193 @@ fn lower_expr(
                     arg_ids.push(lower_expr(b, ast, src, aexpr, env));
                 }
             }
-            // Method-call syntax (`recv.method(...)`) without concrete vtable resolution evaluates receiver & args
+            // Method-call syntax (`recv.method(...)`) for Vec[T], Slice[T], SoaArena[Row]
             if ast.tags[callee.index()] == NodeTag::FieldExpr {
-                let recv = lower_expr(b, ast, src, NodeId::new(ast.lhs[callee.index()]), env);
-                return arg_ids.first().copied().unwrap_or(recv);
+                let recv_node = NodeId::new(ast.lhs[callee.index()]);
+                let mname = ast.token_slice(src, ast.main_tokens[callee.index()]);
+                let recv = lower_expr(b, ast, src, recv_node, env);
+                let cty = resolve_container_type_for_expr(b, ast, src, recv_node, recv);
+                match (cty, mname) {
+                    (Some(ContainerTy::Vec(ek)), "len") => {
+                        let sym = match ek {
+                            VecElemKind::F64 => "rt_f64buf_len",
+                            VecElemKind::F32 => "rt_f32buf_len",
+                            VecElemKind::I32 => "rt_i32buf_len",
+                            VecElemKind::U8 => "rt_u8buf_len",
+                            VecElemKind::I64 => "rt_buf_len",
+                        };
+                        return emit_call_sym(b, sym, &[recv], prim::I64);
+                    }
+                    (Some(ContainerTy::Vec(ek)), "data") | (Some(ContainerTy::Vec(ek)), "as_ptr") => {
+                        let sym = match ek {
+                            VecElemKind::F64 => "rt_f64buf_data",
+                            VecElemKind::F32 => "rt_f32buf_data",
+                            VecElemKind::I32 => "rt_i32buf_data",
+                            VecElemKind::U8 => "rt_u8buf_data",
+                            VecElemKind::I64 => "rt_buf_data",
+                        };
+                        return emit_call_sym(b, sym, &[recv], prim::I64);
+                    }
+                    (Some(ContainerTy::Vec(ek)), "drop") => {
+                        let sym = match ek {
+                            VecElemKind::F64 => "rt_f64buf_drop",
+                            VecElemKind::F32 => "rt_f32buf_drop",
+                            VecElemKind::I32 => "rt_i32buf_drop",
+                            VecElemKind::U8 => "rt_u8buf_drop",
+                            VecElemKind::I64 => "rt_buf_drop",
+                        };
+                        return emit_call_sym(b, sym, &[recv], prim::I64);
+                    }
+                    (Some(ContainerTy::Vec(ek)), "push") if !arg_ids.is_empty() => {
+                        let mut v = arg_ids[0];
+                        let sym = match ek {
+                            VecElemKind::F64 => {
+                                if b.body.types[v.index()] == prim::F64 {
+                                    v = b.body.push_inst(AirOp::BitcastToI64, 0, prim::I64, v.0, 0, b.cur_block);
+                                }
+                                "rt_f64buf_push_bits"
+                            }
+                            VecElemKind::F32 => {
+                                if b.body.types[v.index()] == prim::F32 {
+                                    v = b.body.push_inst(AirOp::BitcastToI64, 0, prim::I64, v.0, 0, b.cur_block);
+                                }
+                                "rt_f32buf_push_bits"
+                            }
+                            VecElemKind::I32 => "rt_i32buf_push",
+                            VecElemKind::U8 => "rt_u8buf_push",
+                            VecElemKind::I64 => "rt_buf_push",
+                        };
+                        return emit_call_sym(b, sym, &[recv, v], prim::I64);
+                    }
+                    (Some(ContainerTy::Slice(_)), "len") => {
+                        return emit_call_sym(b, "rt_slice_len", &[recv], prim::I64);
+                    }
+                    (Some(ContainerTy::Slice(_)), "data") | (Some(ContainerTy::Slice(_)), "as_ptr") => {
+                        return emit_call_sym(b, "rt_slice_data", &[recv], prim::I64);
+                    }
+                    (Some(ContainerTy::SoaArena(sname)), "insert") if !arg_ids.is_empty() => {
+                        let ncols = env.structs.get(&sname).map_or(1, |s| s.fields.len()) as i64;
+                        let nc = b.body.push_int_const(ncols, prim::I64, b.cur_block);
+                        return emit_call_sym(b, "rt_soa_arena_insert", &[recv, arg_ids[0], nc], prim::I64);
+                    }
+                    (Some(ContainerTy::SoaArena(_)), "remove") if !arg_ids.is_empty() => {
+                        return emit_call_sym(b, "rt_soa_arena_remove", &[recv, arg_ids[0]], prim::I64);
+                    }
+                    (Some(ContainerTy::SoaArena(sname)), "get") if !arg_ids.is_empty() => {
+                        let sz = env.structs.get(&sname).map_or(16, |s| s.size_bytes) as u32;
+                        let slot = b.body.push_inst(AirOp::Alloca, 0, prim::I64, sz, 8, b.cur_block);
+                        let slot_i64 = b.body.push_inst(AirOp::PtrToInt, 0, prim::I64, slot.0, 0, b.cur_block);
+                        emit_call_sym(b, "rt_soa_arena_get", &[recv, arg_ids[0], slot_i64], prim::I64);
+                        b.inst_struct_ty.insert(slot_i64, sname);
+                        return slot_i64;
+                    }
+                    (Some(ContainerTy::SoaArena(_)), "len") => {
+                        return emit_call_sym(b, "rt_soa_arena_len", &[recv], prim::I64);
+                    }
+                    (Some(ContainerTy::SoaArena(_)), "drop") => {
+                        return emit_call_sym(b, "rt_soa_arena_drop", &[recv], prim::I64);
+                    }
+                    (Some(ContainerTy::SoaArena(sname)), m) if m.starts_with("col_") => {
+                        let fname = &m[4..];
+                        let (col_idx, elem_kind) = env
+                            .structs
+                            .get(&sname)
+                            .and_then(|st| {
+                                st.field_types.iter().enumerate().find(|(_, (f, _))| f == fname).map(|(ci, (_, fty))| {
+                                    (ci as i64, VecElemKind::from_name(fty).unwrap_or(VecElemKind::I64))
+                                })
+                            })
+                            .unwrap_or((0, VecElemKind::I64));
+                        let ci_v = b.body.push_int_const(col_idx, prim::I64, b.cur_block);
+                        let slot = b.body.push_inst(AirOp::Alloca, 0, prim::I64, 16, 8, b.cur_block);
+                        let slot_i64 = b.body.push_inst(AirOp::PtrToInt, 0, prim::I64, slot.0, 0, b.cur_block);
+                        emit_call_sym(b, "rt_soa_arena_col_slice", &[recv, ci_v, slot_i64], prim::I64);
+                        b.inst_container_ty.insert(slot_i64, ContainerTy::Slice(elem_kind));
+                        return slot_i64;
+                    }
+                    _ => return arg_ids.first().copied().unwrap_or(recv),
+                }
             }
             let full_callee = extract_path_name(ast, src, callee);
             let cname = ast.token_slice(src, ast.main_tokens[callee.index()]);
+            // Built-in IEEE-754 math & print intrinsics on native f32/f64
+            if cname == "fma" && arg_ids.len() == 3 {
+                let fty = b.body.types[arg_ids[0].index()];
+                let rty = if fty == prim::F32 { prim::F32 } else { prim::F64 };
+                let es = b.body.extra_u32.len() as u32;
+                b.body.extra_u32.push(arg_ids[0].0);
+                b.body.extra_u32.push(arg_ids[1].0);
+                b.body.extra_u32.push(arg_ids[2].0);
+                return b.body.push_inst(AirOp::Fma, air_flags::FP_STRICT, rty, es, 3, b.cur_block);
+            }
+            if cname == "sqrt" && arg_ids.len() == 1 {
+                let fty = b.body.types[arg_ids[0].index()];
+                let rty = if fty == prim::F32 { prim::F32 } else { prim::F64 };
+                return b.body.push_inst(AirOp::FSqrt, air_flags::FP_STRICT, rty, arg_ids[0].0, 0, b.cur_block);
+            }
+            if (cname == "f64_from_bits" || cname == "rt_f64_from_bits") && arg_ids.len() == 1 {
+                return b.body.push_inst(AirOp::BitcastFromI64, 0, prim::F64, arg_ids[0].0, 0, b.cur_block);
+            }
+            if (cname == "f64_to_bits" || cname == "rt_f64_to_bits") && arg_ids.len() == 1 {
+                return b.body.push_inst(AirOp::BitcastToI64, 0, prim::I64, arg_ids[0].0, 0, b.cur_block);
+            }
+            if (cname == "print_f64_fixed9" || cname == "print_f64_fixed6") && arg_ids.len() == 1 {
+                let mut v = arg_ids[0];
+                if b.body.types[v.index()] == prim::F64 {
+                    v = b.body.push_inst(AirOp::BitcastToI64, 0, prim::I64, v.0, 0, b.cur_block);
+                }
+                let sym = if cname == "print_f64_fixed9" { "rt_print_f64_fixed9" } else { "rt_print_f64_fixed6" };
+                return emit_call_sym(b, sym, &[v], prim::I64);
+            }
+            // Type-directed container constructors (`vec_zeros`, `vec_new`, `soa_arena_new`)
+            if (cname == "vec_zeros" || cname == "vec_new")
+                && arg_ids.len() == 1
+                && let Some(ContainerTy::Vec(ek)) = b.pending_container_ty.clone()
+            {
+                let sym = match (cname, ek) {
+                    ("vec_zeros", VecElemKind::F64) => "rt_f64buf_zeros",
+                    ("vec_zeros", VecElemKind::F32) => "rt_f32buf_zeros",
+                    ("vec_zeros", VecElemKind::I32) => "rt_i32buf_zeros",
+                    ("vec_zeros", VecElemKind::U8) => "rt_u8buf_zeros",
+                    ("vec_zeros", VecElemKind::I64) => "rt_buf_zeros",
+                    (_, VecElemKind::F64) => "rt_f64buf_new",
+                    (_, VecElemKind::F32) => "rt_f32buf_new",
+                    (_, VecElemKind::I32) => "rt_i32buf_new",
+                    (_, VecElemKind::U8) => "rt_u8buf_new",
+                    (_, VecElemKind::I64) => "rt_buf_new",
+                };
+                let res = emit_call_sym(b, sym, &[arg_ids[0]], prim::I64);
+                b.inst_container_ty.insert(res, ContainerTy::Vec(ek));
+                return res;
+            }
+            if cname == "soa_arena_new"
+                && arg_ids.len() == 1
+                && let Some(ContainerTy::SoaArena(sname)) = b.pending_container_ty.clone()
+            {
+                let (ncols, stride_mask) = env
+                    .structs
+                    .get(&sname)
+                    .map(|s| {
+                        let mut mask: i64 = 0;
+                        for (ci, (_, tn)) in s.field_types.iter().enumerate() {
+                            if ci < 30 {
+                                let code: i64 = match tn.as_str() {
+                                    "f32" | "i32" => 1,
+                                    "u8" => 2,
+                                    _ => 0,
+                                };
+                                mask |= code << (ci * 2);
+                            }
+                        }
+                        (s.fields.len() as i64, mask)
+                    })
+                    .unwrap_or((1, 0));
+                let nc = b.body.push_int_const(ncols, prim::I64, b.cur_block);
+                let sm = b.body.push_int_const(stride_mask, prim::I64, b.cur_block);
+                let res = emit_call_sym(b, "rt_soa_arena_new", &[nc, arg_ids[0], sm], prim::I64);
+                b.inst_container_ty.insert(res, ContainerTy::SoaArena(sname));
+                return res;
+            }
             // Tagged enum / Option / Result constructors (`Some(v)`, `Ok(v)`, `Err(e)`, `MyEnum::Var(a, b)`)
             if let Some((ename, tag, _)) = env
                 .variant_tags
@@ -1275,20 +1791,8 @@ fn lower_expr(
                     .push_inst(AirOp::PtrToInt, 0, prim::I64, slot.0, 0, b.cur_block);
                 arg_ids.insert(0, slot_i64);
             }
-            let sym_id = b.body.push_symbol(cname);
-            let extra_start = b.body.extra_u32.len() as u32;
-            b.body.extra_u32.push(sym_id);
-            for a in &arg_ids {
-                b.body.extra_u32.push(a.0);
-            }
-            b.body.push_inst(
-                AirOp::Call,
-                0,
-                prim::I64,
-                extra_start,
-                arg_ids.len() as u32,
-                b.cur_block,
-            )
+            let call_ret_ty = env.fn_ret_types.get(cname).copied().unwrap_or(prim::I64);
+            emit_call_sym(b, cname, &arg_ids, call_ret_ty)
         }
         NodeTag::Block => lower_block(b, ast, src, expr, env),
         _ => b.body.push_int_const(0, prim::I64, b.cur_block),
