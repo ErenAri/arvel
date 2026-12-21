@@ -85,7 +85,7 @@ def build_lang(arvel, cxx, rustc, zig, go_bin, workload: str, lang: str, work: P
 
     if lang == "cpp":
         src = wdir / "cpp" / "main.cpp"
-        extra = ["-pthread"] if not IS_WIN else []
+        extra = ["-pthread"] if not IS_WIN else ["-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"]
         dev_ms = timed_build([cxx, "-std=c++23", "-O0", "-march=x86-64-v3", str(src), "-o", str(dev_exe)] + extra, env)
         rel_ms = timed_build([cxx, "-std=c++23", "-O3", "-march=x86-64-v3", "-ffp-contract=off", str(src), "-o", str(rel_exe)] + extra, env)
         unsafe_str = count_unsafe_blocks(src, lang)
@@ -156,9 +156,10 @@ def main():
     ap.add_argument("--wal-lookups", type=int, default=100_000)
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--only", type=str, default="")
+    ap.add_argument("--arvel", type=str, default="")
     args = ap.parse_args()
 
-    arvel = str(ROOT / "target" / "release" / f"arvel{EXE_EXT}")
+    arvel = args.arvel or str(ROOT / "target" / "release" / f"arvel{EXE_EXT}")
     if not Path(arvel).exists():
         arvel = find_bin("arvel") or arvel
     cxx = find_bin("clang++-22", "clang++")

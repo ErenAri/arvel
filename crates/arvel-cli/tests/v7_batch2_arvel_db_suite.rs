@@ -690,6 +690,7 @@ fn v7b2_28_bench_v7_arvel_matches_cpp_on_olap_rag_wal() {
     let out = Command::new(py)
         .arg(workspace_root().join("bench/v7-arvel-db/run_v7_bench.py"))
         .args([
+            "--arvel", env!("CARGO_BIN_EXE_arvel"),
             "--iters", "1",
             "--olap-n", "20000",
             "--rag-n", "2048",
