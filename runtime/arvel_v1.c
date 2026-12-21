@@ -392,6 +392,7 @@ typedef struct TaskSlot {
     void*             arg;
     ArvelCancelToken* cancel;
     int64_t           result;
+    ArvelTaskScope*   owner_scope;
     _Atomic int32_t   state; /* 0 = queued, 1 = running, 2 = done */
     bool              active;
 } TaskSlot;
@@ -402,8 +403,8 @@ struct ArvelTaskScope {
     uint32_t          count;
 };
 
-/* ---- V8-ENGINE-DOMINANCE Pillar 1: Persistent Low-Latency Worker Pool ---- */
-#define ARVEL_POOL_MAX_WORKERS 16
+/* ---- V8-ENGINE-DOMINANCE Pillar 1: Persistent Low-Latency Elastic Worker Pool ---- */
+#define ARVEL_POOL_MAX_WORKERS 64
 #define ARVEL_POOL_Q_CAP       512
 
 static _Thread_local int g_arvel_in_pool_worker = 0;
@@ -414,6 +415,7 @@ typedef struct ArvelWorkerPool {
     uint32_t          q_tail;
     uint32_t          q_count;
     uint32_t          num_workers;
+    uint32_t          idle_workers;
     _Atomic int32_t   initialized;
 #ifdef _WIN32
     CRITICAL_SECTION  mu;
@@ -433,22 +435,28 @@ static inline void arvel_pool_exec_slot(TaskSlot* slot) {
     atomic_store_explicit(&slot->state, 2, memory_order_release);
 }
 
-static inline TaskSlot* arvel_pool_try_pop(void) {
+static inline TaskSlot* arvel_pool_try_pop_for_scope(ArvelTaskScope* scope) {
     TaskSlot* slot = NULL;
 #ifdef _WIN32
     EnterCriticalSection(&g_arvel_pool.mu);
     if (g_arvel_pool.q_count > 0) {
-        g_arvel_pool.q_tail = (g_arvel_pool.q_tail + ARVEL_POOL_Q_CAP - 1) % ARVEL_POOL_Q_CAP;
-        slot = g_arvel_pool.queue[g_arvel_pool.q_tail];
-        g_arvel_pool.q_count--;
+        uint32_t last = (g_arvel_pool.q_tail + ARVEL_POOL_Q_CAP - 1) % ARVEL_POOL_Q_CAP;
+        if (g_arvel_pool.queue[last]->owner_scope == scope) {
+            g_arvel_pool.q_tail = last;
+            slot = g_arvel_pool.queue[last];
+            g_arvel_pool.q_count--;
+        }
     }
     LeaveCriticalSection(&g_arvel_pool.mu);
 #else
     pthread_mutex_lock(&g_arvel_pool.mu);
     if (g_arvel_pool.q_count > 0) {
-        g_arvel_pool.q_tail = (g_arvel_pool.q_tail + ARVEL_POOL_Q_CAP - 1) % ARVEL_POOL_Q_CAP;
-        slot = g_arvel_pool.queue[g_arvel_pool.q_tail];
-        g_arvel_pool.q_count--;
+        uint32_t last = (g_arvel_pool.q_tail + ARVEL_POOL_Q_CAP - 1) % ARVEL_POOL_Q_CAP;
+        if (g_arvel_pool.queue[last]->owner_scope == scope) {
+            g_arvel_pool.q_tail = last;
+            slot = g_arvel_pool.queue[last];
+            g_arvel_pool.q_count--;
+        }
     }
     pthread_mutex_unlock(&g_arvel_pool.mu);
 #endif
@@ -465,7 +473,9 @@ static DWORD WINAPI arvel_pool_worker_main(LPVOID param) {
         TaskSlot* slot = NULL;
         EnterCriticalSection(&g_arvel_pool.mu);
         while (g_arvel_pool.q_count == 0) {
+            g_arvel_pool.idle_workers++;
             SleepConditionVariableCS(&g_arvel_pool.cv, &g_arvel_pool.mu, INFINITE);
+            g_arvel_pool.idle_workers--;
         }
         slot = g_arvel_pool.queue[g_arvel_pool.q_head];
         g_arvel_pool.q_head = (g_arvel_pool.q_head + 1) % ARVEL_POOL_Q_CAP;
@@ -486,7 +496,7 @@ static BOOL CALLBACK arvel_pool_init_cb(PINIT_ONCE once, PVOID param, PVOID* ctx
     GetSystemInfo(&si);
     uint32_t nw = (uint32_t)si.dwNumberOfProcessors;
     if (nw < 4) nw = 4;
-    if (nw > ARVEL_POOL_MAX_WORKERS) nw = ARVEL_POOL_MAX_WORKERS;
+    if (nw > 16) nw = 16;
     g_arvel_pool.num_workers = nw;
     for (uint32_t i = 0; i < nw; i++) {
         g_arvel_pool.threads[i] = CreateThread(NULL, 0, arvel_pool_worker_main, NULL, 0, NULL);
@@ -508,7 +518,9 @@ static void* arvel_pool_worker_main(void* param) {
         TaskSlot* slot = NULL;
         pthread_mutex_lock(&g_arvel_pool.mu);
         while (g_arvel_pool.q_count == 0) {
+            g_arvel_pool.idle_workers++;
             pthread_cond_wait(&g_arvel_pool.cv, &g_arvel_pool.mu);
+            g_arvel_pool.idle_workers--;
         }
         slot = g_arvel_pool.queue[g_arvel_pool.q_head];
         g_arvel_pool.q_head = (g_arvel_pool.q_head + 1) % ARVEL_POOL_Q_CAP;
@@ -527,7 +539,7 @@ static void arvel_pool_init_cb(void) {
     long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
     uint32_t nw = (ncpu > 0) ? (uint32_t)ncpu : 4;
     if (nw < 4) nw = 4;
-    if (nw > ARVEL_POOL_MAX_WORKERS) nw = ARVEL_POOL_MAX_WORKERS;
+    if (nw > 16) nw = 16;
     g_arvel_pool.num_workers = nw;
     for (uint32_t i = 0; i < nw; i++) {
         pthread_create(&g_arvel_pool.threads[i], NULL, arvel_pool_worker_main, NULL);
@@ -552,7 +564,15 @@ static inline bool arvel_pool_enqueue(TaskSlot* slot) {
     g_arvel_pool.queue[g_arvel_pool.q_tail] = slot;
     g_arvel_pool.q_tail = (g_arvel_pool.q_tail + 1) % ARVEL_POOL_Q_CAP;
     g_arvel_pool.q_count++;
+    bool need_grow = (g_arvel_pool.idle_workers == 0 && g_arvel_pool.num_workers < ARVEL_POOL_MAX_WORKERS);
+    uint32_t grow_idx = 0;
+    if (need_grow) {
+        grow_idx = g_arvel_pool.num_workers++;
+    }
     LeaveCriticalSection(&g_arvel_pool.mu);
+    if (need_grow) {
+        g_arvel_pool.threads[grow_idx] = CreateThread(NULL, 0, arvel_pool_worker_main, NULL, 0, NULL);
+    }
     WakeConditionVariable(&g_arvel_pool.cv);
     return true;
 #else
@@ -564,7 +584,16 @@ static inline bool arvel_pool_enqueue(TaskSlot* slot) {
     g_arvel_pool.queue[g_arvel_pool.q_tail] = slot;
     g_arvel_pool.q_tail = (g_arvel_pool.q_tail + 1) % ARVEL_POOL_Q_CAP;
     g_arvel_pool.q_count++;
+    bool need_grow = (g_arvel_pool.idle_workers == 0 && g_arvel_pool.num_workers < ARVEL_POOL_MAX_WORKERS);
+    uint32_t grow_idx = 0;
+    if (need_grow) {
+        grow_idx = g_arvel_pool.num_workers++;
+    }
     pthread_mutex_unlock(&g_arvel_pool.mu);
+    if (need_grow) {
+        pthread_create(&g_arvel_pool.threads[grow_idx], NULL, arvel_pool_worker_main, NULL);
+        pthread_detach(g_arvel_pool.threads[grow_idx]);
+    }
     pthread_cond_signal(&g_arvel_pool.cv);
     return true;
 #endif
@@ -593,6 +622,7 @@ int32_t arvel_scope_spawn(ArvelTaskScope* scope, ArvelTaskFn fn, void* arg) {
     slot->arg = arg;
     slot->cancel = scope->cancel;
     slot->result = 0;
+    slot->owner_scope = scope;
     slot->active = true;
     atomic_store_explicit(&slot->state, 0, memory_order_release);
 
@@ -605,10 +635,10 @@ int32_t arvel_scope_spawn(ArvelTaskScope* scope, ArvelTaskFn fn, void* arg) {
 
 int64_t arvel_scope_join_all(ArvelTaskScope* scope) {
     if (!scope) return 0;
-    /* Work-helping: calling thread pops queued tasks directly from the pool queue (100% UAF-free) */
+    /* Work-helping: calling thread pops only its own scope's queued tasks (100% UAF-free & deadlock-free) */
     if (atomic_load_explicit(&g_arvel_pool.initialized, memory_order_acquire)) {
         TaskSlot* helped;
-        while ((helped = arvel_pool_try_pop()) != NULL) {
+        while ((helped = arvel_pool_try_pop_for_scope(scope)) != NULL) {
             arvel_pool_exec_slot(helped);
         }
     }
