@@ -86,6 +86,7 @@ mod linux_uring {
     const IORING_OP_FSYNC: u8 = 3;
     const IORING_OP_READ: u8 = 22;
     const IORING_OP_WRITE: u8 = 23;
+    const IOSQE_IO_LINK: u8 = 1 << 2;
     const IORING_ENTER_GETEVENTS: u32 = 1;
     const PROT_READ_WRITE: i32 = 3;
     const MAP_SHARED_POPULATE: i32 = 0x01 | 0x08000;
@@ -172,6 +173,7 @@ mod linux_uring {
                 let i1 = (t.wrapping_add(1) & mask) as usize;
                 ptr::write_bytes(self.sqes.add(i0), 0, 1);
                 (*self.sqes.add(i0)).opcode = IORING_OP_WRITE;
+                (*self.sqes.add(i0)).flags = IOSQE_IO_LINK;
                 (*self.sqes.add(i0)).fd = fd;
                 (*self.sqes.add(i0)).off = off;
                 (*self.sqes.add(i0)).addr = buf.as_ptr() as u64;
@@ -228,16 +230,20 @@ fn main() {
     let batches = read_env_i64("V7_WAL_BATCHES", 64);
     let batch_size = read_env_i64("V7_WAL_BSIZE", 256);
     let lookups = read_env_i64("V7_WAL_LOOKUPS", 100000);
+    let preinit = read_env_i64("V7_WAL_PREINIT", 0);
     let magic: i64 = 4706902966564560945;
     let buf_bytes = (batch_size as usize) * 32;
     let mut buf = vec![0u8; buf_bytes];
     let path = "v7_bench_rust.wal";
 
-    let t0 = Instant::now();
+    let mut t0 = Instant::now();
     let mut f = OpenOptions::new().read(true).write(true).create(true).truncate(true).open(path).unwrap();
 
     #[cfg(target_os = "linux")]
     let mut ring = linux_uring::DirectUring::init(64);
+    if preinit != 0 {
+        t0 = Instant::now();
+    }
 
     for b in 0..batches {
         for r in 0..batch_size {

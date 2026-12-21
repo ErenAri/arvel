@@ -63,6 +63,7 @@ pub fn main() !void {
     const batches = readEnvI64(alloc, "V7_WAL_BATCHES", 64);
     const batch_size = readEnvI64(alloc, "V7_WAL_BSIZE", 256);
     const lookups = readEnvI64(alloc, "V7_WAL_LOOKUPS", 100000);
+    const preinit = readEnvI64(alloc, "V7_WAL_PREINIT", 0);
     const magic: i64 = 4706902966564560945;
     const buf_bytes: usize = @intCast(batch_size * 32);
 
@@ -88,6 +89,7 @@ pub fn main() !void {
         }
     }
     defer if (builtin.os.tag == .linux and use_uring) ring.deinit();
+    if (preinit != 0) timer.reset();
 
     var b: i64 = 0;
     while (b < batches) : (b += 1) {
@@ -107,7 +109,8 @@ pub fn main() !void {
         }
         const foff: u64 = @intCast(b * @as(i64, @intCast(buf_bytes)));
         if (builtin.os.tag == .linux and use_uring) {
-            _ = try ring.write(1, file.handle, buf, foff);
+            const wsqe = try ring.write(1, file.handle, buf, foff);
+            wsqe.flags |= std.os.linux.IOSQE_IO_LINK;
             _ = try ring.fsync(2, file.handle, 0);
             _ = try ring.submit_and_wait(2);
             _ = try ring.copy_cqe();

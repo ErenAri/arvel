@@ -62,6 +62,7 @@ typedef struct ArvelUringFallbackOp {
 
 typedef struct ArvelIoRing {
     int kernel_active;
+    int buffers_registered;
     uint32_t buf_count;
     uint32_t buf_size;
     uint8_t* slab;
@@ -88,7 +89,6 @@ typedef struct ArvelIoRing {
     uint32_t* cq_mask;
     struct io_uring_cqe* cqes;
     uint32_t sq_entries;
-    int buffers_registered;
 #endif
 
     /* Portable fallback queue (Windows or seccomp-restricted Linux) */
@@ -187,6 +187,11 @@ int64_t pal_uring_kernel_active(int64_t ring_i64) {
     return r ? (int64_t)r->kernel_active : 0;
 }
 
+int64_t pal_uring_fixed_bufs_active(int64_t ring_i64) {
+    ArvelIoRing* r = (ArvelIoRing*)(uintptr_t)ring_i64;
+    return r ? (int64_t)r->buffers_registered : 0;
+}
+
 int64_t pal_uring_leased_count(int64_t ring_i64) {
     ArvelIoRing* r = (ArvelIoRing*)(uintptr_t)ring_i64;
     return r ? (int64_t)r->leased_count : 0;
@@ -262,17 +267,19 @@ static int64_t uring_enqueue_op(ArvelIoRing* r, int op_kind, int fd, int64_t off
         memset(sqe, 0, sizeof(*sqe));
         sqe->user_data = user_data;
         if (op_kind == 1) {
-            sqe->opcode = IORING_OP_READ;
+            sqe->opcode = r->buffers_registered ? IORING_OP_READ_FIXED : IORING_OP_READ;
             sqe->fd = fd;
             sqe->addr = (uint64_t)(uintptr_t)(r->slab + (size_t)buf_idx * (size_t)r->buf_size);
             sqe->len = (uint32_t)len;
             sqe->off = (uint64_t)offset;
+            if (r->buffers_registered) sqe->buf_index = (uint16_t)buf_idx;
         } else if (op_kind == 2) {
-            sqe->opcode = IORING_OP_WRITE;
+            sqe->opcode = r->buffers_registered ? IORING_OP_WRITE_FIXED : IORING_OP_WRITE;
             sqe->fd = fd;
             sqe->addr = (uint64_t)(uintptr_t)(r->slab + (size_t)buf_idx * (size_t)r->buf_size);
             sqe->len = (uint32_t)len;
             sqe->off = (uint64_t)offset;
+            if (r->buffers_registered) sqe->buf_index = (uint16_t)buf_idx;
         } else if (op_kind == 3) {
             sqe->opcode = IORING_OP_FSYNC;
             sqe->fd = fd;
@@ -303,6 +310,64 @@ int64_t pal_uring_submit_read(int64_t ring, int64_t fd, int64_t offset, int64_t 
 }
 int64_t pal_uring_submit_write(int64_t ring, int64_t fd, int64_t offset, int64_t len, int64_t buf_handle) {
     return uring_enqueue_op((ArvelIoRing*)(uintptr_t)ring, 2, (int)fd, offset, len, (int32_t)buf_handle);
+}
+
+/* V8-ENGINE-DOMINANCE Pillar 2: Linked IOSQE_IO_LINK (WRITE_FIXED -> FSYNC) in ONE io_uring_enter syscall */
+int64_t pal_uring_submit_write_fsync_linked(int64_t ring_i64, int64_t fd_i64, int64_t offset, int64_t len, int64_t buf_handle) {
+    ArvelIoRing* r = (ArvelIoRing*)(uintptr_t)ring_i64;
+    int32_t bidx = (int32_t)buf_handle;
+    if (!r || bidx < 0 || (uint32_t)bidx >= r->buf_count) return -1;
+    r->buf_state[bidx] = 2; /* kernel-leased until linked CQE completes */
+    r->leased_count++;
+
+#ifdef __linux__
+    if (r->kernel_active) {
+        uint32_t mask = *r->sq_mask;
+        uint32_t tail = *r->sq_tail;
+        uint32_t i0 = tail & mask;
+        uint32_t i1 = (tail + 1u) & mask;
+
+        struct io_uring_sqe* sqe0 = &r->sqes[i0];
+        memset(sqe0, 0, sizeof(*sqe0));
+        sqe0->opcode = r->buffers_registered ? IORING_OP_WRITE_FIXED : IORING_OP_WRITE;
+        sqe0->flags = IOSQE_IO_LINK;
+        sqe0->fd = (int)fd_i64;
+        sqe0->addr = (uint64_t)(uintptr_t)(r->slab + (size_t)bidx * (size_t)r->buf_size);
+        sqe0->len = (uint32_t)len;
+        sqe0->off = (uint64_t)offset;
+        if (r->buffers_registered) sqe0->buf_index = (uint16_t)bidx;
+        sqe0->user_data = ((uint64_t)(uint32_t)(bidx + 1) << 32) | 1u;
+        r->sq_array[i0] = i0;
+
+        struct io_uring_sqe* sqe1 = &r->sqes[i1];
+        memset(sqe1, 0, sizeof(*sqe1));
+        sqe1->opcode = IORING_OP_FSYNC;
+        sqe1->fd = (int)fd_i64;
+        sqe1->user_data = 2u;
+        r->sq_array[i1] = i1;
+
+        atomic_thread_fence(memory_order_release);
+        *r->sq_tail = tail + 2u;
+        (void)sys_io_uring_enter(r->ring_fd, 2u, 2u, IORING_ENTER_GETEVENTS);
+        atomic_thread_fence(memory_order_acquire);
+        *r->cq_head = *r->cq_head + 2u;
+        r->buf_state[bidx] = 1;
+        if (r->leased_count > 0) r->leased_count--;
+        return buf_handle;
+    }
+#endif
+    const uint8_t* src = r->slab + (size_t)bidx * (size_t)r->buf_size;
+#ifdef _WIN32
+    _lseeki64((int)fd_i64, offset, SEEK_SET);
+    (void)_write((int)fd_i64, src, (unsigned int)len);
+    _commit((int)fd_i64);
+#else
+    (void)pwrite((int)fd_i64, src, (size_t)len, (off_t)offset);
+    (void)fsync((int)fd_i64);
+#endif
+    r->buf_state[bidx] = 1;
+    if (r->leased_count > 0) r->leased_count--;
+    return buf_handle;
 }
 int64_t pal_uring_submit_fsync(int64_t ring, int64_t fd) {
     return uring_enqueue_op((ArvelIoRing*)(uintptr_t)ring, 3, (int)fd, 0, 0, -1);
@@ -366,11 +431,13 @@ int64_t pal_uring_wait_one(int64_t ring_i64, int64_t cancel_tok, int64_t out_res
         if (out_res_ptr != 0) *(int64_t*)(uintptr_t)out_res_ptr = -125; /* -ECANCELED */
         return -1;
     }
-    if (r->pending_submit > 0) {
-        pal_uring_submit_batch(ring_i64);
-    }
 #ifdef __linux__
     if (r->kernel_active) {
+        if (r->pending_submit > 0) {
+            uint32_t to_sub = (uint32_t)r->pending_submit;
+            r->pending_submit = 0;
+            (void)sys_io_uring_enter(r->ring_fd, to_sub, 1, IORING_ENTER_GETEVENTS);
+        }
         uint32_t head = *r->cq_head;
         while (head == atomic_load_explicit((_Atomic uint32_t*)r->cq_tail, memory_order_acquire)) {
             int ret = sys_io_uring_enter(r->ring_fd, 0, 1, IORING_ENTER_GETEVENTS);
@@ -389,6 +456,9 @@ int64_t pal_uring_wait_one(int64_t ring_i64, int64_t cancel_tok, int64_t out_res
         return (int64_t)buf_idx;
     }
 #endif
+    if (r->pending_submit > 0) {
+        pal_uring_submit_batch(ring_i64);
+    }
     if (r->fb_count == 0) return -1;
     uint32_t slot = r->fb_head % ARVEL_URING_MAX_OPS;
     ArvelUringFallbackOp op = r->fb_ops[slot];

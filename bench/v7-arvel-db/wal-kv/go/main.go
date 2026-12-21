@@ -85,6 +85,7 @@ func main() {
 	batches := readEnvI64("V7_WAL_BATCHES", 64)
 	batchSize := readEnvI64("V7_WAL_BSIZE", 256)
 	lookups := readEnvI64("V7_WAL_LOOKUPS", 100000)
+	preinit := readEnvI64("V7_WAL_PREINIT", 0)
 	const magic int64 = 4706902966564560945
 	bufBytes := int(batchSize) * 32
 	buf := make([]byte, bufBytes)
@@ -94,6 +95,9 @@ func main() {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0644)
 	if err != nil {
 		panic(err)
+	}
+	if preinit != 0 {
+		t0 = time.Now()
 	}
 	defer func() {
 		f.Close()

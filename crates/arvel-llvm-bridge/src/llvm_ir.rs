@@ -173,6 +173,7 @@ declare i64 @pal_munmap(i64, i64)").unwrap();
     writeln!(ir, "; ---- V7-BATCH-1 Pillar 3: sink-Leased Zero-Copy io_uring PAL ----").unwrap();
     writeln!(ir, "declare i64 @pal_uring_new(i64, i64, i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_kernel_active(i64)").unwrap();
+    writeln!(ir, "declare i64 @pal_uring_fixed_bufs_active(i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_leased_count(i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_acquire_buf(i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_buf_ptr(i64, i64)").unwrap();
@@ -181,6 +182,7 @@ declare i64 @pal_munmap(i64, i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_close_file(i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_submit_read(i64, i64, i64, i64, i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_submit_write(i64, i64, i64, i64, i64)").unwrap();
+    writeln!(ir, "declare i64 @pal_uring_submit_write_fsync_linked(i64, i64, i64, i64, i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_submit_fsync(i64, i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_submit_nop(i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_submit_batch(i64)").unwrap();
@@ -1456,13 +1458,53 @@ define internal i64 @simd_f32x8_dot(i64 %a_ptr, i64 %b_ptr, i64 %n) alwaysinline
 entry:
   %ap = inttoptr i64 %a_ptr to ptr
   %bp = inttoptr i64 %b_ptr to ptr
+  %n32 = and i64 %n, -32
   %n16 = and i64 %n, -16
   %n8 = and i64 %n, -8
+  br label %loop32
+loop32:
+  %i32 = phi i64 [ 0, %entry ], [ %i32_next, %body32 ]
+  %a0 = phi <8 x float> [ zeroinitializer, %entry ], [ %a0_next, %body32 ]
+  %a1 = phi <8 x float> [ zeroinitializer, %entry ], [ %a1_next, %body32 ]
+  %a2 = phi <8 x float> [ zeroinitializer, %entry ], [ %a2_next, %body32 ]
+  %a3 = phi <8 x float> [ zeroinitializer, %entry ], [ %a3_next, %body32 ]
+  %c32 = icmp slt i64 %i32, %n32
+  br i1 %c32, label %body32, label %after32
+body32:
+  %p0a = getelementptr inbounds float, ptr %ap, i64 %i32
+  %p0b = getelementptr inbounds float, ptr %bp, i64 %i32
+  %v0a = load <8 x float>, ptr %p0a, align 4, !tbaa !17
+  %v0b = load <8 x float>, ptr %p0b, align 4, !tbaa !17
+  %a0_next = call <8 x float> @llvm.fma.v8f32(<8 x float> %v0a, <8 x float> %v0b, <8 x float> %a0)
+  %i32_8 = add nuw nsw i64 %i32, 8
+  %p1a = getelementptr inbounds float, ptr %ap, i64 %i32_8
+  %p1b = getelementptr inbounds float, ptr %bp, i64 %i32_8
+  %v1a = load <8 x float>, ptr %p1a, align 4, !tbaa !17
+  %v1b = load <8 x float>, ptr %p1b, align 4, !tbaa !17
+  %a1_next = call <8 x float> @llvm.fma.v8f32(<8 x float> %v1a, <8 x float> %v1b, <8 x float> %a1)
+  %i32_16 = add nuw nsw i64 %i32, 16
+  %p2a = getelementptr inbounds float, ptr %ap, i64 %i32_16
+  %p2b = getelementptr inbounds float, ptr %bp, i64 %i32_16
+  %v2a = load <8 x float>, ptr %p2a, align 4, !tbaa !17
+  %v2b = load <8 x float>, ptr %p2b, align 4, !tbaa !17
+  %a2_next = call <8 x float> @llvm.fma.v8f32(<8 x float> %v2a, <8 x float> %v2b, <8 x float> %a2)
+  %i32_24 = add nuw nsw i64 %i32, 24
+  %p3a = getelementptr inbounds float, ptr %ap, i64 %i32_24
+  %p3b = getelementptr inbounds float, ptr %bp, i64 %i32_24
+  %v3a = load <8 x float>, ptr %p3a, align 4, !tbaa !17
+  %v3b = load <8 x float>, ptr %p3b, align 4, !tbaa !17
+  %a3_next = call <8 x float> @llvm.fma.v8f32(<8 x float> %v3a, <8 x float> %v3b, <8 x float> %a3)
+  %i32_next = add nuw nsw i64 %i32, 32
+  br label %loop32
+after32:
+  %m01 = fadd <8 x float> %a0, %a1
+  %m23 = fadd <8 x float> %a2, %a3
+  %acc_32 = fadd <8 x float> %m01, %m23
   br label %loop16
 loop16:
-  %i16 = phi i64 [ 0, %entry ], [ %i16_next, %body16 ]
-  %acc0 = phi <8 x float> [ zeroinitializer, %entry ], [ %acc0_next, %body16 ]
-  %acc1 = phi <8 x float> [ zeroinitializer, %entry ], [ %acc1_next, %body16 ]
+  %i16 = phi i64 [ %i32, %after32 ], [ %i16_next, %body16 ]
+  %acc0 = phi <8 x float> [ %acc_32, %after32 ], [ %acc0_next, %body16 ]
+  %acc1 = phi <8 x float> [ zeroinitializer, %after32 ], [ %acc1_next, %body16 ]
   %c16 = icmp slt i64 %i16, %n16
   br i1 %c16, label %body16, label %after16
 body16:

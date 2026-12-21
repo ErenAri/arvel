@@ -8,6 +8,10 @@ fn uring_kernel_active(let ring: i64) -> i64 {
     return pal_uring_kernel_active(let ring);
 }
 
+fn uring_fixed_bufs_active(let ring: i64) -> i64 {
+    return pal_uring_fixed_bufs_active(let ring);
+}
+
 fn uring_leased_count(let ring: i64) -> i64 {
     return pal_uring_leased_count(let ring);
 }
@@ -30,6 +34,10 @@ fn uring_submit_read(let ring: i64, let fd: i64, let offset: i64, let len: i64, 
 
 fn uring_submit_write(let ring: i64, let fd: i64, let offset: i64, let len: i64, sink buf: i64) -> i64 {
     return pal_uring_submit_write(let ring, let fd, let offset, let len, let buf);
+}
+
+fn uring_submit_write_fsync_linked(let ring: i64, let fd: i64, let offset: i64, let len: i64, sink buf: i64) -> i64 {
+    return pal_uring_submit_write_fsync_linked(let ring, let fd, let offset, let len, let buf);
 }
 
 fn uring_submit_fsync(let ring: i64, let fd: i64) -> i64 {

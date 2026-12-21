@@ -99,15 +99,22 @@ fn main() -> i64 {
     let batches = read_env_int(let "V7_WAL_BATCHES", let 14, let 64);
     let batch_size = read_env_int(let "V7_WAL_BSIZE", let 12, let 256);
     let lookups = read_env_int(let "V7_WAL_LOOKUPS", let 14, let 100000);
+    let preinit = read_env_int(let "V7_WAL_PREINIT", let 14, let 0);
 
     let magic = 4706902966564560945;
     let buf_bytes = batch_size * 32;
-    let t0 = pal_time_monotonic_ns();
+    let path = "v7_bench_arvel.wal";
+    let out_res = pal_alloc(let 8);
+    var t0 = 0;
+    if preinit == 0 {
+        t0 = pal_time_monotonic_ns();
+    }
 
     let ring = pal_uring_new(let 64, let 4, let buf_bytes);
-    let path = "v7_bench_arvel.wal";
     let fd = pal_uring_open_file(let path, let 18, let 1);
-    let out_res = pal_alloc(let 8);
+    if preinit != 0 {
+        t0 = pal_time_monotonic_ns();
+    }
 
     var b = 0;
     var foff = 0;
@@ -132,11 +139,7 @@ fn main() -> i64 {
             pal_store_i64(let wp + roff + 24, let crc);
             r = r + 1;
         }
-        let _sw = pal_uring_submit_write(let ring, let fd, let foff, let buf_bytes, let wb);
-        let _sf = pal_uring_submit_fsync(let ring, let fd);
-        let _sb = pal_uring_submit_batch(let ring);
-        let wb_done = pal_uring_wait_one(let ring, let 0, let out_res);
-        let _fs_done = pal_uring_wait_one(let ring, let 0, let out_res);
+        let wb_done = pal_uring_submit_write_fsync_linked(let ring, let fd, let foff, let buf_bytes, let wb);
         let _rel = pal_uring_buf_release(let ring, let wb_done);
         foff = foff + buf_bytes;
         b = b + 1;
@@ -153,7 +156,6 @@ fn main() -> i64 {
     while rb_i < batches {
         let rb = pal_uring_acquire_buf(let ring);
         let _sr = pal_uring_submit_read(let ring, let fd, let roff_f, let buf_bytes, let rb);
-        let _sb2 = pal_uring_submit_batch(let ring);
         let rb_done = pal_uring_wait_one(let ring, let 0, let out_res);
         let got = pal_load_i64(let out_res);
         let rp = pal_uring_buf_ptr(let ring, let rb_done);

@@ -38,6 +38,18 @@ pub struct WalSummary {
 pub fn arvel_db_olap_run(let n_rows: i64, let threads: i64) -> i64;
 pub fn arvel_db_olap_q6_cents(let n_rows: i64) -> i64;
 pub fn arvel_db_rag_run(let n_docs: i64, let n_queries: i64, let threads: i64) -> i64;
+pub fn arvel_db_rag_create(let n_docs: i64) -> i64;
+pub fn arvel_db_rag_query_raw(
+    let db: i64,
+    let query_f32_ptr: i64,
+    let dim: i64,
+    let tenant: i64,
+    let cat: i64,
+    let min_ts: i64,
+    let out_ids_ptr: i64,
+    let k: i64,
+) -> i64;
+pub fn arvel_db_rag_drop(let db: i64) -> i64;
 pub fn arvel_db_wal_kv_run(let batches: i64, let batch_size: i64, let lookups: i64) -> i64;
 pub fn arvel_db_wal_torn_tail_test() -> i64;
 pub fn arvel_db_wal_cancel_stress() -> i64;

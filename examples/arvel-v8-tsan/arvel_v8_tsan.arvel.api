@@ -1,0 +1,3 @@
+api module arvel_v8_tsan;
+
+pub fn main() -> i64;

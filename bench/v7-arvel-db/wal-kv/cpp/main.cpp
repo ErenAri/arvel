@@ -113,6 +113,7 @@ struct DirectUring {
         uint32_t idx1 = (t + 1) & *sq_mask;
         std::memset(&sqes[idx0], 0, sizeof(io_uring_sqe));
         sqes[idx0].opcode = IORING_OP_WRITE;
+        sqes[idx0].flags = IOSQE_IO_LINK;
         sqes[idx0].fd = fd;
         sqes[idx0].off = off;
         sqes[idx0].addr = reinterpret_cast<uint64_t>(buf);
@@ -162,6 +163,7 @@ int main() {
     int64_t batches = read_env_i64("V7_WAL_BATCHES", 64);
     int64_t batch_size = read_env_i64("V7_WAL_BSIZE", 256);
     int64_t lookups = read_env_i64("V7_WAL_LOOKUPS", 100000);
+    int64_t preinit = read_env_i64("V7_WAL_PREINIT", 0);
     const int64_t magic = 4706902966564560945LL;
     const size_t buf_bytes = static_cast<size_t>(batch_size) * 32;
     std::vector<int64_t> buf(static_cast<size_t>(batch_size) * 4);
@@ -173,6 +175,7 @@ int main() {
     DirectUring ring;
     bool use_uring = ring.init(64);
     int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0644);
+    if (preinit) t0 = std::chrono::steady_clock::now();
     for (int64_t b = 0; b < batches; b++) {
         for (int64_t r = 0; r < batch_size; r++) {
             int64_t seq = b * batch_size + r;
@@ -213,6 +216,7 @@ int main() {
     unlink(path);
 #else
     FILE* fp = std::fopen(path, "wb+");
+    if (preinit) t0 = std::chrono::steady_clock::now();
     for (int64_t b = 0; b < batches; b++) {
         for (int64_t r = 0; r < batch_size; r++) {
             int64_t seq = b * batch_size + r;

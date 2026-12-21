@@ -7,4 +7,4 @@ name = "arvel-db"
 version = "0.7.0"
 path = "."
 files = 2
-blake3 = "2872c3164aa201c48a112a28e8f752ff08459276cbdc94bfc6e742e0507563f4"
+blake3 = "a66b5743e8ba3e0ed41d63c82d66cd2df2af0f485a49ad12aac82636bd9b3710"

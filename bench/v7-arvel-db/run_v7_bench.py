@@ -11,6 +11,7 @@ import argparse
 import os
 import re
 import shutil
+import sqlite3
 import statistics
 import subprocess
 import sys
@@ -154,6 +155,11 @@ def main():
     ap.add_argument("--wal-batches", type=int, default=64)
     ap.add_argument("--wal-bsize", type=int, default=256)
     ap.add_argument("--wal-lookups", type=int, default=100_000)
+    ap.add_argument("--c2-batches", type=int, default=256)
+    ap.add_argument("--c2-bsize", type=int, default=512)
+    ap.add_argument("--c2-lookups", type=int, default=250_000)
+    ap.add_argument("--with-c2", action="store_true")
+    ap.add_argument("--with-sqlite", action="store_true")
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--only", type=str, default="")
     ap.add_argument("--arvel", type=str, default="")
@@ -186,6 +192,8 @@ def main():
     print(f"PARAMS : olap_n={args.olap_n} rag_n={args.rag_n} rag_q={args.rag_q} wal={args.wal_batches}x{args.wal_bsize}+{args.wal_lookups} threads={args.threads} iters={args.iters}")
 
     workloads = ["olap", "rag", "wal-kv"]
+    if args.with_c2:
+        workloads.append("wal-c2")
     if args.only:
         workloads = [w.strip() for w in args.only.split(",") if w.strip()]
 
@@ -196,21 +204,35 @@ def main():
     run_env["V7_WAL_BATCHES"] = str(args.wal_batches)
     run_env["V7_WAL_BSIZE"] = str(args.wal_bsize)
     run_env["V7_WAL_LOOKUPS"] = str(args.wal_lookups)
+    run_env["V7_WAL_PREINIT"] = "0"
     run_env["V7_THREADS"] = str(args.threads)
 
     with tempfile.TemporaryDirectory(prefix="arvel_v7_db_") as tmp:
         work = Path(tmp)
+        built_cache = {}
         for wl in workloads:
             print(f"=== V7_ARVEL_DB [{wl}] ===")
+            src_wl = "wal-kv" if wl == "wal-c2" else wl
+            wl_env = run_env.copy()
+            if wl == "wal-c2":
+                wl_env["V7_WAL_BATCHES"] = str(args.c2_batches)
+                wl_env["V7_WAL_BSIZE"] = str(args.c2_bsize)
+                wl_env["V7_WAL_LOOKUPS"] = str(args.c2_lookups)
+                wl_env["V7_WAL_PREINIT"] = "1"
+            else:
+                wl_env["V7_WAL_PREINIT"] = "0"
             results = {}
             ref_chk = None
             for lang in langs:
-                b = build_lang(arvel, cxx, rustc, zig, go_bin, wl, lang, work)
+                key = (src_wl, lang)
+                if key not in built_cache:
+                    built_cache[key] = build_lang(arvel, cxx, rustc, zig, go_bin, src_wl, lang, work)
+                b = built_cache[key]
                 times = []
                 max_rss = 0
                 chk = None
                 for _ in range(args.iters):
-                    qms, c, rss = run_timed(b["exe"], run_env, work)
+                    qms, c, rss = run_timed(b["exe"], wl_env, work)
                     times.append(qms)
                     max_rss = max(max_rss, rss)
                     chk = c
@@ -238,6 +260,9 @@ def main():
                     tp = f"{(args.olap_n / 1e6) / sec:.1f} Mrows/s"
                 elif wl == "rag":
                     tp = f"{args.rag_q / sec:.1f} QPS"
+                elif wl == "wal-c2":
+                    total_ops = args.c2_batches * args.c2_bsize + args.c2_lookups
+                    tp = f"{total_ops / sec:.0f} ops/s"
                 else:
                     total_ops = args.wal_batches * args.wal_bsize + args.wal_lookups
                     tp = f"{total_ops / sec:.0f} ops/s"
@@ -253,6 +278,54 @@ def main():
                     raise SystemExit(
                         f"CHECKSUM MISMATCH in {wl} for {lang}: got {r['chk']} != ref {ref_chk}"
                     )
+
+            if wl == "wal-c2" and args.with_sqlite:
+                sq_times = []
+                sq_chk = 0
+                for _ in range(args.iters):
+                    dbp = work / "v8_ref_sqlite.db"
+                    for p in [dbp, Path(str(dbp) + "-wal"), Path(str(dbp) + "-shm")]:
+                        if p.exists():
+                            p.unlink()
+                    conn = sqlite3.connect(str(dbp), isolation_level=None)
+                    conn.execute("PRAGMA journal_mode=WAL;")
+                    conn.execute("PRAGMA synchronous=FULL;")
+                    conn.execute("CREATE TABLE kv (k INTEGER PRIMARY KEY, v INTEGER);")
+                    t0 = time.perf_counter()
+                    cur = conn.cursor()
+                    for b in range(args.c2_batches):
+                        cur.execute("BEGIN;")
+                        for r_i in range(args.c2_bsize):
+                            seq = b * args.c2_bsize + r_i
+                            key = (seq * 2654435761) & 8191
+                            if (seq % 10) == 9:
+                                cur.execute("DELETE FROM kv WHERE k = ?;", (key,))
+                            else:
+                                cur.execute(
+                                    "INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?);",
+                                    (key, seq * 131 + 17),
+                                )
+                        cur.execute("COMMIT;")
+                    chk_acc = 0
+                    for l_i in range(args.c2_lookups):
+                        key = (l_i * 2654435761) & 8191
+                        row = cur.execute("SELECT v FROM kv WHERE k = ?;", (key,)).fetchone()
+                        if row is not None:
+                            chk_acc = (chk_acc + row[0]) & 0xFFFFFFFFFFFFFFFF
+                    sq_times.append((time.perf_counter() - t0) * 1000.0)
+                    sq_chk = chk_acc
+                    conn.close()
+                sq_ms = statistics.median(sq_times)
+                sq_sec = max(sq_ms / 1000.0, 1e-9)
+                sq_ops = args.c2_batches * args.c2_bsize + args.c2_lookups
+                sq_tp = f"{sq_ops / sq_sec:.0f} ops/s"
+                sq_chk_hex = f"0x{sq_chk:016x}"
+                sq_match = 1 if sq_chk_hex == ref_chk else 0
+                print(
+                    f"V8_SQLITE3_REF [wal-c2] [sqlite3]: ms={sq_ms:.2f} tp=\"{sq_tp}\" "
+                    f"vs_arvel={sq_ms / max(results['arvel']['ms'], 1e-9):.2f}x "
+                    f"chk={sq_chk_hex} match={sq_match} (informational PRAGMA journal_mode=WAL; synchronous=FULL)"
+                )
 
 
 if __name__ == "__main__":

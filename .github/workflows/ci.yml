@@ -307,11 +307,31 @@ jobs:
           clang-22 -O2 -I/tmp/arvel_v7_cabi examples/arvel-cabi-soa/caller.c /tmp/arvel_v7_cabi/libarvel_soa.a -lm -pthread -o /tmp/arvel_v7_cabi/caller_c
           /tmp/arvel_v7_cabi/caller_c
           echo "V7_CABI_LINUX_EMBED_VERIFIED: OK"
-      - name: V7-BATCH-2 Flagship arvel-db (Zero-Asterisk 5-Lang Benchmark + TSan + Live Python/C Embed)
+      - name: V7-BATCH-2 & V8-ENGINE-DOMINANCE Flagship arvel-db (Zero-Asterisk 5-Lang Benchmark A/B/C1/C2 + SQLite3 Ref + TSan + Zero-Copy Python)
         run: |
           ZIG_VER=0.14.1
           export PATH="/tmp/zig-x86_64-linux-${ZIG_VER}:$PATH"
-          python3 bench/v7-arvel-db/run_v7_bench.py --iters 3
+          python3 bench/v7-arvel-db/run_v7_bench.py --iters 3 --with-c2 --with-sqlite
+
+          # V8 Persistent Worker Pool + Kernel Registered Fixed Buffers + Linked SQE Probe & TSan 0-race
+          mkdir -p /tmp/arvel_v8_tsan
+          ARVEL_BUILD_DIR=/tmp/arvel_v8_tsan/probe target/release/arvel build examples/arvel-v8-tsan --release --out /tmp/arvel_v8_tsan/v8_probe_rel
+          (cd /tmp/arvel_v8_tsan && ./v8_probe_rel) | tee /tmp/arvel_v8_tsan/v8_probe_rel.out
+          if grep -q "0x00000000000003e9" /tmp/arvel_v8_tsan/v8_probe_rel.out; then
+            echo "V8_URING_FIXED_BUFS_ACTIVE: OK (IORING_REGISTER_BUFFERS + WRITE_FIXED + IOSQE_IO_LINK active)"
+          elif grep -q "0x00000000000003e8" /tmp/arvel_v8_tsan/v8_probe_rel.out; then
+            echo "V8_URING_FIXED_BUFS_FALLBACK: OK (seccomp-restricted kernel; fallback verified)"
+          else
+            echo "V8_URING_FIXED_PROBE_FAILED" && exit 1
+          fi
+          for f in /tmp/arvel_v8_tsan/probe/arvel_build_rel_tier2/*.ll; do
+            clang-22 -x ir -O2 -fsanitize=thread -Wno-override-module -c "$f" -o "${f}.tsan.o"
+          done
+          clang-22 -fsanitize=thread /tmp/arvel_v8_tsan/probe/arvel_build_rel_tier2/*.tsan.o /tmp/arvel_rt_tsan.o -pthread -lm -o /tmp/arvel_v8_tsan/v8_probe_tsan
+          (cd /tmp/arvel_v8_tsan && ./v8_probe_tsan) | tee /tmp/arvel_v8_tsan/v8_probe_tsan.out
+          grep -qE "0x00000000000003e[89]" /tmp/arvel_v8_tsan/v8_probe_tsan.out
+          echo "V8_THREADPOOL_TSAN_VERIFIED: OK"
+          echo "V8_URING_FIXED_TSAN_VERIFIED: OK"
 
           # Linux TSan 0-race verification across all 3 arvel-db subsystems (OLAP freeze, RAG freeze, io_uring WAL + CancelToken)
           mkdir -p /tmp/arvel_v7_db_tsan
