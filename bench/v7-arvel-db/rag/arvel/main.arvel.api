@@ -1,0 +1,11 @@
+api module bench::v7_rag;
+
+@soa
+pub struct DocMeta {
+    tenant_id: i64,
+    category: i64,
+    timestamp: i64,
+    boost: f32,
+}
+
+pub fn main() -> i64;

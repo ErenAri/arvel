@@ -1,0 +1,202 @@
+impl module bench::v7_wal_kv;
+
+import std::uring;
+
+priv fn parse_pos_int(let ptr: i64, let len: i64) -> i64 {
+    var acc = 0;
+    var i = 0;
+    while i < len {
+        let ch = pal_load_u8(let ptr + i);
+        if ch >= 48 && ch <= 57 {
+            acc = acc * 10 + (ch - 48);
+        }
+        i = i + 1;
+    }
+    return acc;
+}
+
+priv fn read_env_int(let key: i64, let klen: i64, let def_v: i64) -> i64 {
+    let out_len = pal_alloc(let 8);
+    let vp = pal_env_var(let key, let klen, let out_len);
+    let vl = pal_load_i64(let out_len);
+    pal_free(let out_len);
+    if vp != 0 && vl > 0 {
+        let v = parse_pos_int(let vp, let vl);
+        pal_free(let vp);
+        if v > 0 {
+            return v;
+        }
+    }
+    return def_v;
+}
+
+priv fn wal_crc(let magic: i64, let ok: i64, let val: i64) -> i64 {
+    return (magic ^ ok ^ val) *% 7046029254386353131;
+}
+
+priv fn kv_put(let keys: Vec[i64], let vals: Vec[i64], let states: Vec[i64], let mask: i64, let key: i64, let val: i64) -> i64 {
+    var slot = (key *% 7046029254386353131) & mask;
+    if slot < 0 {
+        slot = -slot & mask;
+    }
+    var step = 0;
+    while step <= mask {
+        let st = states[slot];
+        if st == 0 || keys[slot] == key {
+            keys[slot] = key;
+            vals[slot] = val;
+            states[slot] = 1;
+            return 1;
+        }
+        slot = (slot + 1) & mask;
+        step = step + 1;
+    }
+    return 0;
+}
+
+priv fn kv_del(let keys: Vec[i64], let states: Vec[i64], let mask: i64, let key: i64) -> i64 {
+    var slot = (key *% 7046029254386353131) & mask;
+    if slot < 0 {
+        slot = -slot & mask;
+    }
+    var step = 0;
+    while step <= mask {
+        let st = states[slot];
+        if st == 0 {
+            return 0;
+        }
+        if st == 1 && keys[slot] == key {
+            states[slot] = 2;
+            return 1;
+        }
+        slot = (slot + 1) & mask;
+        step = step + 1;
+    }
+    return 0;
+}
+
+priv fn kv_get(let keys: Vec[i64], let vals: Vec[i64], let states: Vec[i64], let mask: i64, let key: i64) -> i64 {
+    var slot = (key *% 7046029254386353131) & mask;
+    if slot < 0 {
+        slot = -slot & mask;
+    }
+    var step = 0;
+    while step <= mask {
+        let st = states[slot];
+        if st == 0 {
+            return 0;
+        }
+        if st == 1 && keys[slot] == key {
+            return vals[slot];
+        }
+        slot = (slot + 1) & mask;
+        step = step + 1;
+    }
+    return 0;
+}
+
+fn main() -> i64 {
+    let batches = read_env_int(let "V7_WAL_BATCHES", let 14, let 64);
+    let batch_size = read_env_int(let "V7_WAL_BSIZE", let 12, let 256);
+    let lookups = read_env_int(let "V7_WAL_LOOKUPS", let 14, let 100000);
+
+    let magic = 4706902966564560945;
+    let buf_bytes = batch_size * 32;
+    let t0 = pal_time_monotonic_ns();
+
+    let ring = pal_uring_new(let 64, let 4, let buf_bytes);
+    let path = "v7_bench_arvel.wal";
+    let fd = pal_uring_open_file(let path, let 18, let 1);
+    let out_res = pal_alloc(let 8);
+
+    var b = 0;
+    var foff = 0;
+    while b < batches {
+        let wb = pal_uring_acquire_buf(let ring);
+        let wp = pal_uring_buf_ptr(let ring, let wb);
+        var r = 0;
+        while r < batch_size {
+            let seq = b * batch_size + r;
+            let key = (seq * 2654435761) & 8191;
+            var op = 1;
+            if (seq % 10) == 9 {
+                op = 2;
+            }
+            let ok = (op * 72057594037927936) | key;
+            let val = seq * 131 + 17;
+            let crc = wal_crc(let magic, let ok, let val);
+            let roff = r * 32;
+            pal_store_i64(let wp + roff + 0, let magic);
+            pal_store_i64(let wp + roff + 8, let ok);
+            pal_store_i64(let wp + roff + 16, let val);
+            pal_store_i64(let wp + roff + 24, let crc);
+            r = r + 1;
+        }
+        let _sw = pal_uring_submit_write(let ring, let fd, let foff, let buf_bytes, let wb);
+        let _sf = pal_uring_submit_fsync(let ring, let fd);
+        let _sb = pal_uring_submit_batch(let ring);
+        let wb_done = pal_uring_wait_one(let ring, let 0, let out_res);
+        let _fs_done = pal_uring_wait_one(let ring, let 0, let out_res);
+        let _rel = pal_uring_buf_release(let ring, let wb_done);
+        foff = foff + buf_bytes;
+        b = b + 1;
+    }
+
+    let cap = 32768;
+    let mask = cap - 1;
+    let keys: Vec[i64] = vec_zeros(let cap);
+    let vals: Vec[i64] = vec_zeros(let cap);
+    let states: Vec[i64] = vec_zeros(let cap);
+
+    var rb_i = 0;
+    var roff_f = 0;
+    while rb_i < batches {
+        let rb = pal_uring_acquire_buf(let ring);
+        let _sr = pal_uring_submit_read(let ring, let fd, let roff_f, let buf_bytes, let rb);
+        let _sb2 = pal_uring_submit_batch(let ring);
+        let rb_done = pal_uring_wait_one(let ring, let 0, let out_res);
+        let got = pal_load_i64(let out_res);
+        let rp = pal_uring_buf_ptr(let ring, let rb_done);
+        var off = 0;
+        while off + 32 <= got {
+            let m = pal_load_i64(let rp + off + 0);
+            let ok = pal_load_i64(let rp + off + 8);
+            let v = pal_load_i64(let rp + off + 16);
+            let c = pal_load_i64(let rp + off + 24);
+            if m != magic || c != wal_crc(let m, let ok, let v) {
+                break;
+            }
+            let op = ok / 72057594037927936;
+            let key = ok & 72057594037927935;
+            if op == 1 {
+                let _p = kv_put(let keys, let vals, let states, let mask, let key, let v);
+            } else if op == 2 {
+                let _dl = kv_del(let keys, let states, let mask, let key);
+            }
+            off = off + 32;
+        }
+        let _rel2 = pal_uring_buf_release(let ring, let rb_done);
+        roff_f = roff_f + buf_bytes;
+        rb_i = rb_i + 1;
+    }
+
+    var chk = 0;
+    var l = 0;
+    while l < lookups {
+        let key = (l * 2654435761) & 8191;
+        chk = chk +% kv_get(let keys, let vals, let states, let mask, let key);
+        l = l + 1;
+    }
+
+    let dt_ms = ((pal_time_monotonic_ns() - t0) as f64) / 1000000.0;
+    print_f64_fixed6(let dt_ms);
+
+    let _cf = pal_uring_close_file(let fd);
+    let _rm = pal_fs_remove(let path, let 18);
+    let _dr = pal_uring_drop(let ring);
+    pal_free(let out_res);
+    keys.drop();
+    vals.drop();
+    states.drop();
+    return chk;
+}

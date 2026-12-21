@@ -1,0 +1,43 @@
+api module arvel_db;
+
+// ARVEL Flagship Embedded Data-Oriented Engine (`arvel-db`, V7-BATCH-2)
+// Strictly `.arvel.api`-only C-ABI surface (`impl_files_read=0`, `RL-1`).
+
+@soa
+pub struct LineItem {
+    shipdate: i64,
+    quantity: i64,
+    extendedprice: f64,
+    discount: f64,
+    tax: f64,
+    flag_status: i64,
+}
+
+@soa
+pub struct DocMeta {
+    tenant_id: i64,
+    category: i64,
+    timestamp: i64,
+    boost: f32,
+}
+
+@stable_abi
+pub struct OlapSummary {
+    q6_cents: i64,
+    q1_total_rows: i64,
+    checksum: i64,
+}
+
+@stable_abi
+pub struct WalSummary {
+    records_written: i64,
+    records_recovered: i64,
+    lookup_checksum: i64,
+}
+
+pub fn arvel_db_olap_run(let n_rows: i64, let threads: i64) -> i64;
+pub fn arvel_db_olap_q6_cents(let n_rows: i64) -> i64;
+pub fn arvel_db_rag_run(let n_docs: i64, let n_queries: i64, let threads: i64) -> i64;
+pub fn arvel_db_wal_kv_run(let batches: i64, let batch_size: i64, let lookups: i64) -> i64;
+pub fn arvel_db_wal_torn_tail_test() -> i64;
+pub fn arvel_db_wal_cancel_stress() -> i64;

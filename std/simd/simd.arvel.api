@@ -24,3 +24,7 @@ pub fn f64x4_fma(let a: i64, let b: i64, let c: i64, let dst: i64) -> i64;
 pub fn f64x4_reduce_add(let a: i64) -> i64;
 pub fn f64x4_dot(let a_ptr: i64, let b_ptr: i64, let n: i64) -> i64;
 pub fn f64x4_dot_fma(let a_ptr: i64, let b_ptr: i64, let n: i64) -> i64;
+pub fn i64x4_range_mask(let col_ptr: i64, let lo: i64, let hi: i64, let mask_ptr: i64, let n: i64) -> i64;
+pub fn i64x4_and_lt_mask(let col_ptr: i64, let hi: i64, let mask_ptr: i64, let n: i64) -> i64;
+pub fn f64x4_and_range_mask(let col_ptr: i64, let lo_bits: i64, let hi_bits: i64, let mask_ptr: i64, let n: i64) -> i64;
+pub fn f64x4_masked_dot(let a_ptr: i64, let b_ptr: i64, let mask_ptr: i64, let n: i64) -> i64;

@@ -1,0 +1,3 @@
+api module examples::arvel_db_tsan;
+
+pub fn main() -> i64;

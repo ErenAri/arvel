@@ -1,0 +1,13 @@
+api module bench::v7_olap;
+
+@soa
+pub struct LineItem {
+    shipdate: i64,
+    quantity: i64,
+    extendedprice: f64,
+    discount: f64,
+    tax: f64,
+    flag_status: i64,
+}
+
+pub fn main() -> i64;

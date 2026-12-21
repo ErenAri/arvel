@@ -1,0 +1,203 @@
+impl module bench::v7_olap;
+
+import std::simd;
+
+priv fn parse_pos_int(let ptr: i64, let len: i64) -> i64 {
+    var acc = 0;
+    var i = 0;
+    while i < len {
+        let ch = pal_load_u8(let ptr + i);
+        if ch >= 48 && ch <= 57 {
+            acc = acc * 10 + (ch - 48);
+        }
+        i = i + 1;
+    }
+    return acc;
+}
+
+priv fn read_env_int(let key: i64, let klen: i64, let def_v: i64) -> i64 {
+    let out_len = pal_alloc(let 8);
+    let vp = pal_env_var(let key, let klen, let out_len);
+    let vl = pal_load_i64(let out_len);
+    pal_free(let out_len);
+    if vp != 0 && vl > 0 {
+        let v = parse_pos_int(let vp, let vl);
+        pal_free(let vp);
+        if v > 0 {
+            return v;
+        }
+    }
+    return def_v;
+}
+
+priv fn olap_worker(let arg: i64) -> i64 {
+    let sd_ptr = pal_load_i64(let arg + 0);
+    let qty_ptr = pal_load_i64(let arg + 8);
+    let ep_ptr = pal_load_i64(let arg + 16);
+    let disc_ptr = pal_load_i64(let arg + 24);
+    let tax_ptr = pal_load_i64(let arg + 32);
+    let fs_ptr = pal_load_i64(let arg + 40);
+    let start = pal_load_i64(let arg + 48);
+    let end = pal_load_i64(let arg + 56);
+    let out_ptr = pal_load_i64(let arg + 64);
+
+    let chunk_cap = 2048;
+    let mask: Vec[u8] = vec_zeros(let chunk_cap);
+    let mask_p = mask.data();
+    let d_lo = f64_to_bits(let 0.049999);
+    let d_hi = f64_to_bits(let 0.070001);
+
+    var q6_rev = 0.0;
+    var pos = start;
+    while pos < end {
+        var len = end - pos;
+        if len > chunk_cap {
+            len = chunk_cap;
+        }
+        let off = pos * 8;
+        let _m1 = i64x4_range_mask(let sd_ptr + off, let 19940101, let 19950101, let mask_p, let len);
+        let _m2 = i64x4_and_lt_mask(let qty_ptr + off, let 24, let mask_p, let len);
+        let _m3 = f64x4_and_range_mask(let disc_ptr + off, let d_lo, let d_hi, let mask_p, let len);
+        let c_bits = f64x4_masked_dot(let ep_ptr + off, let disc_ptr + off, let mask_p, let len);
+        q6_rev = q6_rev + f64_from_bits(let c_bits);
+        pos = pos + len;
+    }
+    mask.drop();
+
+    let cnt: Vec[i64] = vec_zeros(let 4);
+    let sum_qty: Vec[i64] = vec_zeros(let 4);
+    let sum_base: Vec[f64] = vec_zeros(let 4);
+    let sum_disc: Vec[f64] = vec_zeros(let 4);
+    let sum_chg: Vec[f64] = vec_zeros(let 4);
+
+    var i = start;
+    while i < end {
+        let off = i * 8;
+        let sd = pal_load_i64(let sd_ptr + off);
+        if sd <= 19980902 {
+            let b = pal_load_i64(let fs_ptr + off);
+            let q = pal_load_i64(let qty_ptr + off);
+            let ep = f64_from_bits(let pal_load_i64(let ep_ptr + off));
+            let d = f64_from_bits(let pal_load_i64(let disc_ptr + off));
+            let t = f64_from_bits(let pal_load_i64(let tax_ptr + off));
+            let dp = ep * (1.0 - d);
+            cnt[b] = cnt[b] + 1;
+            sum_qty[b] = sum_qty[b] + q;
+            sum_base[b] = sum_base[b] + ep;
+            sum_disc[b] = sum_disc[b] + dp;
+            sum_chg[b] = sum_chg[b] + dp * (1.0 + t);
+        }
+        i = i + 1;
+    }
+
+    pal_store_i64(let out_ptr + 0, let f64_to_bits(let q6_rev));
+    var b = 0;
+    while b < 4 {
+        let bo = out_ptr + 8 + b * 40;
+        pal_store_i64(let bo + 0, let cnt[b]);
+        pal_store_i64(let bo + 8, let sum_qty[b]);
+        pal_store_i64(let bo + 16, let f64_to_bits(let sum_base[b]));
+        pal_store_i64(let bo + 24, let f64_to_bits(let sum_disc[b]));
+        pal_store_i64(let bo + 32, let f64_to_bits(let sum_chg[b]));
+        b = b + 1;
+    }
+    cnt.drop();
+    sum_qty.drop();
+    sum_base.drop();
+    sum_disc.drop();
+    sum_chg.drop();
+    return 0;
+}
+
+fn main() -> i64 {
+    let n = read_env_int(let "V7_OLAP_N", let 9, let 10000000);
+    let nt = read_env_int(let "V7_THREADS", let 10, let 4);
+    let items: SoaArena[LineItem] = soa_arena_new(let n);
+    var i = 0;
+    while i < n {
+        let yr = 1992 + (i % 7);
+        let mo = 1 + ((i / 7) % 12);
+        let dy = 1 + ((i / 84) % 28);
+        let row = LineItem.{
+            shipdate: yr * 10000 + mo * 100 + dy,
+            quantity: 1 + ((i * 17 + 3) % 50),
+            extendedprice: (100 + ((i * 31 + 7) % 9900)) as f64,
+            discount: ((i % 11) as f64) / 100.0,
+            tax: ((i % 9) as f64) / 100.0,
+            flag_status: i % 4,
+        };
+        let _h = items.insert(let row);
+        i = i + 1;
+    }
+
+    let t0 = pal_time_monotonic_ns();
+    var chk = 0;
+    freeze (items as ro) {
+        let sd_p = ro.col_shipdate().data();
+        let qty_p = ro.col_quantity().data();
+        let ep_p = ro.col_extendedprice().data();
+        let disc_p = ro.col_discount().data();
+        let tax_p = ro.col_tax().data();
+        let fs_p = ro.col_flag_status().data();
+        let total = ro.col_shipdate().len();
+
+        let args_buf = pal_alloc(let nt * 72);
+        let outs_buf = pal_alloc(let nt * 168);
+        let scope = pal_scope_new();
+        var t = 0;
+        while t < nt {
+            let s = (t * total) / nt;
+            let e = ((t + 1) * total) / nt;
+            let a = args_buf + t * 72;
+            let o = outs_buf + t * 168;
+            pal_store_i64(let a + 0, let sd_p);
+            pal_store_i64(let a + 8, let qty_p);
+            pal_store_i64(let a + 16, let ep_p);
+            pal_store_i64(let a + 24, let disc_p);
+            pal_store_i64(let a + 32, let tax_p);
+            pal_store_i64(let a + 40, let fs_p);
+            pal_store_i64(let a + 48, let s);
+            pal_store_i64(let a + 56, let e);
+            pal_store_i64(let a + 64, let o);
+            let _sp = pal_scope_spawn_i64(let scope, let olap_worker, let a);
+            t = t + 1;
+        }
+        let _j = pal_scope_join_all(let scope);
+        let _d = pal_scope_drop(let scope);
+
+        var total_q6 = 0.0;
+        var total_cnt = 0;
+        var total_qty = 0;
+        var total_base = 0.0;
+        var total_disc = 0.0;
+        var total_chg = 0.0;
+        var k = 0;
+        while k < nt {
+            let o = outs_buf + k * 168;
+            total_q6 = total_q6 + f64_from_bits(let pal_load_i64(let o + 0));
+            var b = 0;
+            while b < 4 {
+                let bo = o + 8 + b * 40;
+                total_cnt = total_cnt + pal_load_i64(let bo + 0);
+                total_qty = total_qty + pal_load_i64(let bo + 8);
+                total_base = total_base + f64_from_bits(let pal_load_i64(let bo + 16));
+                total_disc = total_disc + f64_from_bits(let pal_load_i64(let bo + 24));
+                total_chg = total_chg + f64_from_bits(let pal_load_i64(let bo + 32));
+                b = b + 1;
+            }
+            k = k + 1;
+        }
+        pal_free(let args_buf);
+        pal_free(let outs_buf);
+
+        let q6_c = (total_q6 * 100.0 + 0.5) as i64;
+        let base_c = (total_base / 100.0 + 0.5) as i64;
+        let disc_c = (total_disc / 100.0 + 0.5) as i64;
+        let chg_c = (total_chg / 100.0 + 0.5) as i64;
+        chk = q6_c +% total_cnt +% total_qty +% base_c +% disc_c +% chg_c;
+    }
+    let dt_ms = ((pal_time_monotonic_ns() - t0) as f64) / 1000000.0;
+    print_f64_fixed6(let dt_ms);
+    items.drop();
+    return chk;
+}

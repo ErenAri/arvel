@@ -1515,29 +1515,40 @@ fn lower_expr(
             let then_blk = b.body.new_block();
             let else_blk = b.body.new_block();
             let merge_blk = b.body.new_block();
-            let res_var = b.intern_var("__if_res");
 
             b.emit_cond_br(cond, then_blk, else_blk);
 
-            b.seal_block(then_blk);
-            b.cur_block = then_blk;
-            let tv = lower_block(b, ast, src, then_n, env);
-            b.write_variable(res_var, b.cur_block, tv);
-            b.emit_br(merge_blk);
+            if else_n.is_valid() {
+                let res_var = b.intern_var("__if_res");
+                b.seal_block(then_blk);
+                b.cur_block = then_blk;
+                let tv = lower_block(b, ast, src, then_n, env);
+                b.write_variable(res_var, b.cur_block, tv);
+                b.emit_br(merge_blk);
 
-            b.seal_block(else_blk);
-            b.cur_block = else_blk;
-            let ev = if else_n.is_valid() {
-                lower_expr(b, ast, src, else_n, env)
+                b.seal_block(else_blk);
+                b.cur_block = else_blk;
+                let ev = lower_expr(b, ast, src, else_n, env);
+                b.write_variable(res_var, b.cur_block, ev);
+                b.emit_br(merge_blk);
+
+                b.seal_block(merge_blk);
+                b.cur_block = merge_blk;
+                b.read_variable(res_var, merge_blk)
             } else {
-                b.body.push_int_const(0, prim::UNIT, else_blk)
-            };
-            b.write_variable(res_var, b.cur_block, ev);
-            b.emit_br(merge_blk);
+                b.seal_block(then_blk);
+                b.cur_block = then_blk;
+                let _ = lower_block(b, ast, src, then_n, env);
+                b.emit_br(merge_blk);
 
-            b.seal_block(merge_blk);
-            b.cur_block = merge_blk;
-            b.read_variable(res_var, merge_blk)
+                b.seal_block(else_blk);
+                b.cur_block = else_blk;
+                b.emit_br(merge_blk);
+
+                b.seal_block(merge_blk);
+                b.cur_block = merge_blk;
+                b.body.push_int_const(0, prim::UNIT, merge_blk)
+            }
         }
         NodeTag::CallExpr => {
             let cms = ast.lhs[idx] as usize;
@@ -1706,6 +1717,12 @@ fn lower_expr(
                 return b.body.push_inst(AirOp::BitcastFromI64, 0, prim::F64, arg_ids[0].0, 0, b.cur_block);
             }
             if (cname == "f64_to_bits" || cname == "rt_f64_to_bits") && arg_ids.len() == 1 {
+                return b.body.push_inst(AirOp::BitcastToI64, 0, prim::I64, arg_ids[0].0, 0, b.cur_block);
+            }
+            if (cname == "f32_from_bits" || cname == "rt_f32_from_bits") && arg_ids.len() == 1 {
+                return b.body.push_inst(AirOp::BitcastFromI64, 0, prim::F32, arg_ids[0].0, 0, b.cur_block);
+            }
+            if (cname == "f32_to_bits" || cname == "rt_f32_to_bits") && arg_ids.len() == 1 {
                 return b.body.push_inst(AirOp::BitcastToI64, 0, prim::I64, arg_ids[0].0, 0, b.cur_block);
             }
             if (cname == "print_f64_fixed9" || cname == "print_f64_fixed6") && arg_ids.len() == 1 {

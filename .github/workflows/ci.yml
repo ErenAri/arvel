@@ -307,6 +307,47 @@ jobs:
           clang-22 -O2 -I/tmp/arvel_v7_cabi examples/arvel-cabi-soa/caller.c /tmp/arvel_v7_cabi/libarvel_soa.a -lm -pthread -o /tmp/arvel_v7_cabi/caller_c
           /tmp/arvel_v7_cabi/caller_c
           echo "V7_CABI_LINUX_EMBED_VERIFIED: OK"
+      - name: V7-BATCH-2 Flagship arvel-db (Zero-Asterisk 5-Lang Benchmark + TSan + Live Python/C Embed)
+        run: |
+          ZIG_VER=0.14.1
+          export PATH="/tmp/zig-x86_64-linux-${ZIG_VER}:$PATH"
+          python3 bench/v7-arvel-db/run_v7_bench.py --iters 3
+
+          # Linux TSan 0-race verification across all 3 arvel-db subsystems (OLAP freeze, RAG freeze, io_uring WAL + CancelToken)
+          mkdir -p /tmp/arvel_v7_db_tsan
+          ARVEL_BUILD_DIR=/tmp/arvel_v7_db_tsan/olap target/release/arvel build bench/v7-arvel-db/olap/arvel --release --out /tmp/arvel_v7_db_tsan/olap_rel
+          for f in /tmp/arvel_v7_db_tsan/olap/arvel_build_rel_tier2/*.ll; do
+            clang-22 -x ir -O2 -fsanitize=thread -Wno-override-module -c "$f" -o "${f}.tsan.o"
+          done
+          clang-22 -fsanitize=thread /tmp/arvel_v7_db_tsan/olap/arvel_build_rel_tier2/*.tsan.o /tmp/arvel_rt_tsan.o -pthread -lm -o /tmp/arvel_v7_db_tsan/olap_tsan
+          V7_OLAP_N=100000 V7_THREADS=4 /tmp/arvel_v7_db_tsan/olap_tsan | tee /tmp/arvel_v7_db_tsan/olap.out
+          echo "V7_ARVELDB_OLAP_TSAN_VERIFIED: OK"
+
+          ARVEL_BUILD_DIR=/tmp/arvel_v7_db_tsan/rag target/release/arvel build bench/v7-arvel-db/rag/arvel --release --out /tmp/arvel_v7_db_tsan/rag_rel
+          for f in /tmp/arvel_v7_db_tsan/rag/arvel_build_rel_tier2/*.ll; do
+            clang-22 -x ir -O2 -fsanitize=thread -Wno-override-module -c "$f" -o "${f}.tsan.o"
+          done
+          clang-22 -fsanitize=thread /tmp/arvel_v7_db_tsan/rag/arvel_build_rel_tier2/*.tsan.o /tmp/arvel_rt_tsan.o -pthread -lm -o /tmp/arvel_v7_db_tsan/rag_tsan
+          V7_RAG_N=4096 V7_RAG_Q=16 V7_THREADS=4 /tmp/arvel_v7_db_tsan/rag_tsan | tee /tmp/arvel_v7_db_tsan/rag.out
+
+          ARVEL_BUILD_DIR=/tmp/arvel_v7_db_tsan/lib target/release/arvel build examples/arvel-db --release --lib --crate-type=staticlib --emit-c-header /tmp/arvel_v7_db_tsan/arvel_db.h --out /tmp/arvel_v7_db_tsan/libarvel_db.a | tee /tmp/arvel_v7_db_tsan/hdr.out
+          grep -q "impl_files_read=0" /tmp/arvel_v7_db_tsan/hdr.out
+          for f in /tmp/arvel_v7_db_tsan/lib/arvel_build_rel_tier2/*.ll; do
+            clang-22 -x ir -O2 -fsanitize=thread -Wno-override-module -c "$f" -o "${f}.tsan.o"
+          done
+          clang-22 -O2 -fsanitize=thread -I/tmp/arvel_v7_db_tsan examples/arvel-db/demo_embed.c /tmp/arvel_v7_db_tsan/lib/arvel_build_rel_tier2/*.tsan.o /tmp/arvel_rt_tsan.o -pthread -lm -o /tmp/arvel_v7_db_tsan/db_all_tsan
+          (cd /tmp/arvel_v7_db_tsan && ./db_all_tsan)
+          echo "V7_ARVELDB_WAL_TSAN_VERIFIED: OK"
+          echo "V7_ARVEL_DB_TSAN_VERIFIED: OK"
+
+          # Live Python ctypes & C embedding of examples/arvel-db (.so + .h)
+          mkdir -p /tmp/arvel_v7_db_embed
+          target/release/arvel build examples/arvel-db --release --target-cpu=x86-64-v3 --lib --crate-type=cdylib --emit-c-header /tmp/arvel_v7_db_embed/arvel_db.h --out /tmp/arvel_v7_db_embed/libarvel_db.so | tee /tmp/arvel_v7_db_embed/hdr.out
+          grep -q "impl_files_read=0" /tmp/arvel_v7_db_embed/hdr.out
+          cat /tmp/arvel_v7_db_embed/arvel_db.h
+          (cd /tmp/arvel_v7_db_embed && python3 "$GITHUB_WORKSPACE/examples/arvel-db/demo_embed.py" /tmp/arvel_v7_db_embed/libarvel_db.so)
+          clang-22 -O2 -I/tmp/arvel_v7_db_embed examples/arvel-db/demo_embed.c /tmp/arvel_v7_db_tsan/libarvel_db.a -lm -pthread -o /tmp/arvel_v7_db_embed/demo_embed_c
+          (cd /tmp/arvel_v7_db_embed && ./demo_embed_c)
       - name: V3-BATCH-3 Self-Contained Release Bundle + Smoke Test
         run: |
           cargo build --release --bin arvel-lsp

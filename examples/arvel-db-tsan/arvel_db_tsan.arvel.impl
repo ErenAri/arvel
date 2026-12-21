@@ -1,0 +1,21 @@
+impl module examples::arvel_db_tsan;
+
+// Imports & runs all 3 arvel-db subsystems under Linux ThreadSanitizer (0-race gate).
+
+extern fn arvel_db_olap_run(let n_rows: i64, let threads: i64) -> i64;
+extern fn arvel_db_rag_run(let n_docs: i64, let n_queries: i64, let threads: i64) -> i64;
+extern fn arvel_db_wal_kv_run(let batches: i64, let batch_size: i64, let lookups: i64) -> i64;
+extern fn arvel_db_wal_torn_tail_test() -> i64;
+extern fn arvel_db_wal_cancel_stress() -> i64;
+
+fn main() -> i64 {
+    let olap = arvel_db_olap_run(let 20000, let 2);
+    let rag = arvel_db_rag_run(let 4096, let 16, let 2);
+    let wal = arvel_db_wal_kv_run(let 8, let 64, let 1000);
+    let torn = arvel_db_wal_torn_tail_test();
+    let cancel = arvel_db_wal_cancel_stress();
+    if olap <= 0 || rag == 0 || wal <= 0 || torn != 3 || cancel != 1 {
+        return -1;
+    }
+    return olap +% rag +% wal;
+}

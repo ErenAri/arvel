@@ -1,0 +1,746 @@
+impl module arvel_db;
+
+import std::simd;
+import std::uring;
+
+// =========================================================================
+// Subsystem A: Columnar OLAP Execution Engine (TPC-H Q6 + Q1 on SoaArena)
+// =========================================================================
+
+priv fn olap_worker(let arg: i64) -> i64 {
+    let sd_ptr = pal_load_i64(let arg + 0);
+    let qty_ptr = pal_load_i64(let arg + 8);
+    let ep_ptr = pal_load_i64(let arg + 16);
+    let disc_ptr = pal_load_i64(let arg + 24);
+    let tax_ptr = pal_load_i64(let arg + 32);
+    let fs_ptr = pal_load_i64(let arg + 40);
+    let start = pal_load_i64(let arg + 48);
+    let end = pal_load_i64(let arg + 56);
+    let out_ptr = pal_load_i64(let arg + 64);
+
+    let chunk_cap = 2048;
+    let mask: Vec[u8] = vec_zeros(let chunk_cap);
+    let mask_p = mask.data();
+    let d_lo_bits = f64_to_bits(let 0.049999);
+    let d_hi_bits = f64_to_bits(let 0.070001);
+
+    var q6_rev = 0.0;
+    var pos = start;
+    while pos < end {
+        var len = end - pos;
+        if len > chunk_cap {
+            len = chunk_cap;
+        }
+        let off = pos * 8;
+        let _m1 = i64x4_range_mask(let sd_ptr + off, let 19940101, let 19950101, let mask_p, let len);
+        let _m2 = i64x4_and_lt_mask(let qty_ptr + off, let 24, let mask_p, let len);
+        let _m3 = f64x4_and_range_mask(let disc_ptr + off, let d_lo_bits, let d_hi_bits, let mask_p, let len);
+        let c_bits = f64x4_masked_dot(let ep_ptr + off, let disc_ptr + off, let mask_p, let len);
+        q6_rev = q6_rev + f64_from_bits(let c_bits);
+        pos = pos + len;
+    }
+    mask.drop();
+
+    // Q1 4-bucket GroupBy Aggregate (shipdate <= 19980902)
+    let cnt: Vec[i64] = vec_zeros(let 4);
+    let sum_qty: Vec[i64] = vec_zeros(let 4);
+    let sum_base: Vec[f64] = vec_zeros(let 4);
+    let sum_disc: Vec[f64] = vec_zeros(let 4);
+    let sum_chg: Vec[f64] = vec_zeros(let 4);
+
+    var i = start;
+    while i < end {
+        let off = i * 8;
+        let sd = pal_load_i64(let sd_ptr + off);
+        if sd <= 19980902 {
+            let b = pal_load_i64(let fs_ptr + off);
+            let q = pal_load_i64(let qty_ptr + off);
+            let ep = f64_from_bits(let pal_load_i64(let ep_ptr + off));
+            let d = f64_from_bits(let pal_load_i64(let disc_ptr + off));
+            let t = f64_from_bits(let pal_load_i64(let tax_ptr + off));
+            let dp = ep * (1.0 - d);
+            cnt[b] = cnt[b] + 1;
+            sum_qty[b] = sum_qty[b] + q;
+            sum_base[b] = sum_base[b] + ep;
+            sum_disc[b] = sum_disc[b] + dp;
+            sum_chg[b] = sum_chg[b] + dp * (1.0 + t);
+        }
+        i = i + 1;
+    }
+
+    pal_store_i64(let out_ptr + 0, let f64_to_bits(let q6_rev));
+    var b = 0;
+    while b < 4 {
+        let base_off = 8 + b * 40;
+        pal_store_i64(let out_ptr + base_off + 0, let cnt[b]);
+        pal_store_i64(let out_ptr + base_off + 8, let sum_qty[b]);
+        pal_store_i64(let out_ptr + base_off + 16, let f64_to_bits(let sum_base[b]));
+        pal_store_i64(let out_ptr + base_off + 24, let f64_to_bits(let sum_disc[b]));
+        pal_store_i64(let out_ptr + base_off + 32, let f64_to_bits(let sum_chg[b]));
+        b = b + 1;
+    }
+    cnt.drop();
+    sum_qty.drop();
+    sum_base.drop();
+    sum_disc.drop();
+    sum_chg.drop();
+    return 0;
+}
+
+priv fn populate_lineitems(let n_rows: i64) -> SoaArena[LineItem] {
+    let items: SoaArena[LineItem] = soa_arena_new(let n_rows);
+    var i = 0;
+    while i < n_rows {
+        let yr = 1992 + (i % 7);
+        let mo = 1 + ((i / 7) % 12);
+        let dy = 1 + ((i / 84) % 28);
+        let sd = yr * 10000 + mo * 100 + dy;
+        let qty = 1 + ((i * 17 + 3) % 50);
+        let ep = (100 + ((i * 31 + 7) % 9900)) as f64;
+        let disc = ((i % 11) as f64) / 100.0;
+        let tax = ((i % 9) as f64) / 100.0;
+        let fs = i % 4;
+        let row = LineItem.{
+            shipdate: sd,
+            quantity: qty,
+            extendedprice: ep,
+            discount: disc,
+            tax: tax,
+            flag_status: fs,
+        };
+        let _h = items.insert(let row);
+        i = i + 1;
+    }
+    return items;
+}
+
+fn arvel_db_olap_q6_cents(let n_rows: i64) -> i64 {
+    let items: SoaArena[LineItem] = populate_lineitems(let n_rows);
+    var q6_rev = 0.0;
+    freeze (items as ro) {
+        let sd_col = ro.col_shipdate();
+        let qty_col = ro.col_quantity();
+        let ep_col = ro.col_extendedprice();
+        let disc_col = ro.col_discount();
+        let chunk_cap = 2048;
+        let mask: Vec[u8] = vec_zeros(let chunk_cap);
+        let mask_p = mask.data();
+        let d_lo = f64_to_bits(let 0.049999);
+        let d_hi = f64_to_bits(let 0.070001);
+        var pos = 0;
+        let total = sd_col.len();
+        while pos < total {
+            var len = total - pos;
+            if len > chunk_cap {
+                len = chunk_cap;
+            }
+            let off = pos * 8;
+            let _m1 = i64x4_range_mask(let sd_col.data() + off, let 19940101, let 19950101, let mask_p, let len);
+            let _m2 = i64x4_and_lt_mask(let qty_col.data() + off, let 24, let mask_p, let len);
+            let _m3 = f64x4_and_range_mask(let disc_col.data() + off, let d_lo, let d_hi, let mask_p, let len);
+            let c_bits = f64x4_masked_dot(let ep_col.data() + off, let disc_col.data() + off, let mask_p, let len);
+            q6_rev = q6_rev + f64_from_bits(let c_bits);
+            pos = pos + len;
+        }
+        mask.drop();
+    }
+    items.drop();
+    return (q6_rev * 100.0 + 0.5) as i64;
+}
+
+fn arvel_db_olap_run(let n_rows: i64, let threads: i64) -> i64 {
+    var nt = threads;
+    if nt < 1 {
+        nt = 1;
+    }
+    if nt > 16 {
+        nt = 16;
+    }
+    let items: SoaArena[LineItem] = populate_lineitems(let n_rows);
+    var checksum = 0;
+    freeze (items as ro) {
+        let sd_p = ro.col_shipdate().data();
+        let qty_p = ro.col_quantity().data();
+        let ep_p = ro.col_extendedprice().data();
+        let disc_p = ro.col_discount().data();
+        let tax_p = ro.col_tax().data();
+        let fs_p = ro.col_flag_status().data();
+        let total = ro.col_shipdate().len();
+
+        let args_buf = pal_alloc(let nt * 72);
+        let outs_buf = pal_alloc(let nt * 168);
+        let scope = pal_scope_new();
+        var t = 0;
+        while t < nt {
+            let s = (t * total) / nt;
+            let e = ((t + 1) * total) / nt;
+            let a = args_buf + t * 72;
+            let o = outs_buf + t * 168;
+            pal_store_i64(let a + 0, let sd_p);
+            pal_store_i64(let a + 8, let qty_p);
+            pal_store_i64(let a + 16, let ep_p);
+            pal_store_i64(let a + 24, let disc_p);
+            pal_store_i64(let a + 32, let tax_p);
+            pal_store_i64(let a + 40, let fs_p);
+            pal_store_i64(let a + 48, let s);
+            pal_store_i64(let a + 56, let e);
+            pal_store_i64(let a + 64, let o);
+            let _sp = pal_scope_spawn_i64(let scope, let olap_worker, let a);
+            t = t + 1;
+        }
+        let _j = pal_scope_join_all(let scope);
+        let _d = pal_scope_drop(let scope);
+
+        var total_q6 = 0.0;
+        var total_cnt = 0;
+        var total_qty = 0;
+        var total_base = 0.0;
+        var total_disc = 0.0;
+        var total_chg = 0.0;
+        var k = 0;
+        while k < nt {
+            let o = outs_buf + k * 168;
+            total_q6 = total_q6 + f64_from_bits(let pal_load_i64(let o + 0));
+            var b = 0;
+            while b < 4 {
+                let bo = o + 8 + b * 40;
+                total_cnt = total_cnt + pal_load_i64(let bo + 0);
+                total_qty = total_qty + pal_load_i64(let bo + 8);
+                total_base = total_base + f64_from_bits(let pal_load_i64(let bo + 16));
+                total_disc = total_disc + f64_from_bits(let pal_load_i64(let bo + 24));
+                total_chg = total_chg + f64_from_bits(let pal_load_i64(let bo + 32));
+                b = b + 1;
+            }
+            k = k + 1;
+        }
+        pal_free(let args_buf);
+        pal_free(let outs_buf);
+
+        let q6_c = (total_q6 * 100.0 + 0.5) as i64;
+        let base_c = (total_base + 0.5) as i64;
+        let disc_c = (total_disc + 0.5) as i64;
+        let chg_c = (total_chg + 0.5) as i64;
+        checksum = q6_c +% total_cnt +% total_qty +% base_c +% disc_c +% chg_c;
+    }
+    items.drop();
+    return checksum;
+}
+
+// =========================================================================
+// Subsystem B: Hybrid AI Vector + Columnar Metadata RAG Search Kernel
+// =========================================================================
+
+priv fn rag_worker(let arg: i64) -> i64 {
+    let ten_ptr = pal_load_i64(let arg + 0);
+    let cat_ptr = pal_load_i64(let arg + 8);
+    let ts_ptr = pal_load_i64(let arg + 16);
+    let boost_ptr = pal_load_i64(let arg + 24);
+    let emb_ptr = pal_load_i64(let arg + 32);
+    let qemb_ptr = pal_load_i64(let arg + 40);
+    let n_docs = pal_load_i64(let arg + 48);
+    let q_start = pal_load_i64(let arg + 56);
+    let q_end = pal_load_i64(let arg + 64);
+    let out_ptr = pal_load_i64(let arg + 72);
+
+    let top_ids: Vec[i64] = vec_zeros(let 10);
+    let top_sc: Vec[f32] = vec_zeros(let 10);
+    var local_chk = 0;
+
+    var q = q_start;
+    while q < q_end {
+        let q_ten = q % 16;
+        let q_cat = (q / 16) % 8;
+        let q_min_ts = 1700000000 + (q % 5) * 10000;
+        let qv = qemb_ptr + q * 128 * 4;
+
+        var top_n = 0;
+        var min_idx = 0;
+        var min_sc: f32 = 0.0;
+        var min_id = 0;
+
+        var d = 0;
+        while d < n_docs {
+            let off8 = d * 8;
+            if pal_load_i64(let ten_ptr + off8) == q_ten
+                && pal_load_i64(let cat_ptr + off8) == q_cat
+                && pal_load_i64(let ts_ptr + off8) >= q_min_ts
+            {
+                let dv = emb_ptr + d * 128 * 4;
+                let dot_bits = f32x8_dot(let dv, let qv, let 128);
+                let boost_bits = rt_i32_load(let boost_ptr, let d);
+                let sc = f32_from_bits(let dot_bits) + f32_from_bits(let boost_bits);
+
+                if top_n < 10 {
+                    top_ids[top_n] = d;
+                    top_sc[top_n] = sc;
+                    top_n = top_n + 1;
+                    if top_n == 10 {
+                        min_idx = 0;
+                        min_sc = top_sc[0];
+                        min_id = top_ids[0];
+                        var k = 1;
+                        while k < 10 {
+                            let ks = top_sc[k];
+                            let ki = top_ids[k];
+                            if ks < min_sc || (ks == min_sc && ki > min_id) {
+                                min_idx = k;
+                                min_sc = ks;
+                                min_id = ki;
+                            }
+                            k = k + 1;
+                        }
+                    }
+                } else if sc > min_sc || (sc == min_sc && d < min_id) {
+                    top_ids[min_idx] = d;
+                    top_sc[min_idx] = sc;
+                    min_idx = 0;
+                    min_sc = top_sc[0];
+                    min_id = top_ids[0];
+                    var k = 1;
+                    while k < 10 {
+                        let ks = top_sc[k];
+                        let ki = top_ids[k];
+                        if ks < min_sc || (ks == min_sc && ki > min_id) {
+                            min_idx = k;
+                            min_sc = ks;
+                            min_id = ki;
+                        }
+                        k = k + 1;
+                    }
+                }
+            }
+            d = d + 1;
+        }
+
+        // Insertion-sort Top-K descending by (score, -doc_id) for deterministic checksum
+        var a = 1;
+        while a < top_n {
+            let key_id = top_ids[a];
+            let key_sc = top_sc[a];
+            var j = a - 1;
+            while j >= 0 && (top_sc[j] < key_sc || (top_sc[j] == key_sc && top_ids[j] > key_id)) {
+                top_ids[j + 1] = top_ids[j];
+                top_sc[j + 1] = top_sc[j];
+                j = j - 1;
+            }
+            top_ids[j + 1] = key_id;
+            top_sc[j + 1] = key_sc;
+            a = a + 1;
+        }
+
+        var r = 0;
+        while r < top_n {
+            let qsc = ((top_sc[r] as f64) * 64.0) as i64;
+            local_chk = local_chk +% (top_ids[r] *% 1000003 +% qsc);
+            r = r + 1;
+        }
+        q = q + 1;
+    }
+
+    top_ids.drop();
+    top_sc.drop();
+    pal_store_i64(let out_ptr, let local_chk);
+    return 0;
+}
+
+fn arvel_db_rag_run(let n_docs: i64, let n_queries: i64, let threads: i64) -> i64 {
+    var nt = threads;
+    if nt < 1 {
+        nt = 1;
+    }
+    if nt > 16 {
+        nt = 16;
+    }
+    let meta: SoaArena[DocMeta] = soa_arena_new(let n_docs);
+    let emb: Vec[f32] = vec_zeros(let n_docs * 128);
+    let qemb: Vec[f32] = vec_zeros(let n_queries * 128);
+
+    var i = 0;
+    while i < n_docs {
+        let boost = ((i % 17) as f32) * (0.015625 as f32);
+        let dm = DocMeta.{
+            tenant_id: i % 16,
+            category: (i / 16) % 8,
+            timestamp: 1700000000 + (i % 100000),
+            boost: boost,
+        };
+        let _h = meta.insert(let dm);
+        let base = i * 128;
+        var d = 0;
+        while d < 128 {
+            emb[base + d] = ((((i * 131 + d * 17) % 64) - 32) as f32) * (0.03125 as f32);
+            d = d + 1;
+        }
+        i = i + 1;
+    }
+
+    var q = 0;
+    while q < n_queries {
+        let base = q * 128;
+        var d = 0;
+        while d < 128 {
+            qemb[base + d] = ((((q * 73 + d * 29) % 32) - 16) as f32) * (0.0625 as f32);
+            d = d + 1;
+        }
+        q = q + 1;
+    }
+
+    var total_chk = 0;
+    freeze (meta as ro) {
+        let ten_p = ro.col_tenant_id().data();
+        let cat_p = ro.col_category().data();
+        let ts_p = ro.col_timestamp().data();
+        let boost_p = ro.col_boost().data();
+        let emb_p = emb.data();
+        let qemb_p = qemb.data();
+
+        let args_buf = pal_alloc(let nt * 80);
+        let outs_buf = pal_alloc(let nt * 8);
+        let scope = pal_scope_new();
+        var t = 0;
+        while t < nt {
+            let qs = (t * n_queries) / nt;
+            let qe = ((t + 1) * n_queries) / nt;
+            let a = args_buf + t * 80;
+            let o = outs_buf + t * 8;
+            pal_store_i64(let a + 0, let ten_p);
+            pal_store_i64(let a + 8, let cat_p);
+            pal_store_i64(let a + 16, let ts_p);
+            pal_store_i64(let a + 24, let boost_p);
+            pal_store_i64(let a + 32, let emb_p);
+            pal_store_i64(let a + 40, let qemb_p);
+            pal_store_i64(let a + 48, let n_docs);
+            pal_store_i64(let a + 56, let qs);
+            pal_store_i64(let a + 64, let qe);
+            pal_store_i64(let a + 72, let o);
+            let _sp = pal_scope_spawn_i64(let scope, let rag_worker, let a);
+            t = t + 1;
+        }
+        let _j = pal_scope_join_all(let scope);
+        let _d = pal_scope_drop(let scope);
+
+        var k = 0;
+        while k < nt {
+            total_chk = total_chk +% pal_load_i64(let outs_buf + k * 8);
+            k = k + 1;
+        }
+        pal_free(let args_buf);
+        pal_free(let outs_buf);
+    }
+
+    meta.drop();
+    emb.drop();
+    qemb.drop();
+    return total_chk;
+}
+
+// =========================================================================
+// Subsystem C: Durable sink-Leased io_uring WAL + In-Memory KV Engine
+// =========================================================================
+
+priv fn wal_frame_crc(let magic: i64, let op_key: i64, let val: i64) -> i64 {
+    return (magic ^ op_key ^ val) *% 7046029254386353131;
+}
+
+priv fn kv_put(let keys: Vec[i64], let vals: Vec[i64], let states: Vec[i64], let cap_mask: i64, let key: i64, let val: i64) -> i64 {
+    var slot = (key *% 11400714819323198485) & cap_mask;
+    if slot < 0 {
+        slot = -slot & cap_mask;
+    }
+    var step = 0;
+    while step <= cap_mask {
+        let st = states[slot];
+        if st == 0 || keys[slot] == key {
+            keys[slot] = key;
+            vals[slot] = val;
+            states[slot] = 1;
+            return 1;
+        }
+        slot = (slot + 1) & cap_mask;
+        step = step + 1;
+    }
+    return 0;
+}
+
+priv fn kv_del(let keys: Vec[i64], let states: Vec[i64], let cap_mask: i64, let key: i64) -> i64 {
+    var slot = (key *% 11400714819323198485) & cap_mask;
+    if slot < 0 {
+        slot = -slot & cap_mask;
+    }
+    var step = 0;
+    while step <= cap_mask {
+        let st = states[slot];
+        if st == 0 {
+            return 0;
+        }
+        if st == 1 && keys[slot] == key {
+            states[slot] = 2;
+            return 1;
+        }
+        slot = (slot + 1) & cap_mask;
+        step = step + 1;
+    }
+    return 0;
+}
+
+priv fn kv_get(let keys: Vec[i64], let vals: Vec[i64], let states: Vec[i64], let cap_mask: i64, let key: i64) -> i64 {
+    var slot = (key *% 11400714819323198485) & cap_mask;
+    if slot < 0 {
+        slot = -slot & cap_mask;
+    }
+    var step = 0;
+    while step <= cap_mask {
+        let st = states[slot];
+        if st == 0 {
+            return 0;
+        }
+        if st == 1 && keys[slot] == key {
+            return vals[slot];
+        }
+        slot = (slot + 1) & cap_mask;
+        step = step + 1;
+    }
+    return 0;
+}
+
+fn arvel_db_wal_kv_run(let batches: i64, let batch_size: i64, let lookups: i64) -> i64 {
+    let magic = 4706902966564560945;
+    let rec_bytes = 32;
+    let buf_bytes = batch_size * rec_bytes;
+    let ring = pal_uring_new(let 64, let 4, let buf_bytes);
+    let path = "arvel_db_wal_kv.wal";
+    let fd = pal_uring_open_file(let path, let 19, let 1);
+    let out_res = pal_alloc(let 8);
+
+    // Phase 1: Durable batched WAL writes + fsync via sink-leased io_uring
+    var b = 0;
+    var file_off = 0;
+    while b < batches {
+        let wb = pal_uring_acquire_buf(let ring);
+        let wp = pal_uring_buf_ptr(let ring, let wb);
+        var r = 0;
+        while r < batch_size {
+            let seq = b * batch_size + r;
+            let key = (seq * 2654435761) & 8191;
+            var op = 1;
+            if (seq % 10) == 9 {
+                op = 2;
+            }
+            let op_key = (op * 72057594037927936) | key;
+            let val = seq * 131 + 17;
+            let crc = wal_frame_crc(let magic, let op_key, let val);
+            let roff = r * 32;
+            pal_store_i64(let wp + roff + 0, let magic);
+            pal_store_i64(let wp + roff + 8, let op_key);
+            pal_store_i64(let wp + roff + 16, let val);
+            pal_store_i64(let wp + roff + 24, let crc);
+            r = r + 1;
+        }
+        let _sw = pal_uring_submit_write(let ring, let fd, let file_off, let buf_bytes, let wb);
+        let _sf = pal_uring_submit_fsync(let ring, let fd);
+        let _sb = pal_uring_submit_batch(let ring);
+        let wb_done = pal_uring_wait_one(let ring, let 0, let out_res);
+        let _fs_done = pal_uring_wait_one(let ring, let 0, let out_res);
+        let _rel = pal_uring_buf_release(let ring, let wb_done);
+        file_off = file_off + buf_bytes;
+        b = b + 1;
+    }
+
+    // Phase 2: Crash-recovery WAL replay back into fresh in-memory KV table
+    let cap = 32768;
+    let cap_mask = cap - 1;
+    let keys: Vec[i64] = vec_zeros(let cap);
+    let vals: Vec[i64] = vec_zeros(let cap);
+    let states: Vec[i64] = vec_zeros(let cap);
+
+    var rb_idx = 0;
+    var read_off = 0;
+    while rb_idx < batches {
+        let rb = pal_uring_acquire_buf(let ring);
+        let _sr = pal_uring_submit_read(let ring, let fd, let read_off, let buf_bytes, let rb);
+        let _sb2 = pal_uring_submit_batch(let ring);
+        let rb_done = pal_uring_wait_one(let ring, let 0, let out_res);
+        let got_bytes = pal_load_i64(let out_res);
+        let rp = pal_uring_buf_ptr(let ring, let rb_done);
+
+        var off = 0;
+        while off + 32 <= got_bytes {
+            let m = pal_load_i64(let rp + off + 0);
+            let ok = pal_load_i64(let rp + off + 8);
+            let v = pal_load_i64(let rp + off + 16);
+            let c = pal_load_i64(let rp + off + 24);
+            if m != magic || c != wal_frame_crc(let m, let ok, let v) {
+                break;
+            }
+            let op = ok / 72057594037927936;
+            let key = ok & 72057594037927935;
+            if op == 1 {
+                let _p = kv_put(let keys, let vals, let states, let cap_mask, let key, let v);
+            } else if op == 2 {
+                let _dl = kv_del(let keys, let states, let cap_mask, let key);
+            }
+            off = off + 32;
+        }
+        let _rel2 = pal_uring_buf_release(let ring, let rb_done);
+        read_off = read_off + buf_bytes;
+        rb_idx = rb_idx + 1;
+    }
+
+    // Phase 3: Point lookups over recovered state
+    var chk = 0;
+    var l = 0;
+    while l < lookups {
+        let key = (l * 2654435761) & 8191;
+        chk = chk +% kv_get(let keys, let vals, let states, let cap_mask, let key);
+        l = l + 1;
+    }
+
+    let leased = pal_uring_leased_count(let ring);
+    let _cf = pal_uring_close_file(let fd);
+    let _rm = pal_fs_remove(let path, let 19);
+    let _dr = pal_uring_drop(let ring);
+    pal_free(let out_res);
+    keys.drop();
+    vals.drop();
+    states.drop();
+    if leased != 0 {
+        return -1;
+    }
+    return chk;
+}
+
+fn arvel_db_wal_torn_tail_test() -> i64 {
+    let magic = 4706902966564560945;
+    let ring = pal_uring_new(let 16, let 2, let 4096);
+    let path = "arvel_db_torn_tail.wal";
+    let fd = pal_uring_open_file(let path, let 22, let 1);
+    let out_res = pal_alloc(let 8);
+
+    let wb = pal_uring_acquire_buf(let ring);
+    let wp = pal_uring_buf_ptr(let ring, let wb);
+    // Write 3 valid frames + 1 corrupted-CRC frame (total 128 bytes)
+    var r = 0;
+    while r < 4 {
+        let ok = (1 * 72057594037927936) | (r + 10);
+        let val = (r + 1) * 100;
+        var crc = wal_frame_crc(let magic, let ok, let val);
+        if r == 3 {
+            crc = crc ^ 255;
+        }
+        let roff = r * 32;
+        pal_store_i64(let wp + roff + 0, let magic);
+        pal_store_i64(let wp + roff + 8, let ok);
+        pal_store_i64(let wp + roff + 16, let val);
+        pal_store_i64(let wp + roff + 24, let crc);
+        r = r + 1;
+    }
+    let _sw = pal_uring_submit_write(let ring, let fd, let 0, let 128, let wb);
+    let _sf = pal_uring_submit_fsync(let ring, let fd);
+    let _sb = pal_uring_submit_batch(let ring);
+    let wb_done = pal_uring_wait_one(let ring, let 0, let out_res);
+    let _fs_done = pal_uring_wait_one(let ring, let 0, let out_res);
+    let _rel = pal_uring_buf_release(let ring, let wb_done);
+
+    let rb = pal_uring_acquire_buf(let ring);
+    let _sr = pal_uring_submit_read(let ring, let fd, let 0, let 128, let rb);
+    let _sb2 = pal_uring_submit_batch(let ring);
+    let rb_done = pal_uring_wait_one(let ring, let 0, let out_res);
+    let got = pal_load_i64(let out_res);
+    let rp = pal_uring_buf_ptr(let ring, let rb_done);
+
+    var valid_cnt = 0;
+    var off = 0;
+    while off + 32 <= got {
+        let m = pal_load_i64(let rp + off + 0);
+        let ok = pal_load_i64(let rp + off + 8);
+        let v = pal_load_i64(let rp + off + 16);
+        let c = pal_load_i64(let rp + off + 24);
+        if m != magic || c != wal_frame_crc(let m, let ok, let v) {
+            break;
+        }
+        valid_cnt = valid_cnt + 1;
+        off = off + 32;
+    }
+    let _rel2 = pal_uring_buf_release(let ring, let rb_done);
+    let _cf = pal_uring_close_file(let fd);
+    let _rm = pal_fs_remove(let path, let 22);
+    let _dr = pal_uring_drop(let ring);
+    pal_free(let out_res);
+    return valid_cnt;
+}
+
+priv fn wal_cancel_trigger(let scope: i64) -> i64 {
+    let _s = pal_sleep_ms(let 1);
+    let _c = pal_scope_cancel(let scope);
+    return 0;
+}
+
+fn arvel_db_wal_cancel_stress() -> i64 {
+    let magic = 4706902966564560945;
+    let ring = pal_uring_new(let 32, let 4, let 4096);
+    let path = "arvel_db_cancel_wal.wal";
+    let fd = pal_uring_open_file(let path, let 23, let 1);
+    let out_res = pal_alloc(let 8);
+
+    // Commit a clean prefix of 4 valid frames first
+    let wb = pal_uring_acquire_buf(let ring);
+    let wp = pal_uring_buf_ptr(let ring, let wb);
+    var r = 0;
+    while r < 4 {
+        let ok = (1 * 72057594037927936) | r;
+        let val = (r + 1) * 7;
+        let crc = wal_frame_crc(let magic, let ok, let val);
+        pal_store_i64(let wp + r * 32 + 0, let magic);
+        pal_store_i64(let wp + r * 32 + 8, let ok);
+        pal_store_i64(let wp + r * 32 + 16, let val);
+        pal_store_i64(let wp + r * 32 + 24, let crc);
+        r = r + 1;
+    }
+    let _sw = pal_uring_submit_write(let ring, let fd, let 0, let 128, let wb);
+    let _sf = pal_uring_submit_fsync(let ring, let fd);
+    let _sb = pal_uring_submit_batch(let ring);
+    let wb_done = pal_uring_wait_one(let ring, let 0, let out_res);
+    let _fs_done = pal_uring_wait_one(let ring, let 0, let out_res);
+    let _rel = pal_uring_buf_release(let ring, let wb_done);
+
+    // Trigger CancelToken mid-batch during in-flight io_uring ops and verify deterministic CQE drain
+    let scope = pal_scope_new();
+    let tok = pal_scope_cancel_token(let scope);
+    let _sp = pal_scope_spawn_i64(let scope, let wal_cancel_trigger, let scope);
+    let _n1 = pal_uring_submit_nop(let ring);
+    let _n2 = pal_uring_submit_nop(let ring);
+    let _sb2 = pal_uring_submit_batch(let ring);
+    let _j = pal_scope_join_all(let scope);
+    let _drained = pal_uring_cancel_and_drain(let ring, let tok);
+    let leased = pal_uring_leased_count(let ring);
+    let _sd = pal_scope_drop(let scope);
+
+    // Verify committed prefix is 100% intact after cancellation
+    let rb = pal_uring_acquire_buf(let ring);
+    let _sr = pal_uring_submit_read(let ring, let fd, let 0, let 128, let rb);
+    let _sb3 = pal_uring_submit_batch(let ring);
+    let rb_done = pal_uring_wait_one(let ring, let 0, let out_res);
+    let rp = pal_uring_buf_ptr(let ring, let rb_done);
+    var intact = 0;
+    var k = 0;
+    while k < 4 {
+        let m = pal_load_i64(let rp + k * 32 + 0);
+        let ok = pal_load_i64(let rp + k * 32 + 8);
+        let v = pal_load_i64(let rp + k * 32 + 16);
+        let c = pal_load_i64(let rp + k * 32 + 24);
+        if m == magic && c == wal_frame_crc(let m, let ok, let v) {
+            intact = intact + 1;
+        }
+        k = k + 1;
+    }
+    let _rel2 = pal_uring_buf_release(let ring, let rb_done);
+    let _cf = pal_uring_close_file(let fd);
+    let _rm = pal_fs_remove(let path, let 23);
+    let _dr = pal_uring_drop(let ring);
+    pal_free(let out_res);
+
+    if leased != 0 || intact != 4 {
+        return -1;
+    }
+    return 1;
+}
