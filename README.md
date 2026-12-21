@@ -56,21 +56,23 @@ arvel daemon stop
 
 ---
 
-## Zero-Asterisk 5-Language `arvel-db` Benchmarks (`V8`, Equal `x86-64-v3`, Linux AMD EPYC CI)
+## Zero-Asterisk 5-Language `arvel-db` Benchmarks (`V8.1-CLOSURE`, Equal `x86-64-v3`, Linux AMD EPYC CI)
 
-Measured head-to-head on **equal `x86-64-v3` (AVX2+FMA)** against **C++23 (`clang++-22 -O3` + `<immintrin.h>` + direct `io_uring` + `IOSQE_IO_LINK`)**, **Rust (`rustc --edition=2024 -O` + `std::arch::x86_64` AVX2/FMA + direct `io_uring`)**, **Zig (`0.14.1 -OReleaseFast` + `@Vector` + `std.os.linux.IoUring`)**, and **Go (`1.26.11`, `GOAMD64=v3`)** on CI Run [`50857443863`](https://github.com/ErenAri/arvel/actions/runs/50857443863) (median of 3 runs, **100% bit-exact checksum parity across all 5 languages**, **0 `unsafe` in ARVEL**, **0 TSan races**):
+Measured head-to-head on **equal `x86-64-v3` (AVX2+FMA)** against **C++23 (`clang++-22 -O3` + `<immintrin.h>` + direct `io_uring`)**, **Rust (`rustc --edition=2024 -O` + `std::arch::x86_64` AVX2/FMA + direct `io_uring`)**, **Zig (`0.14.1 -OReleaseFast` + `@Vector` + `std.os.linux.IoUring`)**, and **Go (`1.26.11`, `GOAMD64=v3`)** on CI Run [`50884987421`](https://github.com/ErenAri/arvel/actions/runs/50884987421) (median of 3 runs, **100% bit-exact checksum parity across all 5 languages + SQLite3**, **0 `unsafe` in ARVEL**, **0 TSan races**):
 
 | `arvel-db` Workload (`x86-64-v3`) | ARVEL (`0` `unsafe`) | C++23 (`clang++-22`) | Rust (`unsafe` SIMD/`io_uring`) | Zig (`0.14.1`) | Go (`1.26.11`) |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Workload A: Columnar OLAP** (10M rows, Q6+Q1, 4T) | **30.18 ms (`331.4 Mrows/s`, #1)** | 43.46 ms (`230.1 Mrows/s`) | 46.91 ms (`213.2 Mrows/s`, `2 unsafe`) | 39.29 ms (`254.5 Mrows/s`) | 33.28 ms (`300.5 Mrows/s`) |
-| **Workload B: Hybrid AI Vector+Metadata RAG** (65K×128D, 64Q, 4T) | **2.47 ms (`25,875 QPS`)** | 1.93 ms (`33,213 QPS`) | 2.42 ms (`26,437 QPS`, `3 unsafe`) | 2.19 ms (`29,236 QPS`) | 3.90 ms (`16,416 QPS`) |
-| **Workload C1: Cold-Start `io_uring` WAL-KV** (64×256 + `fsync` + 100K) | **24.95 ms (`4.67M ops/s`)** | 20.19 ms (`5.76M ops/s`) | 18.53 ms (`6.28M ops/s`, `6 unsafe`) | 18.90 ms (`6.16M ops/s`) | 19.09 ms (`6.10M ops/s`) |
-| **Workload C2: Sustained `io_uring` WAL-KV** (256×512 + `fsync` + 250K) | **74.15 ms (`5.14M ops/s`, beats C++23/Zig)** | 75.15 ms (`5.07M ops/s`) | 73.34 ms (`5.20M ops/s`, `6 unsafe`) | 77.07 ms (`4.94M ops/s`) | 68.13 ms (`5.59M ops/s`) |
-| **Informational Reference: SQLite3 WAL** (`PRAGMA synchronous=FULL`, C2) | **ARVEL is `17.84x` faster** (`74.15 ms` vs `1,322.88 ms`, bit-exact `chk=0x000003672f209a0c`) | — | — | — | — |
-| **Build Speed (`olap` Dev / Rel)** | **141.0 / 246.9 ms** | 2,660.8 / 2,750.3 ms | 142.6 / 310.8 ms | 2,189.3 / 1,038.3 ms | 131.3 / 137.9 ms |
+| **Workload A: Columnar OLAP** (10M rows, Q6+Q1, 4T) | **27.93 ms (`358.1 Mrows/s`, beats C++/Rust/Zig)** | 34.79 ms (`287.5 Mrows/s`) | 38.38 ms (`260.6 Mrows/s`, `2 unsafe`) | 33.72 ms (`296.6 Mrows/s`) | 23.38 ms (`427.7 Mrows/s`) |
+| **Workload B1: Cold Hybrid AI RAG** (65K×128D, 64Q, 4T) | **1.97 ms (`32,555 QPS`, beats Rust & Go)** | 1.23 ms (`51,965 QPS`) | 1.97 ms (`32,477 QPS`, `3 unsafe`) | 1.80 ms (`35,649 QPS`) | 2.64 ms (`24,272 QPS`) |
+| **Workload B2: Warm Steady-State RAG** (1,024Q, 4T pools) | **22.57 ms (`45,375 QPS`, `1.41 ms/batch`)** | 13.29 ms (`77,029 QPS`) | 21.58 ms (`47,452 QPS`, `3 unsafe`) | 21.49 ms (`47,649 QPS`) | 39.49 ms (`25,928 QPS`) |
+| **Workload C1: Cold `io_uring` WAL-KV** (64×256 + `fsync` + 100K) | **14.08 ms (`8.27M ops/s`, beats C++ & Rust)** | 14.88 ms (`7.82M ops/s`) | 15.89 ms (`7.32M ops/s`, `6 unsafe`) | 13.55 ms (`8.59M ops/s`) | 13.11 ms (`8.88M ops/s`) |
+| **Workload C2: Sustained `io_uring` WAL-KV** (256×512 + `fsync` + 250K) | **58.14 ms (`6.55M ops/s`, beats Rust & Zig)** | 57.79 ms (`6.59M ops/s`) | 61.51 ms (`6.20M ops/s`, `6 unsafe`) | 62.37 ms (`6.11M ops/s`) | 53.65 ms (`7.10M ops/s`) |
+| **Workload C3: `QD=16` Async Pages** (32,768 × 4 KB I/Os + `fsync`) | **116.53 ms (`281K IOPS`, #1 of 4 `io_uring`)** | 118.72 ms (`276K IOPS`) | 120.66 ms (`272K IOPS`, `6 unsafe`) | 116.59 ms (`281K IOPS`) | 86.58 ms (`378K IOPS`, 16T) |
+| **Informational Reference: SQLite3 WAL** (`PRAGMA synchronous=FULL`, C2) | **ARVEL is `19.51x` faster** (`58.14 ms` vs `1,134.21 ms`, bit-exact `chk=0x000003672f209a0c`) | — | — | — | — |
+| **Build Speed (`wal-kv` Dev / Rel)** | **129.3 / 166.0 ms (#1 native Rel)** | 1,374.1 / 1,425.0 ms | 100.7 / 168.1 ms | 1,692.3 / 940.7 ms | 115.8 / 114.3 ms |
 
 - **Persistent Elastic `task.scope` Worker Pool:** `4.22 us` warm 4-task dispatch latency (`0` TSan races, deadlock-free nested scopes & blocking I/O).
-- **Kernel Registered Fixed Buffers & Linked SQE:** `IORING_REGISTER_BUFFERS` + `IORING_OP_WRITE_FIXED`/`READ_FIXED` + `IOSQE_IO_LINK` (`WRITE_FIXED -> FSYNC` in 1 `io_uring_enter` syscall) verified live on Linux CI (`V8_URING_FIXED_BUFS_ACTIVE: OK`, `0` TSan races).
+- **Opt-In Registered Fixed Buffers & `QD=16` Batched `io_uring`:** `uring_register_buffers` (`IORING_REGISTER_BUFFERS` + `WRITE_FIXED`/`READ_FIXED`) + `IOSQE_IO_LINK` + `uring_submit_and_wait` verified live on Linux CI (`V8_URING_FIXED_BUFS_ACTIVE: OK`, `V8_URING_FIXED_TSAN_VERIFIED: OK`, `V81_URING_QD16_TSAN_VERIFIED: OK`).
 - **Zero-Copy Python Buffer Protocol Embedding:** `arvel_db_rag_create` / `arvel_db_rag_query_raw` / `arvel_db_rag_drop` consumes Python `array.array('f')` / NumPy raw pointers directly with zero copies (`V8_PYTHON_ZEROCOPY_VERIFIED: OK`, `impl_files_read=0`).
 
 ### Zero-Overhead Python & C Embedding (`.arvel.api`-Only Header Gen)
@@ -84,7 +86,7 @@ arvel build examples/arvel-db --release --target-cpu=x86-64-v3 \
 python3 examples/arvel-db/demo_embed.py target/libarvel_db.so
 ```
 
-Full V7/V8 reports: [V8-ENGINE-DOMINANCE](docs/reports/V8_ENGINE_DOMINANCE_REPORT.md) | [V7-BATCH-2 `arvel-db`](docs/reports/V7_BATCH_2_ARVEL_DB_REPORT.md) | [V7-BATCH-1 Data-Oriented Core](docs/reports/V7_BATCH_1_REPORT.md)
+Full V7/V8 reports: [V8.1-CLOSURE](docs/reports/V8_1_CLOSURE_REPORT.md) | [V8-ENGINE-DOMINANCE](docs/reports/V8_ENGINE_DOMINANCE_REPORT.md) | [V7-BATCH-2 `arvel-db`](docs/reports/V7_BATCH_2_ARVEL_DB_REPORT.md) | [V7-BATCH-1 Data-Oriented Core](docs/reports/V7_BATCH_1_REPORT.md) | [CHANGELOG](CHANGELOG.md)
 
 ---
 
@@ -126,7 +128,7 @@ Measured head-to-head against unmodified standard-library **C (`clang-22 -O3`)**
 
 | Benchmark / Gate | Verified Measurement |
 | :--- | :--- |
-| Test Suite (`0` clippy warnings) | **729** workspace tests (Windows & Linux) + **46** Stage 3 bootstrap tests = **775 total** |
+| Test Suite (`0` clippy warnings) | **751** workspace tests (Windows & Linux) + **46** Stage 3 bootstrap tests = **797 total** |
 | Persistent `task.scope` warm 4-task dispatch | **4.22 us** (elastic pool, deadlock-free nested scopes, `0` TSan races) |
 | Warm `arvel daemon` 1-line `.arvel.impl` edit (100K LOC) | **0.277 ms** best / **0.287 ms** median (`bodies_rechecked=1`, 0 API/Layout/Type/Value invalidations) |
 | `TPDE-LLVM` Tier-1 pure codegen (100K LOC, 20/20 CGUs) | **14.98x** faster than LLVM `-O0` (`71.77 ms` vs `1,074.97 ms`) |
