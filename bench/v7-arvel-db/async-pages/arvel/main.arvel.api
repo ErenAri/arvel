@@ -1,0 +1,3 @@
+api module bench::v81_async_pages;
+
+pub fn main() -> i64;

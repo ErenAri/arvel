@@ -1,0 +1,136 @@
+impl module bench::v81_async_pages;
+
+import std::uring;
+
+priv fn parse_pos_int(let ptr: i64, let len: i64) -> i64 {
+    var acc = 0;
+    var i = 0;
+    while i < len {
+        let ch = pal_load_u8(let ptr + i);
+        if ch >= 48 && ch <= 57 {
+            acc = acc * 10 + (ch - 48);
+        }
+        i = i + 1;
+    }
+    return acc;
+}
+
+priv fn read_env_int(let key: i64, let klen: i64, let def_v: i64) -> i64 {
+    let out_len = pal_alloc(let 8);
+    let vp = pal_env_var(let key, let klen, let out_len);
+    let vl = pal_load_i64(let out_len);
+    pal_free(let out_len);
+    if vp != 0 && vl > 0 {
+        let v = parse_pos_int(let vp, let vl);
+        pal_free(let vp);
+        if v > 0 {
+            return v;
+        }
+    }
+    return def_v;
+}
+
+fn main() -> i64 {
+    let n_pages = read_env_int(let "V81_PAGES", let 9, let 4096);
+    let n_rounds = read_env_int(let "V81_ROUNDS", let 10, let 1024);
+    let page_mask = n_pages - 1;
+    let qd = 16;
+    let page_bytes = 4096;
+
+    let path = "v81_async_arvel.dat";
+    let ring = pal_uring_new(let 64, let 16, let page_bytes);
+    let _reg = pal_uring_register_buffers(let ring);
+    let fd = pal_uring_open_file(let path, let 19, let 1);
+    let out_res = pal_alloc(let 8);
+
+    // Pre-allocate 16 MB paged file before t0 using QD=16 batched writes
+    let bufs: Vec[i64] = vec_zeros(let qd);
+    let pids: Vec[i64] = vec_zeros(let qd);
+    var p = 0;
+    while p < n_pages {
+        var batch = n_pages - p;
+        if batch > qd {
+            batch = qd;
+        }
+        var k = 0;
+        while k < batch {
+            let bh = pal_uring_acquire_buf(let ring);
+            let bp = pal_uring_buf_ptr(let ring, let bh);
+            let pg = p + k;
+            pal_store_i64(let bp + 0, let pg * 1000003 + 7);
+            pal_store_i64(let bp + 8, let pg ^ 1515870810);
+            pal_store_i64(let bp + 4088, let pg * 31 + 13);
+            let _sw = pal_uring_submit_write(let ring, let fd, let pg * page_bytes, let page_bytes, let bh);
+            k = k + 1;
+        }
+        let _saw = pal_uring_submit_and_wait(let ring, let batch);
+        var c = 0;
+        while c < batch {
+            let done_h = pal_uring_wait_one(let ring, let 0, let out_res);
+            let _rel = pal_uring_buf_release(let ring, let done_h);
+            c = c + 1;
+        }
+        p = p + batch;
+    }
+    let _f0 = pal_uring_submit_fsync(let ring, let fd);
+    let _fw0 = pal_uring_submit_and_wait(let ring, let 1);
+    let _fd0 = pal_uring_wait_one(let ring, let 0, let out_res);
+
+    // Timed QD=16 random-access async page RMW loop + final durable fsync
+    let t0 = pal_time_monotonic_ns();
+    var chk = 0;
+    var r = 0;
+    while r < n_rounds {
+        var k = 0;
+        while k < qd {
+            let pid = ((r * 16 + k) * 2654435761) & page_mask;
+            pids[k] = pid;
+            let bh = pal_uring_acquire_buf(let ring);
+            bufs[k] = bh;
+            let _sr = pal_uring_submit_read(let ring, let fd, let pid * page_bytes, let page_bytes, let bh);
+            k = k + 1;
+        }
+        let _saw1 = pal_uring_submit_and_wait(let ring, let qd);
+        var c1 = 0;
+        while c1 < qd {
+            let _done_h = pal_uring_wait_one(let ring, let 0, let out_res);
+            c1 = c1 + 1;
+        }
+
+        var m = 0;
+        while m < qd {
+            let bh = bufs[m];
+            let bp = pal_uring_buf_ptr(let ring, let bh);
+            let w0 = pal_load_i64(let bp + 0) +% (r * 17 + m + 1);
+            let w511 = pal_load_i64(let bp + 4088) ^ w0;
+            pal_store_i64(let bp + 0, let w0);
+            pal_store_i64(let bp + 4088, let w511);
+            chk = chk +% (w0 ^ w511);
+            let _sw = pal_uring_submit_write(let ring, let fd, let pids[m] * page_bytes, let page_bytes, let bh);
+            m = m + 1;
+        }
+        let _saw2 = pal_uring_submit_and_wait(let ring, let qd);
+        var c2 = 0;
+        while c2 < qd {
+            let done_h = pal_uring_wait_one(let ring, let 0, let out_res);
+            let _rel = pal_uring_buf_release(let ring, let done_h);
+            c2 = c2 + 1;
+        }
+        r = r + 1;
+    }
+
+    let _fs = pal_uring_submit_fsync(let ring, let fd);
+    let _fsw = pal_uring_submit_and_wait(let ring, let 1);
+    let _fsd = pal_uring_wait_one(let ring, let 0, let out_res);
+
+    let dt_ms = ((pal_time_monotonic_ns() - t0) as f64) / 1000000.0;
+    print_f64_fixed6(let dt_ms);
+
+    let _cf = pal_uring_close_file(let fd);
+    let _rm = pal_fs_remove(let path, let 19);
+    let _dr = pal_uring_drop(let ring);
+    pal_free(let out_res);
+    bufs.drop();
+    pids.drop();
+    return chk;
+}

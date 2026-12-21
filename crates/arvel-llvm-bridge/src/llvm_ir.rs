@@ -173,6 +173,7 @@ declare i64 @pal_munmap(i64, i64)").unwrap();
     writeln!(ir, "; ---- V7-BATCH-1 Pillar 3: sink-Leased Zero-Copy io_uring PAL ----").unwrap();
     writeln!(ir, "declare i64 @pal_uring_new(i64, i64, i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_kernel_active(i64)").unwrap();
+    writeln!(ir, "declare i64 @pal_uring_register_buffers(i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_fixed_bufs_active(i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_leased_count(i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_acquire_buf(i64)").unwrap();
@@ -186,6 +187,7 @@ declare i64 @pal_munmap(i64, i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_submit_fsync(i64, i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_submit_nop(i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_submit_batch(i64)").unwrap();
+    writeln!(ir, "declare i64 @pal_uring_submit_and_wait(i64, i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_wait_one(i64, i64, i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_cancel_and_drain(i64, i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_drop(i64)").unwrap();
@@ -1836,6 +1838,187 @@ tbody:
   br label %tail
 done:
   ret i64 0
+}
+define internal i64 @simd_i64x4_eq_mask(i64 %col_ptr, i64 %val, i64 %mask_ptr, i64 %n) alwaysinline {
+entry:
+  %cp = inttoptr i64 %col_ptr to ptr
+  %mp = inttoptr i64 %mask_ptr to ptr
+  %n4 = and i64 %n, -4
+  %v0 = insertelement <4 x i64> zeroinitializer, i64 %val, i32 0
+  %vv = shufflevector <4 x i64> %v0, <4 x i64> zeroinitializer, <4 x i32> zeroinitializer
+  br label %loop4
+loop4:
+  %i = phi i64 [ 0, %entry ], [ %inext, %body4 ]
+  %c4 = icmp slt i64 %i, %n4
+  br i1 %c4, label %body4, label %tail
+body4:
+  %ep = getelementptr inbounds i64, ptr %cp, i64 %i
+  %v = load <4 x i64>, ptr %ep, align 8, !tbaa !17
+  %eq = icmp eq <4 x i64> %v, %vv
+  %mb = zext <4 x i1> %eq to <4 x i8>
+  %mep = getelementptr inbounds i8, ptr %mp, i64 %i
+  store <4 x i8> %mb, ptr %mep, align 4, !tbaa !17
+  %inext = add nuw nsw i64 %i, 4
+  br label %loop4
+tail:
+  %it = phi i64 [ %i, %loop4 ], [ %itn, %tbody ]
+  %ct = icmp slt i64 %it, %n
+  br i1 %ct, label %tbody, label %done
+tbody:
+  %tep = getelementptr inbounds i64, ptr %cp, i64 %it
+  %tv = load i64, ptr %tep, align 8, !tbaa !17
+  %teq = icmp eq i64 %tv, %val
+  %tb = zext i1 %teq to i8
+  %tmep = getelementptr inbounds i8, ptr %mp, i64 %it
+  store i8 %tb, ptr %tmep, align 1, !tbaa !17
+  %itn = add nuw nsw i64 %it, 1
+  br label %tail
+done:
+  ret i64 0
+}
+define internal i64 @simd_i64x4_and_eq_mask(i64 %col_ptr, i64 %val, i64 %mask_ptr, i64 %n) alwaysinline {
+entry:
+  %cp = inttoptr i64 %col_ptr to ptr
+  %mp = inttoptr i64 %mask_ptr to ptr
+  %n4 = and i64 %n, -4
+  %v0 = insertelement <4 x i64> zeroinitializer, i64 %val, i32 0
+  %vv = shufflevector <4 x i64> %v0, <4 x i64> zeroinitializer, <4 x i32> zeroinitializer
+  br label %loop4
+loop4:
+  %i = phi i64 [ 0, %entry ], [ %inext, %body4 ]
+  %c4 = icmp slt i64 %i, %n4
+  br i1 %c4, label %body4, label %tail
+body4:
+  %ep = getelementptr inbounds i64, ptr %cp, i64 %i
+  %v = load <4 x i64>, ptr %ep, align 8, !tbaa !17
+  %eq = icmp eq <4 x i64> %v, %vv
+  %mb = zext <4 x i1> %eq to <4 x i8>
+  %mep = getelementptr inbounds i8, ptr %mp, i64 %i
+  %old = load <4 x i8>, ptr %mep, align 4, !tbaa !17
+  %res = and <4 x i8> %old, %mb
+  store <4 x i8> %res, ptr %mep, align 4, !tbaa !17
+  %inext = add nuw nsw i64 %i, 4
+  br label %loop4
+tail:
+  %it = phi i64 [ %i, %loop4 ], [ %itn, %tbody ]
+  %ct = icmp slt i64 %it, %n
+  br i1 %ct, label %tbody, label %done
+tbody:
+  %tep = getelementptr inbounds i64, ptr %cp, i64 %it
+  %tv = load i64, ptr %tep, align 8, !tbaa !17
+  %teq = icmp eq i64 %tv, %val
+  %tb = zext i1 %teq to i8
+  %tmep = getelementptr inbounds i8, ptr %mp, i64 %it
+  %told = load i8, ptr %tmep, align 1, !tbaa !17
+  %tres = and i8 %told, %tb
+  store i8 %tres, ptr %tmep, align 1, !tbaa !17
+  %itn = add nuw nsw i64 %it, 1
+  br label %tail
+done:
+  ret i64 0
+}
+define internal i64 @simd_i64x4_and_ge_mask(i64 %col_ptr, i64 %lo, i64 %mask_ptr, i64 %n) alwaysinline {
+entry:
+  %cp = inttoptr i64 %col_ptr to ptr
+  %mp = inttoptr i64 %mask_ptr to ptr
+  %n4 = and i64 %n, -4
+  %v0 = insertelement <4 x i64> zeroinitializer, i64 %lo, i32 0
+  %vv = shufflevector <4 x i64> %v0, <4 x i64> zeroinitializer, <4 x i32> zeroinitializer
+  br label %loop4
+loop4:
+  %i = phi i64 [ 0, %entry ], [ %inext, %body4 ]
+  %c4 = icmp slt i64 %i, %n4
+  br i1 %c4, label %body4, label %tail
+body4:
+  %ep = getelementptr inbounds i64, ptr %cp, i64 %i
+  %v = load <4 x i64>, ptr %ep, align 8, !tbaa !17
+  %ge = icmp sge <4 x i64> %v, %vv
+  %mb = zext <4 x i1> %ge to <4 x i8>
+  %mep = getelementptr inbounds i8, ptr %mp, i64 %i
+  %old = load <4 x i8>, ptr %mep, align 4, !tbaa !17
+  %res = and <4 x i8> %old, %mb
+  store <4 x i8> %res, ptr %mep, align 4, !tbaa !17
+  %inext = add nuw nsw i64 %i, 4
+  br label %loop4
+tail:
+  %it = phi i64 [ %i, %loop4 ], [ %itn, %tbody ]
+  %ct = icmp slt i64 %it, %n
+  br i1 %ct, label %tbody, label %done
+tbody:
+  %tep = getelementptr inbounds i64, ptr %cp, i64 %it
+  %tv = load i64, ptr %tep, align 8, !tbaa !17
+  %tge = icmp sge i64 %tv, %lo
+  %tb = zext i1 %tge to i8
+  %tmep = getelementptr inbounds i8, ptr %mp, i64 %it
+  %told = load i8, ptr %tmep, align 1, !tbaa !17
+  %tres = and i8 %told, %tb
+  store i8 %tres, ptr %tmep, align 1, !tbaa !17
+  %itn = add nuw nsw i64 %it, 1
+  br label %tail
+done:
+  ret i64 0
+}
+define internal i64 @simd_mask_pack_indices(i64 %mask_ptr, i64 %base_idx, i64 %n, i64 %out_ptr) alwaysinline {
+entry:
+  %mp = inttoptr i64 %mask_ptr to ptr
+  %op = inttoptr i64 %out_ptr to ptr
+  %n8 = and i64 %n, -8
+  br label %loop8
+loop8:
+  %i = phi i64 [ 0, %entry ], [ %inext, %cont8 ]
+  %cnt = phi i64 [ 0, %entry ], [ %cnt_after, %cont8 ]
+  %c8 = icmp slt i64 %i, %n8
+  br i1 %c8, label %check8, label %tail
+check8:
+  %wp = getelementptr inbounds i8, ptr %mp, i64 %i
+  %w = load i64, ptr %wp, align 1, !tbaa !17
+  %zero = icmp eq i64 %w, 0
+  br i1 %zero, label %cont8, label %scan8
+scan8:
+  %k = phi i64 [ 0, %check8 ], [ %kn, %scan8_next ]
+  %sc = phi i64 [ %cnt, %check8 ], [ %sc_n, %scan8_next ]
+  %ik = add nuw nsw i64 %i, %k
+  %bp = getelementptr inbounds i8, ptr %mp, i64 %ik
+  %bv = load i8, ptr %bp, align 1, !tbaa !17
+  %hit = icmp ne i8 %bv, 0
+  br i1 %hit, label %emit8, label %scan8_next
+emit8:
+  %idx_val = add nsw i64 %base_idx, %ik
+  %dp = getelementptr inbounds i64, ptr %op, i64 %sc
+  store i64 %idx_val, ptr %dp, align 8, !tbaa !17
+  %sc_inc = add nuw nsw i64 %sc, 1
+  br label %scan8_next
+scan8_next:
+  %sc_n = phi i64 [ %sc, %scan8 ], [ %sc_inc, %emit8 ]
+  %kn = add nuw nsw i64 %k, 1
+  %kc = icmp slt i64 %kn, 8
+  br i1 %kc, label %scan8, label %cont8
+cont8:
+  %cnt_after = phi i64 [ %cnt, %check8 ], [ %sc_n, %scan8_next ]
+  %inext = add nuw nsw i64 %i, 8
+  br label %loop8
+tail:
+  %it = phi i64 [ %i, %loop8 ], [ %itn, %tail_next ]
+  %tc = phi i64 [ %cnt, %loop8 ], [ %tc_n, %tail_next ]
+  %ct = icmp slt i64 %it, %n
+  br i1 %ct, label %tbody, label %done
+tbody:
+  %tbp = getelementptr inbounds i8, ptr %mp, i64 %it
+  %tbv = load i8, ptr %tbp, align 1, !tbaa !17
+  %thit = icmp ne i8 %tbv, 0
+  br i1 %thit, label %temit, label %tail_next
+temit:
+  %tidx = add nsw i64 %base_idx, %it
+  %tdp = getelementptr inbounds i64, ptr %op, i64 %tc
+  store i64 %tidx, ptr %tdp, align 8, !tbaa !17
+  %tc_inc = add nuw nsw i64 %tc, 1
+  br label %tail_next
+tail_next:
+  %tc_n = phi i64 [ %tc, %tbody ], [ %tc_inc, %temit ]
+  %itn = add nuw nsw i64 %it, 1
+  br label %tail
+done:
+  ret i64 %tc
 }
 define internal i64 @simd_i64x4_and_lt_mask(i64 %col_ptr, i64 %hi, i64 %mask_ptr, i64 %n) alwaysinline {
 entry:

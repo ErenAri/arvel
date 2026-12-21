@@ -17,6 +17,7 @@ extern "C" {
  */
 int64_t pal_uring_new(int64_t entries, int64_t buf_count, int64_t buf_size);
 int64_t pal_uring_kernel_active(int64_t ring);
+int64_t pal_uring_register_buffers(int64_t ring);
 int64_t pal_uring_fixed_bufs_active(int64_t ring);
 int64_t pal_uring_leased_count(int64_t ring);
 int64_t pal_uring_acquire_buf(int64_t ring);
@@ -30,6 +31,7 @@ int64_t pal_uring_submit_write_fsync_linked(int64_t ring, int64_t fd, int64_t of
 int64_t pal_uring_submit_fsync(int64_t ring, int64_t fd);
 int64_t pal_uring_submit_nop(int64_t ring);
 int64_t pal_uring_submit_batch(int64_t ring);
+int64_t pal_uring_submit_and_wait(int64_t ring, int64_t min_complete);
 int64_t pal_uring_wait_one(int64_t ring, int64_t cancel_tok, int64_t out_res_ptr);
 int64_t pal_uring_cancel_and_drain(int64_t ring, int64_t cancel_tok);
 int64_t pal_uring_drop(int64_t ring);

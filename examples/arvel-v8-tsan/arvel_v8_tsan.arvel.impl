@@ -58,6 +58,7 @@ fn main() -> i64 {
 
     // 3. Kernel registered fixed buffers + linked SQE WRITE_FIXED -> FSYNC + CancelToken drain
     let ring = pal_uring_new(let 32, let 4, let 4096);
+    let _reg = pal_uring_register_buffers(let ring);
     let fixed_active = pal_uring_fixed_bufs_active(let ring);
     let path = "v8_tsan_fixed.wal";
     let fd = pal_uring_open_file(let path, let 17, let 1);
@@ -84,7 +85,24 @@ fn main() -> i64 {
     let _dr = pal_uring_drop(let ring);
     pal_free(let out_res);
 
-    if v0 != 123456789 || v1 != 987654321 || leased != 0 || acc != 2800 {
+    // 4. V8.1 QD=16 mid-flight CancelToken abort + deterministic CQE drain (leased_bufs == 0)
+    let qring = pal_uring_new(let 64, let 16, let 4096);
+    let _qreg = pal_uring_register_buffers(let qring);
+    let qscope = pal_scope_new();
+    let qtok = pal_scope_cancel_token(let qscope);
+    var qi = 0;
+    while qi < 16 {
+        let _qn = pal_uring_submit_nop(let qring);
+        qi = qi + 1;
+    }
+    let _qsub = pal_uring_submit_batch(let qring);
+    let _qc = pal_scope_cancel(let qscope);
+    let _qdrn = pal_uring_cancel_and_drain(let qring, let qtok);
+    let qleased = pal_uring_leased_count(let qring);
+    let _qsd = pal_scope_drop(let qscope);
+    let _qdr = pal_uring_drop(let qring);
+
+    if v0 != 123456789 || v1 != 987654321 || leased != 0 || qleased != 0 || acc != 2800 {
         return -2;
     }
     return 1000 + fixed_active;

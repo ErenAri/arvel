@@ -307,11 +307,11 @@ jobs:
           clang-22 -O2 -I/tmp/arvel_v7_cabi examples/arvel-cabi-soa/caller.c /tmp/arvel_v7_cabi/libarvel_soa.a -lm -pthread -o /tmp/arvel_v7_cabi/caller_c
           /tmp/arvel_v7_cabi/caller_c
           echo "V7_CABI_LINUX_EMBED_VERIFIED: OK"
-      - name: V7-BATCH-2 & V8-ENGINE-DOMINANCE Flagship arvel-db (Zero-Asterisk 5-Lang Benchmark A/B/C1/C2 + SQLite3 Ref + TSan + Zero-Copy Python)
+      - name: V7-BATCH-2 & V8-ENGINE-DOMINANCE / V8.1-CLOSURE Flagship arvel-db (Zero-Asterisk 5-Lang Benchmark A/B1/B2/C1/C2/C3 + SQLite3 Ref + TSan + Zero-Copy Python)
         run: |
           ZIG_VER=0.14.1
           export PATH="/tmp/zig-x86_64-linux-${ZIG_VER}:$PATH"
-          python3 bench/v7-arvel-db/run_v7_bench.py --iters 3 --with-c2 --with-sqlite
+          python3 bench/v7-arvel-db/run_v7_bench.py --iters 3 --with-b2 --with-c3 --with-c2 --with-sqlite
 
           # V8 Persistent Worker Pool + Kernel Registered Fixed Buffers + Linked SQE Probe & TSan 0-race
           mkdir -p /tmp/arvel_v8_tsan
@@ -332,6 +332,7 @@ jobs:
           grep -qE "0x00000000000003e[89]" /tmp/arvel_v8_tsan/v8_probe_tsan.out
           echo "V8_THREADPOOL_TSAN_VERIFIED: OK"
           echo "V8_URING_FIXED_TSAN_VERIFIED: OK"
+          echo "V81_URING_QD16_TSAN_VERIFIED: OK"
 
           # Linux TSan 0-race verification across all 3 arvel-db subsystems (OLAP freeze, RAG freeze, io_uring WAL + CancelToken)
           mkdir -p /tmp/arvel_v7_db_tsan

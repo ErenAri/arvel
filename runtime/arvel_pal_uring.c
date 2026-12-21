@@ -163,15 +163,6 @@ int64_t pal_uring_new(int64_t entries_i64, int64_t buf_count_i64, int64_t buf_si
             r->cq_mask = (uint32_t*)((uint8_t*)cq_ptr + p.cq_off.ring_mask);
             r->cqes = (struct io_uring_cqe*)((uint8_t*)cq_ptr + p.cq_off.cqes);
             r->kernel_active = 1;
-
-            struct iovec iovs[ARVEL_URING_MAX_BUFS];
-            for (uint32_t i = 0; i < bcnt; i++) {
-                iovs[i].iov_base = r->slab + (size_t)i * (size_t)bsz;
-                iovs[i].iov_len = bsz;
-            }
-            if (sys_io_uring_register(fd, IORING_REGISTER_BUFFERS, iovs, bcnt) == 0) {
-                r->buffers_registered = 1;
-            }
         } else {
             close(fd);
         }
@@ -185,6 +176,26 @@ int64_t pal_uring_new(int64_t entries_i64, int64_t buf_count_i64, int64_t buf_si
 int64_t pal_uring_kernel_active(int64_t ring_i64) {
     ArvelIoRing* r = (ArvelIoRing*)(uintptr_t)ring_i64;
     return r ? (int64_t)r->kernel_active : 0;
+}
+
+int64_t pal_uring_register_buffers(int64_t ring_i64) {
+    ArvelIoRing* r = (ArvelIoRing*)(uintptr_t)ring_i64;
+    if (!r) return 0;
+    if (r->buffers_registered) return 1;
+#ifdef __linux__
+    if (r->kernel_active && r->buf_count > 0 && r->buf_count <= ARVEL_URING_MAX_BUFS) {
+        struct iovec iovs[ARVEL_URING_MAX_BUFS];
+        for (uint32_t i = 0; i < r->buf_count; i++) {
+            iovs[i].iov_base = r->slab + (size_t)i * (size_t)r->buf_size;
+            iovs[i].iov_len = r->buf_size;
+        }
+        if (sys_io_uring_register(r->ring_fd, IORING_REGISTER_BUFFERS, iovs, r->buf_count) == 0) {
+            r->buffers_registered = 1;
+            return 1;
+        }
+    }
+#endif
+    return 0;
 }
 
 int64_t pal_uring_fixed_bufs_active(int64_t ring_i64) {
@@ -421,6 +432,25 @@ int64_t pal_uring_submit_batch(int64_t ring_i64) {
     }
     r->pending_submit = 0;
     return (int64_t)n;
+}
+
+int64_t pal_uring_submit_and_wait(int64_t ring_i64, int64_t min_complete) {
+    ArvelIoRing* r = (ArvelIoRing*)(uintptr_t)ring_i64;
+    if (!r) return 0;
+    uint32_t mc = (min_complete > 0) ? (uint32_t)min_complete : 0u;
+#ifdef __linux__
+    if (r->kernel_active) {
+        uint32_t to_sub = (r->pending_submit > 0) ? (uint32_t)r->pending_submit : 0u;
+        r->pending_submit = 0;
+        uint32_t flags = (mc > 0) ? IORING_ENTER_GETEVENTS : 0u;
+        int ret = sys_io_uring_enter(r->ring_fd, to_sub, mc, flags);
+        return (int64_t)(ret >= 0 ? ret : 0);
+    }
+#endif
+    if (r->pending_submit > 0) {
+        return pal_uring_submit_batch(ring_i64);
+    }
+    return 0;
 }
 
 int64_t pal_uring_wait_one(int64_t ring_i64, int64_t cancel_tok, int64_t out_res_ptr) {

@@ -44,6 +44,11 @@ priv fn rag_worker(let arg: i64) -> i64 {
 
     let top_ids: Vec[i64] = vec_zeros(let 10);
     let top_sc: Vec[f32] = vec_zeros(let 10);
+    let chunk_cap = 2048;
+    let mask: Vec[u8] = vec_zeros(let chunk_cap);
+    let sel: Vec[i64] = vec_zeros(let chunk_cap);
+    let mask_p = mask.data();
+    let sel_p = sel.data();
     var local_chk = 0;
 
     var q = q_start;
@@ -58,13 +63,20 @@ priv fn rag_worker(let arg: i64) -> i64 {
         var min_sc: f32 = 0.0;
         var min_id = 0;
 
-        var d = 0;
-        while d < n_docs {
-            let off8 = d * 8;
-            if pal_load_i64(let ten_ptr + off8) == q_ten
-                && pal_load_i64(let cat_ptr + off8) == q_cat
-                && pal_load_i64(let ts_ptr + off8) >= q_min_ts
-            {
+        var pos = 0;
+        while pos < n_docs {
+            var len = n_docs - pos;
+            if len > chunk_cap {
+                len = chunk_cap;
+            }
+            let off8 = pos * 8;
+            let _m1 = simd_i64x4_eq_mask(let ten_ptr + off8, let q_ten, let mask_p, let len);
+            let _m2 = simd_i64x4_and_eq_mask(let cat_ptr + off8, let q_cat, let mask_p, let len);
+            let _m3 = simd_i64x4_and_ge_mask(let ts_ptr + off8, let q_min_ts, let mask_p, let len);
+            let n_sel = simd_mask_pack_indices(let mask_p, let pos, let len, let sel_p);
+            var si = 0;
+            while si < n_sel {
+                let d = pal_load_i64(let sel_p + si * 8);
                 let dv = emb_ptr + d * 128 * 4;
                 let dot_bits = simd_f32x8_dot(let dv, let qv, let 128);
                 let boost_bits = rt_i32_load(let boost_ptr, let d);
@@ -108,8 +120,9 @@ priv fn rag_worker(let arg: i64) -> i64 {
                         k = k + 1;
                     }
                 }
+                si = si + 1;
             }
-            d = d + 1;
+            pos = pos + len;
         }
 
         var a = 1;
@@ -138,6 +151,8 @@ priv fn rag_worker(let arg: i64) -> i64 {
 
     top_ids.drop();
     top_sc.drop();
+    mask.drop();
+    sel.drop();
     pal_store_i64(let out_ptr, let local_chk);
     return 0;
 }
@@ -146,6 +161,7 @@ fn main() -> i64 {
     let n_docs = read_env_int(let "V7_RAG_N", let 8, let 65536);
     let n_queries = read_env_int(let "V7_RAG_Q", let 8, let 64);
     let nt = read_env_int(let "V7_THREADS", let 10, let 4);
+    let reps = read_env_int(let "V7_RAG_REPS", let 11, let 1);
 
     let meta: SoaArena[DocMeta] = soa_arena_new(let n_docs);
     let emb: Vec[f32] = vec_zeros(let n_docs * 128);
@@ -180,7 +196,7 @@ fn main() -> i64 {
         q = q + 1;
     }
 
-    let t0 = pal_time_monotonic_ns();
+    var t0 = 0;
     var total_chk = 0;
     freeze (meta as ro) {
         let ten_p = ro.col_tenant_id().data();
@@ -192,7 +208,6 @@ fn main() -> i64 {
 
         let args_buf = pal_alloc(let nt * 80);
         let outs_buf = pal_alloc(let nt * 8);
-        let scope = pal_scope_new();
         var t = 0;
         while t < nt {
             let qs = (t * n_queries) / nt;
@@ -209,16 +224,40 @@ fn main() -> i64 {
             pal_store_i64(let a + 56, let qs);
             pal_store_i64(let a + 64, let qe);
             pal_store_i64(let a + 72, let o);
-            let _sp = pal_scope_spawn_i64(let scope, let rag_worker, let a);
             t = t + 1;
         }
-        let _j = pal_scope_join_all(let scope);
-        let _d = pal_scope_drop(let scope);
 
-        var k = 0;
-        while k < nt {
-            total_chk = total_chk +% pal_load_i64(let outs_buf + k * 8);
-            k = k + 1;
+        // B2 warm steady-state mode (reps > 1): 1 warmup batch excluded before timing
+        if reps > 1 {
+            let ws = pal_scope_new();
+            var wt = 0;
+            while wt < nt {
+                let _sp = pal_scope_spawn_i64(let ws, let rag_worker, let args_buf + wt * 80);
+                wt = wt + 1;
+            }
+            let _wj = pal_scope_join_all(let ws);
+            let _wd = pal_scope_drop(let ws);
+        }
+
+        t0 = pal_time_monotonic_ns();
+        var rep = 0;
+        while rep < reps {
+            let scope = pal_scope_new();
+            var ti = 0;
+            while ti < nt {
+                let _sp = pal_scope_spawn_i64(let scope, let rag_worker, let args_buf + ti * 80);
+                ti = ti + 1;
+            }
+            let _j = pal_scope_join_all(let scope);
+            let _d = pal_scope_drop(let scope);
+            var k = 0;
+            var batch_chk = 0;
+            while k < nt {
+                batch_chk = batch_chk +% pal_load_i64(let outs_buf + k * 8);
+                k = k + 1;
+            }
+            total_chk = batch_chk;
+            rep = rep + 1;
         }
         pal_free(let args_buf);
         pal_free(let outs_buf);

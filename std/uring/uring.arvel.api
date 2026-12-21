@@ -9,6 +9,7 @@ pub struct IoBuf {
 
 pub fn uring_new(let entries: i64, let buf_count: i64, let buf_size: i64) -> i64;
 pub fn uring_kernel_active(let ring: i64) -> i64;
+pub fn uring_register_buffers(let ring: i64) -> i64;
 pub fn uring_fixed_bufs_active(let ring: i64) -> i64;
 pub fn uring_leased_count(let ring: i64) -> i64;
 pub fn uring_acquire_buf(let ring: i64) -> i64;
@@ -20,6 +21,7 @@ pub fn uring_submit_write_fsync_linked(let ring: i64, let fd: i64, let offset: i
 pub fn uring_submit_fsync(let ring: i64, let fd: i64) -> i64;
 pub fn uring_submit_nop(let ring: i64) -> i64;
 pub fn uring_submit_batch(let ring: i64) -> i64;
+pub fn uring_submit_and_wait(let ring: i64, let min_complete: i64) -> i64;
 pub fn uring_wait_one(let ring: i64, let cancel_tok: i64, let out_res_ptr: i64) -> i64;
 pub fn uring_cancel_and_drain(let ring: i64, let cancel_tok: i64) -> i64;
 pub fn uring_drop(let ring: i64) -> i64;

@@ -35,7 +35,30 @@ const WorkerCtx = struct {
     qs: usize,
     qe: usize,
     out: *u64,
+    epoch: ?*std.atomic.Value(usize) = null,
+    done_cnt: ?*std.atomic.Value(usize) = null,
+    stop: ?*std.atomic.Value(bool) = null,
 };
+
+fn poolWorkerFn(ctx: WorkerCtx) void {
+    var seen: usize = 0;
+    const ep = ctx.epoch.?;
+    const dc = ctx.done_cnt.?;
+    const st = ctx.stop.?;
+    while (true) {
+        while (true) {
+            const cur = ep.load(.acquire);
+            if (cur != seen) {
+                seen = cur;
+                break;
+            }
+            if (st.load(.acquire)) return;
+            std.Thread.yield() catch {};
+        }
+        workerFn(ctx);
+        _ = dc.fetchAdd(1, .release);
+    }
+}
 
 fn workerFn(ctx: WorkerCtx) void {
     var top_ids: [10]i64 = undefined;
@@ -113,6 +136,7 @@ pub fn main() !void {
     const n_docs = readEnvUsize(alloc, "V7_RAG_N", 65536);
     const n_queries = readEnvUsize(alloc, "V7_RAG_Q", 64);
     const nt = readEnvUsize(alloc, "V7_THREADS", 4);
+    const reps = readEnvUsize(alloc, "V7_RAG_REPS", 1);
 
     const ten = try alloc.alloc(i64, n_docs);
     defer alloc.free(ten);
@@ -146,34 +170,77 @@ pub fn main() !void {
         }
     }
 
-    var timer = try std.time.Timer.start();
     const outs = try alloc.alloc(u64, nt);
     defer alloc.free(outs);
     const threads = try alloc.alloc(std.Thread, nt);
     defer alloc.free(threads);
 
-    for (0..nt) |t| {
-        outs[t] = 0;
-        const qs = (t * n_queries) / nt;
-        const qe = ((t + 1) * n_queries) / nt;
-        threads[t] = try std.Thread.spawn(.{}, workerFn, .{WorkerCtx{
-            .ten = ten,
-            .cat = cat,
-            .ts = ts,
-            .boost = boost,
-            .emb = emb,
-            .qemb = qemb,
-            .n_docs = n_docs,
-            .qs = qs,
-            .qe = qe,
-            .out = &outs[t],
-        }});
-    }
-    for (threads) |th| th.join();
-
     var total_chk: u64 = 0;
-    for (outs) |x| total_chk +%= x;
-    const dt_ms: f64 = @as(f64, @floatFromInt(timer.read())) / 1_000_000.0;
+    var dt_ms: f64 = 0.0;
+    if (reps <= 1) {
+        var timer = try std.time.Timer.start();
+        for (0..nt) |t| {
+            outs[t] = 0;
+            const qs = (t * n_queries) / nt;
+            const qe = ((t + 1) * n_queries) / nt;
+            threads[t] = try std.Thread.spawn(.{}, workerFn, .{WorkerCtx{
+                .ten = ten,
+                .cat = cat,
+                .ts = ts,
+                .boost = boost,
+                .emb = emb,
+                .qemb = qemb,
+                .n_docs = n_docs,
+                .qs = qs,
+                .qe = qe,
+                .out = &outs[t],
+            }});
+        }
+        for (threads) |th| th.join();
+        for (outs) |x| total_chk +%= x;
+        dt_ms = @as(f64, @floatFromInt(timer.read())) / 1_000_000.0;
+    } else {
+        var epoch = std.atomic.Value(usize).init(0);
+        var done_cnt = std.atomic.Value(usize).init(0);
+        var stop = std.atomic.Value(bool).init(false);
+        for (0..nt) |t| {
+            outs[t] = 0;
+            const qs = (t * n_queries) / nt;
+            const qe = ((t + 1) * n_queries) / nt;
+            threads[t] = try std.Thread.spawn(.{}, poolWorkerFn, .{WorkerCtx{
+                .ten = ten,
+                .cat = cat,
+                .ts = ts,
+                .boost = boost,
+                .emb = emb,
+                .qemb = qemb,
+                .n_docs = n_docs,
+                .qs = qs,
+                .qe = qe,
+                .out = &outs[t],
+                .epoch = &epoch,
+                .done_cnt = &done_cnt,
+                .stop = &stop,
+            }});
+        }
+        // Warmup batch
+        done_cnt.store(0, .monotonic);
+        _ = epoch.fetchAdd(1, .release);
+        while (done_cnt.load(.acquire) < nt) std.Thread.yield() catch {};
+
+        var timer = try std.time.Timer.start();
+        for (0..reps) |_| {
+            done_cnt.store(0, .monotonic);
+            _ = epoch.fetchAdd(1, .release);
+            while (done_cnt.load(.acquire) < nt) std.Thread.yield() catch {};
+            var sum: u64 = 0;
+            for (outs) |x| sum +%= x;
+            total_chk = sum;
+        }
+        dt_ms = @as(f64, @floatFromInt(timer.read())) / 1_000_000.0;
+        stop.store(true, .release);
+        for (threads) |th| th.join();
+    }
     const stdout = std.io.getStdOut().writer();
     try stdout.print("{d:.6}\n0x{x:0>16}\n", .{ dt_ms, total_chk });
 }

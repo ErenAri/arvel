@@ -158,7 +158,12 @@ def main():
     ap.add_argument("--c2-batches", type=int, default=256)
     ap.add_argument("--c2-bsize", type=int, default=512)
     ap.add_argument("--c2-lookups", type=int, default=250_000)
+    ap.add_argument("--b2-reps", type=int, default=16)
+    ap.add_argument("--c3-pages", type=int, default=4096)
+    ap.add_argument("--c3-rounds", type=int, default=1024)
+    ap.add_argument("--with-b2", action="store_true")
     ap.add_argument("--with-c2", action="store_true")
+    ap.add_argument("--with-c3", action="store_true")
     ap.add_argument("--with-sqlite", action="store_true")
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--only", type=str, default="")
@@ -191,9 +196,14 @@ def main():
     print(f"go     : {tool_version(go_bin, 'version')}")
     print(f"PARAMS : olap_n={args.olap_n} rag_n={args.rag_n} rag_q={args.rag_q} wal={args.wal_batches}x{args.wal_bsize}+{args.wal_lookups} threads={args.threads} iters={args.iters}")
 
-    workloads = ["olap", "rag", "wal-kv"]
+    workloads = ["olap", "rag"]
+    if args.with_b2:
+        workloads.append("rag-b2")
+    workloads.append("wal-kv")
     if args.with_c2:
         workloads.append("wal-c2")
+    if args.with_c3:
+        workloads.append("async-pages")
     if args.only:
         workloads = [w.strip() for w in args.only.split(",") if w.strip()]
 
@@ -201,10 +211,13 @@ def main():
     run_env["V7_OLAP_N"] = str(args.olap_n)
     run_env["V7_RAG_N"] = str(args.rag_n)
     run_env["V7_RAG_Q"] = str(args.rag_q)
+    run_env["V7_RAG_REPS"] = "1"
     run_env["V7_WAL_BATCHES"] = str(args.wal_batches)
     run_env["V7_WAL_BSIZE"] = str(args.wal_bsize)
     run_env["V7_WAL_LOOKUPS"] = str(args.wal_lookups)
     run_env["V7_WAL_PREINIT"] = "0"
+    run_env["V81_PAGES"] = str(args.c3_pages)
+    run_env["V81_ROUNDS"] = str(args.c3_rounds)
     run_env["V7_THREADS"] = str(args.threads)
 
     with tempfile.TemporaryDirectory(prefix="arvel_v7_db_") as tmp:
@@ -212,15 +225,23 @@ def main():
         built_cache = {}
         for wl in workloads:
             print(f"=== V7_ARVEL_DB [{wl}] ===")
-            src_wl = "wal-kv" if wl == "wal-c2" else wl
+            if wl == "wal-c2":
+                src_wl = "wal-kv"
+            elif wl == "rag-b2":
+                src_wl = "rag"
+            else:
+                src_wl = wl
             wl_env = run_env.copy()
             if wl == "wal-c2":
                 wl_env["V7_WAL_BATCHES"] = str(args.c2_batches)
                 wl_env["V7_WAL_BSIZE"] = str(args.c2_bsize)
                 wl_env["V7_WAL_LOOKUPS"] = str(args.c2_lookups)
                 wl_env["V7_WAL_PREINIT"] = "1"
+            elif wl == "rag-b2":
+                wl_env["V7_RAG_REPS"] = str(args.b2_reps)
             else:
                 wl_env["V7_WAL_PREINIT"] = "0"
+                wl_env["V7_RAG_REPS"] = "1"
             results = {}
             ref_chk = None
             for lang in langs:
@@ -260,6 +281,11 @@ def main():
                     tp = f"{(args.olap_n / 1e6) / sec:.1f} Mrows/s"
                 elif wl == "rag":
                     tp = f"{args.rag_q / sec:.1f} QPS"
+                elif wl == "rag-b2":
+                    tp = f"{(args.rag_q * args.b2_reps) / sec:.1f} QPS ({r['ms'] / args.b2_reps:.2f} ms/batch)"
+                elif wl == "async-pages":
+                    total_ios = args.c3_rounds * 16 * 2
+                    tp = f"{total_ios / sec:.0f} IOPS ({(total_ios * 4096 / (1024 * 1024)) / sec:.0f} MB/s)"
                 elif wl == "wal-c2":
                     total_ops = args.c2_batches * args.c2_bsize + args.c2_lookups
                     tp = f"{total_ops / sec:.0f} ops/s"

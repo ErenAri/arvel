@@ -84,6 +84,22 @@ fn i64x4_range_mask(let col_ptr: i64, let lo: i64, let hi: i64, let mask_ptr: i6
     return simd_i64x4_range_mask(let col_ptr, let lo, let hi, let mask_ptr, let n);
 }
 
+fn i64x4_eq_mask(let col_ptr: i64, let val: i64, let mask_ptr: i64, let n: i64) -> i64 {
+    return simd_i64x4_eq_mask(let col_ptr, let val, let mask_ptr, let n);
+}
+
+fn i64x4_and_eq_mask(let col_ptr: i64, let val: i64, let mask_ptr: i64, let n: i64) -> i64 {
+    return simd_i64x4_and_eq_mask(let col_ptr, let val, let mask_ptr, let n);
+}
+
+fn i64x4_and_ge_mask(let col_ptr: i64, let lo: i64, let mask_ptr: i64, let n: i64) -> i64 {
+    return simd_i64x4_and_ge_mask(let col_ptr, let lo, let mask_ptr, let n);
+}
+
+fn mask_pack_indices(let mask_ptr: i64, let base_idx: i64, let n: i64, let out_ptr: i64) -> i64 {
+    return simd_mask_pack_indices(let mask_ptr, let base_idx, let n, let out_ptr);
+}
+
 fn i64x4_and_lt_mask(let col_ptr: i64, let hi: i64, let mask_ptr: i64, let n: i64) -> i64 {
     return simd_i64x4_and_lt_mask(let col_ptr, let hi, let mask_ptr, let n);
 }
