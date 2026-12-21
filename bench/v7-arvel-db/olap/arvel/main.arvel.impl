@@ -55,10 +55,10 @@ priv fn olap_worker(let arg: i64) -> i64 {
             len = chunk_cap;
         }
         let off = pos * 8;
-        let _m1 = i64x4_range_mask(let sd_ptr + off, let 19940101, let 19950101, let mask_p, let len);
-        let _m2 = i64x4_and_lt_mask(let qty_ptr + off, let 24, let mask_p, let len);
-        let _m3 = f64x4_and_range_mask(let disc_ptr + off, let d_lo, let d_hi, let mask_p, let len);
-        let c_bits = f64x4_masked_dot(let ep_ptr + off, let disc_ptr + off, let mask_p, let len);
+        let _m1 = simd_i64x4_range_mask(let sd_ptr + off, let 19940101, let 19950101, let mask_p, let len);
+        let _m2 = simd_i64x4_and_lt_mask(let qty_ptr + off, let 24, let mask_p, let len);
+        let _m3 = simd_f64x4_and_range_mask(let disc_ptr + off, let d_lo, let d_hi, let mask_p, let len);
+        let c_bits = simd_f64x4_masked_dot(let ep_ptr + off, let disc_ptr + off, let mask_p, let len);
         q6_rev = q6_rev + f64_from_bits(let c_bits);
         pos = pos + len;
     }

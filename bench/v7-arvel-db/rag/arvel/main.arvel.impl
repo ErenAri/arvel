@@ -66,7 +66,7 @@ priv fn rag_worker(let arg: i64) -> i64 {
                 && pal_load_i64(let ts_ptr + off8) >= q_min_ts
             {
                 let dv = emb_ptr + d * 128 * 4;
-                let dot_bits = f32x8_dot(let dv, let qv, let 128);
+                let dot_bits = simd_f32x8_dot(let dv, let qv, let 128);
                 let boost_bits = rt_i32_load(let boost_ptr, let d);
                 let sc = f32_from_bits(let dot_bits) + f32_from_bits(let boost_bits);
 

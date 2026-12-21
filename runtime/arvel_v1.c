@@ -415,7 +415,7 @@ typedef struct ArvelWorkerPool {
     uint32_t          q_tail;
     uint32_t          q_count;
     uint32_t          num_workers;
-    uint32_t          idle_workers;
+    uint32_t          busy_workers;
     _Atomic int32_t   initialized;
 #ifdef _WIN32
     CRITICAL_SECTION  mu;
@@ -473,17 +473,19 @@ static DWORD WINAPI arvel_pool_worker_main(LPVOID param) {
         TaskSlot* slot = NULL;
         EnterCriticalSection(&g_arvel_pool.mu);
         while (g_arvel_pool.q_count == 0) {
-            g_arvel_pool.idle_workers++;
             SleepConditionVariableCS(&g_arvel_pool.cv, &g_arvel_pool.mu, INFINITE);
-            g_arvel_pool.idle_workers--;
         }
         slot = g_arvel_pool.queue[g_arvel_pool.q_head];
         g_arvel_pool.q_head = (g_arvel_pool.q_head + 1) % ARVEL_POOL_Q_CAP;
         g_arvel_pool.q_count--;
+        g_arvel_pool.busy_workers++;
         LeaveCriticalSection(&g_arvel_pool.mu);
         if (slot) {
             arvel_pool_exec_slot(slot);
         }
+        EnterCriticalSection(&g_arvel_pool.mu);
+        g_arvel_pool.busy_workers--;
+        LeaveCriticalSection(&g_arvel_pool.mu);
     }
     return 0;
 }
@@ -518,17 +520,19 @@ static void* arvel_pool_worker_main(void* param) {
         TaskSlot* slot = NULL;
         pthread_mutex_lock(&g_arvel_pool.mu);
         while (g_arvel_pool.q_count == 0) {
-            g_arvel_pool.idle_workers++;
             pthread_cond_wait(&g_arvel_pool.cv, &g_arvel_pool.mu);
-            g_arvel_pool.idle_workers--;
         }
         slot = g_arvel_pool.queue[g_arvel_pool.q_head];
         g_arvel_pool.q_head = (g_arvel_pool.q_head + 1) % ARVEL_POOL_Q_CAP;
         g_arvel_pool.q_count--;
+        g_arvel_pool.busy_workers++;
         pthread_mutex_unlock(&g_arvel_pool.mu);
         if (slot) {
             arvel_pool_exec_slot(slot);
         }
+        pthread_mutex_lock(&g_arvel_pool.mu);
+        g_arvel_pool.busy_workers--;
+        pthread_mutex_unlock(&g_arvel_pool.mu);
     }
     return NULL;
 }
@@ -564,7 +568,8 @@ static inline bool arvel_pool_enqueue(TaskSlot* slot) {
     g_arvel_pool.queue[g_arvel_pool.q_tail] = slot;
     g_arvel_pool.q_tail = (g_arvel_pool.q_tail + 1) % ARVEL_POOL_Q_CAP;
     g_arvel_pool.q_count++;
-    bool need_grow = (g_arvel_pool.idle_workers == 0 && g_arvel_pool.num_workers < ARVEL_POOL_MAX_WORKERS);
+    bool need_grow = ((g_arvel_pool.busy_workers + g_arvel_pool.q_count) > g_arvel_pool.num_workers
+                      && g_arvel_pool.num_workers < ARVEL_POOL_MAX_WORKERS);
     uint32_t grow_idx = 0;
     if (need_grow) {
         grow_idx = g_arvel_pool.num_workers++;
@@ -584,7 +589,8 @@ static inline bool arvel_pool_enqueue(TaskSlot* slot) {
     g_arvel_pool.queue[g_arvel_pool.q_tail] = slot;
     g_arvel_pool.q_tail = (g_arvel_pool.q_tail + 1) % ARVEL_POOL_Q_CAP;
     g_arvel_pool.q_count++;
-    bool need_grow = (g_arvel_pool.idle_workers == 0 && g_arvel_pool.num_workers < ARVEL_POOL_MAX_WORKERS);
+    bool need_grow = ((g_arvel_pool.busy_workers + g_arvel_pool.q_count) > g_arvel_pool.num_workers
+                      && g_arvel_pool.num_workers < ARVEL_POOL_MAX_WORKERS);
     uint32_t grow_idx = 0;
     if (need_grow) {
         grow_idx = g_arvel_pool.num_workers++;
