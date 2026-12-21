@@ -1,6 +1,6 @@
 # ARVEL — Arenas, Regions, Value Exclusivity, and Leaf-compilation
 
-**ARVEL** is a GC-free, memory-safe, self-hosting systems programming language designed for **1M–10M+ LOC codebases**. It combines Mutable Value Semantics (MVS), first-class generational arenas with read-only `freeze` scopes, strict `.arvel.api`/`.arvel.impl` leaf compilation, colorless structured concurrency, and a dual-tier LLVM backend (`TPDE-LLVM` Tier-1 dev + `LLVM -O2/-O3` Tier-2 release).
+**ARVEL** is a GC-free, memory-safe, self-hosting systems programming language built for **Embedded & In-Memory Data-Oriented Engines** (Columnar OLAP/Query Engines, Hybrid AI CPU/RAM Data Infrastructure, Durable `io_uring` WAL-KV Storage Engines, and 1M–10M+ LOC Compiler Toolchains). It combines Mutable Value Semantics (MVS), first-class `@soa struct` + 32-byte SIMD-aligned generational `SoaArena[T]` with zero-sync `freeze` scopes, `sink`-leased `CancelToken`-safe `io_uring`, strict `.arvel.api`/`.arvel.impl` leaf compilation with zero-overhead C-ABI `.so`/`.h` embedding, and a dual-tier LLVM backend (`TPDE-LLVM` Tier-1 dev + `LLVM -O3` Tier-2 release).
 
 ---
 
@@ -46,12 +46,39 @@ arvel daemon stop
 | :--- | :--- | :--- |
 | Compiler & CLI | `crates/arvel-*` | 16-crate Rust workspace (`base`, `syntax`, `zir`, `query`, `sema`, `air`, `abi`, `llvm-bridge`, `link`, `diag`, `pkg`, `fmt`, `doc`, `lsp`, `fuzz`, `cli`) |
 | 0/1 Bootstrap Chain | `bootstrap/` | `hex0` (256 B) -> `arvel-asm` -> `arvel-min` -> `arvel_self` (Gen1 == Gen2 == Wheeler DDC) |
-| Standard Library | `std/` | 11 modules (22 `.arvel.api`/`.arvel.impl` files): `vec`, `str`, `map`, `fmt`, `io`, `fs`, `env`, `time`, `sync`, `net`, `simd` |
-| C11 Runtime & PAL | `runtime/` | Generational arena, BRC `Shared[T]`, `task.scope`, `epoll`/`WSAPoll` reactor |
+| Standard Library | `std/` | 12 modules (24 `.arvel.api`/`.arvel.impl` files): `vec`, `str`, `map`, `fmt`, `io`, `fs`, `env`, `time`, `sync`, `net`, `simd`, `uring` |
+| C11 Runtime & PAL | `runtime/` | Generational `Arena`/`SoaArena`, BRC `Shared[T]`, `task.scope`, `epoll`/`WSAPoll` reactor, direct Linux `io_uring` PAL |
+| Flagship Embedded Engine | `examples/arvel-db/` | Columnar OLAP (Q6+Q1) + Hybrid AI Vector/Metadata RAG + Durable `io_uring` WAL-KV (`cdylib`/`.h` + Python `ctypes` & C demos) |
 | Real-World Example | `examples/arvel-kv-server/` | Multi-threaded HTTP/1.1 KV server (`334K–360K req/s`, 0 TSan warnings) |
 | Editor Support | `editors/vscode/` | VS Code extension + TextMate grammar wired to `arvel-lsp` (LSP 3.17, multi-span diagnostics) |
 | Language Book | `docs/book/` | 6-chapter developer guide |
 | Architecture & Specs | `docs/` | `ARCHITECTURE_INVARIANTS.md` + `docs/spec/01..05` |
+
+---
+
+## Zero-Asterisk 5-Language `arvel-db` Benchmarks (`V7`, Equal `x86-64-v3`, Linux AMD EPYC CI)
+
+Measured head-to-head on **equal `x86-64-v3` (AVX2+FMA)** against **C++23 (`clang++-22 -O3` + `<immintrin.h>` + direct `io_uring`)**, **Rust (`rustc --edition=2024 -O` + `std::arch::x86_64` AVX2/FMA + direct `io_uring`)**, **Zig (`0.14.1 -OReleaseFast` + `@Vector` + `std.os.linux.IoUring`)**, and **Go (`1.26.11`, `GOAMD64=v3`)** on CI Run [`50827976297`](https://github.com/ErenAri/arvel/actions/runs/50827976297) (median of 3 runs, **100% bit-exact checksum parity across all 5 languages**, **0 `unsafe` in ARVEL**, **0 TSan races**):
+
+| `arvel-db` Workload (`x86-64-v3`) | ARVEL (`0` `unsafe`) | C++23 (`clang++-22`) | Rust (`unsafe` SIMD/`io_uring`) | Zig (`0.14.1`) | Go (`1.26.11`) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Columnar OLAP** (10M rows, Q6+Q1, 4T) | **29.76 ms (`336.0 Mrows/s`, #1)** | 42.94 ms (`232.9 Mrows/s`) | 50.52 ms (`197.9 Mrows/s`, `2 unsafe`) | 40.63 ms (`246.1 Mrows/s`) | 33.45 ms (`298.9 Mrows/s`) |
+| **Hybrid AI Vector+Metadata RAG** (65K×128D, 64Q) | **2.64 ms (`24,236 QPS`)** | 1.86 ms (`34,450 QPS`) | 2.21 ms (`28,900 QPS`, `3 unsafe`) | 1.93 ms (`33,207 QPS`) | 3.67 ms (`17,434 QPS`) |
+| **Durable `io_uring` WAL-KV** (64×256 + `fsync` + 100K) | **20.21 ms (`5.76M ops/s`)** | 21.78 ms (`5.34M ops/s`) | 20.71 ms (`5.62M ops/s`, `6 unsafe`) | 20.09 ms (`5.79M ops/s`) | 18.41 ms (`6.32M ops/s`) |
+| **Build Speed (`olap` Dev / Rel)** | **135.6 / 200.1 ms** | 2,566 / 2,655 ms | 136.6 / 306.7 ms | 2,115 / 1,013 ms | 130.5 / 132.3 ms |
+
+### Zero-Overhead Python & C Embedding (`.arvel.api`-Only Header Gen)
+
+```sh
+# Emit shared library + C99/C++20 header strictly from .arvel.api (impl_files_read=0, RL-1)
+arvel build examples/arvel-db --release --target-cpu=x86-64-v3 \
+  --lib --crate-type=cdylib --emit-c-header target/arvel_db.h --out target/libarvel_db.so
+
+# Run live Python ctypes demo (OLAP Q6+Q1 + Hybrid RAG Top-10 + Durable io_uring WAL-KV)
+python3 examples/arvel-db/demo_embed.py target/libarvel_db.so
+```
+
+Full V7 reports: [V7-BATCH-2 `arvel-db`](docs/reports/V7_BATCH_2_ARVEL_DB_REPORT.md) | [V7-BATCH-1 Data-Oriented Core](docs/reports/V7_BATCH_1_REPORT.md)
 
 ---
 
@@ -93,7 +120,7 @@ Measured head-to-head against unmodified standard-library **C (`clang-22 -O3`)**
 
 | Benchmark / Gate | Verified Measurement |
 | :--- | :--- |
-| Test Suite (`0` clippy warnings) | **629** workspace tests (Windows & Linux) + **46** Stage 3 bootstrap tests = **675 total** |
+| Test Suite (`0` clippy warnings) | **697** workspace tests (Windows & Linux) + **46** Stage 3 bootstrap tests = **743 total** |
 | Warm `arvel daemon` 1-line `.arvel.impl` edit (100K LOC) | **0.277 ms** best / **0.287 ms** median (`bodies_rechecked=1`, 0 API/Layout/Type/Value invalidations) |
 | `TPDE-LLVM` Tier-1 pure codegen (100K LOC, 20/20 CGUs) | **14.98x** faster than LLVM `-O0` (`71.77 ms` vs `1,074.97 ms`) |
 | `Shared[T]` BRC fast path (50M clone+drop) | **3.80x–12.10x** faster than Atomic `Arc` (`LOCK XADD`) |
