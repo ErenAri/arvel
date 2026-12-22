@@ -42,13 +42,9 @@ priv fn rag_worker(let arg: i64) -> i64 {
     let q_end = pal_load_i64(let arg + 64);
     let out_ptr = pal_load_i64(let arg + 72);
 
-    let top_ids: Vec[i64] = vec_zeros(let 10);
-    let top_sc: Vec[f32] = vec_zeros(let 10);
-    let chunk_cap = 2048;
-    let mask: Vec[u8] = vec_zeros(let chunk_cap);
-    let sel: Vec[i64] = vec_zeros(let chunk_cap);
-    let mask_p = mask.data();
-    let sel_p = sel.data();
+    let top_ids_p = pal_alloc(let 80);
+    let top_sc_p = pal_alloc(let 40);
+    let n4 = n_docs & -4;
     var local_chk = 0;
 
     var q = q_start;
@@ -56,103 +52,166 @@ priv fn rag_worker(let arg: i64) -> i64 {
         let q_ten = q % 16;
         let q_cat = (q / 16) % 8;
         let q_min_ts = 1700000000 + (q % 5) * 10000;
-        let qv = qemb_ptr + q * 128 * 4;
+        let qv = qemb_ptr +% q *% 512;
 
         var top_n = 0;
         var min_idx = 0;
         var min_sc: f32 = 0.0;
         var min_id = 0;
 
+        // Fused 4-wide SIMD movemask filter + ctz64 bit-iteration + software prefetch (zero intermediate buffers)
         var pos = 0;
-        while pos < n_docs {
-            var len = n_docs - pos;
-            if len > chunk_cap {
-                len = chunk_cap;
+        while pos < n4 {
+            let off8 = pos *% 8;
+            var m = simd_soa_i64x4_eq_bitmask(let ten_ptr +% off8, let q_ten);
+            if m != 0 {
+                m = m & simd_soa_i64x4_eq_bitmask(let cat_ptr +% off8, let q_cat);
+                if m != 0 {
+                    m = m & simd_i64x4_ge_bitmask(let ts_ptr +% off8, let q_min_ts);
+                    while m != 0 {
+                        let bit = simd_ctz64(let m);
+                        m = m & (m -% 1);
+                        let d = pos +% bit;
+                        if m != 0 {
+                            let next_d = pos +% simd_ctz64(let m);
+                            let _pf = simd_prefetch_read(let emb_ptr +% next_d *% 512);
+                        }
+                        let dv = emb_ptr +% d *% 512;
+                        let dot_bits = simd_f32x8_dot(let dv, let qv, let 128);
+                        let boost_bits = rt_i32_load(let boost_ptr, let d);
+                        let sc = f32_from_bits(let dot_bits) + f32_from_bits(let boost_bits);
+
+                        if top_n < 10 {
+                            pal_store_i64(let top_ids_p +% top_n *% 8, let d);
+                            rt_i32_store(let top_sc_p, let top_n, let f32_to_bits(let sc));
+                            top_n = top_n +% 1;
+                            if top_n == 10 {
+                                min_idx = 0;
+                                min_sc = f32_from_bits(let rt_i32_load(let top_sc_p, let 0));
+                                min_id = pal_load_i64(let top_ids_p);
+                                var k = 1;
+                                while k < 10 {
+                                    let ks = f32_from_bits(let rt_i32_load(let top_sc_p, let k));
+                                    let ki = pal_load_i64(let top_ids_p +% k *% 8);
+                                    if ks < min_sc || (ks == min_sc && ki > min_id) {
+                                        min_idx = k;
+                                        min_sc = ks;
+                                        min_id = ki;
+                                    }
+                                    k = k +% 1;
+                                }
+                            }
+                        } else if sc > min_sc || (sc == min_sc && d < min_id) {
+                            pal_store_i64(let top_ids_p +% min_idx *% 8, let d);
+                            rt_i32_store(let top_sc_p, let min_idx, let f32_to_bits(let sc));
+                            min_idx = 0;
+                            min_sc = f32_from_bits(let rt_i32_load(let top_sc_p, let 0));
+                            min_id = pal_load_i64(let top_ids_p);
+                            var k = 1;
+                            while k < 10 {
+                                let ks = f32_from_bits(let rt_i32_load(let top_sc_p, let k));
+                                let ki = pal_load_i64(let top_ids_p +% k *% 8);
+                                if ks < min_sc || (ks == min_sc && ki > min_id) {
+                                    min_idx = k;
+                                    min_sc = ks;
+                                    min_id = ki;
+                                }
+                                k = k +% 1;
+                            }
+                        }
+                    }
+                }
             }
-            let off8 = pos * 8;
-            let _m1 = simd_i64x4_eq_mask(let ten_ptr + off8, let q_ten, let mask_p, let len);
-            let _m2 = simd_i64x4_and_eq_mask(let cat_ptr + off8, let q_cat, let mask_p, let len);
-            let _m3 = simd_i64x4_and_ge_mask(let ts_ptr + off8, let q_min_ts, let mask_p, let len);
-            let n_sel = simd_mask_pack_indices(let mask_p, let pos, let len, let sel_p);
-            var si = 0;
-            while si < n_sel {
-                let d = pal_load_i64(let sel_p + si * 8);
-                let dv = emb_ptr + d * 128 * 4;
+            pos = pos +% 4;
+        }
+
+        // Scalar tail for n_docs % 4 != 0
+        while pos < n_docs {
+            let off8 = pos *% 8;
+            if pal_load_i64(let ten_ptr +% off8) == q_ten
+                && pal_load_i64(let cat_ptr +% off8) == q_cat
+                && pal_load_i64(let ts_ptr +% off8) >= q_min_ts
+            {
+                let d = pos;
+                let dv = emb_ptr +% d *% 512;
                 let dot_bits = simd_f32x8_dot(let dv, let qv, let 128);
                 let boost_bits = rt_i32_load(let boost_ptr, let d);
                 let sc = f32_from_bits(let dot_bits) + f32_from_bits(let boost_bits);
-
                 if top_n < 10 {
-                    top_ids[top_n] = d;
-                    top_sc[top_n] = sc;
-                    top_n = top_n + 1;
+                    pal_store_i64(let top_ids_p +% top_n *% 8, let d);
+                    rt_i32_store(let top_sc_p, let top_n, let f32_to_bits(let sc));
+                    top_n = top_n +% 1;
                     if top_n == 10 {
                         min_idx = 0;
-                        min_sc = top_sc[0];
-                        min_id = top_ids[0];
+                        min_sc = f32_from_bits(let rt_i32_load(let top_sc_p, let 0));
+                        min_id = pal_load_i64(let top_ids_p);
                         var k = 1;
                         while k < 10 {
-                            let ks = top_sc[k];
-                            let ki = top_ids[k];
+                            let ks = f32_from_bits(let rt_i32_load(let top_sc_p, let k));
+                            let ki = pal_load_i64(let top_ids_p +% k *% 8);
                             if ks < min_sc || (ks == min_sc && ki > min_id) {
                                 min_idx = k;
                                 min_sc = ks;
                                 min_id = ki;
                             }
-                            k = k + 1;
+                            k = k +% 1;
                         }
                     }
                 } else if sc > min_sc || (sc == min_sc && d < min_id) {
-                    top_ids[min_idx] = d;
-                    top_sc[min_idx] = sc;
+                    pal_store_i64(let top_ids_p +% min_idx *% 8, let d);
+                    rt_i32_store(let top_sc_p, let min_idx, let f32_to_bits(let sc));
                     min_idx = 0;
-                    min_sc = top_sc[0];
-                    min_id = top_ids[0];
+                    min_sc = f32_from_bits(let rt_i32_load(let top_sc_p, let 0));
+                    min_id = pal_load_i64(let top_ids_p);
                     var k = 1;
                     while k < 10 {
-                        let ks = top_sc[k];
-                        let ki = top_ids[k];
+                        let ks = f32_from_bits(let rt_i32_load(let top_sc_p, let k));
+                        let ki = pal_load_i64(let top_ids_p +% k *% 8);
                         if ks < min_sc || (ks == min_sc && ki > min_id) {
                             min_idx = k;
                             min_sc = ks;
                             min_id = ki;
                         }
-                        k = k + 1;
+                        k = k +% 1;
                     }
                 }
-                si = si + 1;
             }
-            pos = pos + len;
+            pos = pos +% 1;
         }
 
         var a = 1;
         while a < top_n {
-            let key_id = top_ids[a];
-            let key_sc = top_sc[a];
-            var j = a - 1;
-            while j >= 0 && (top_sc[j] < key_sc || (top_sc[j] == key_sc && top_ids[j] > key_id)) {
-                top_ids[j + 1] = top_ids[j];
-                top_sc[j + 1] = top_sc[j];
-                j = j - 1;
+            let key_id = pal_load_i64(let top_ids_p +% a *% 8);
+            let key_sc = f32_from_bits(let rt_i32_load(let top_sc_p, let a));
+            var j = a -% 1;
+            while j >= 0 {
+                let jsc = f32_from_bits(let rt_i32_load(let top_sc_p, let j));
+                let jid = pal_load_i64(let top_ids_p +% j *% 8);
+                if jsc < key_sc || (jsc == key_sc && jid > key_id) {
+                    pal_store_i64(let top_ids_p +% (j +% 1) *% 8, let jid);
+                    rt_i32_store(let top_sc_p, let j +% 1, let f32_to_bits(let jsc));
+                    j = j -% 1;
+                } else {
+                    break;
+                }
             }
-            top_ids[j + 1] = key_id;
-            top_sc[j + 1] = key_sc;
-            a = a + 1;
+            pal_store_i64(let top_ids_p +% (j +% 1) *% 8, let key_id);
+            rt_i32_store(let top_sc_p, let j +% 1, let f32_to_bits(let key_sc));
+            a = a +% 1;
         }
 
         var r = 0;
         while r < top_n {
-            let qsc = ((top_sc[r] as f64) * 64.0) as i64;
-            local_chk = local_chk +% (top_ids[r] *% 1000003 +% qsc);
-            r = r + 1;
+            let qsc = ((f32_from_bits(let rt_i32_load(let top_sc_p, let r)) as f64) * 64.0) as i64;
+            let rid = pal_load_i64(let top_ids_p +% r *% 8);
+            local_chk = local_chk +% (rid *% 1000003 +% qsc);
+            r = r +% 1;
         }
-        q = q + 1;
+        q = q +% 1;
     }
 
-    top_ids.drop();
-    top_sc.drop();
-    mask.drop();
-    sel.drop();
+    pal_free(let top_ids_p);
+    pal_free(let top_sc_p);
     pal_store_i64(let out_ptr, let local_chk);
     return 0;
 }

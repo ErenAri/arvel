@@ -35,6 +35,18 @@ extern long syscall(long number, ...);
 #ifndef IORING_SETUP_SINGLE_ISSUER
 #define IORING_SETUP_SINGLE_ISSUER (1U << 12)
 #endif
+#ifndef IORING_SETUP_DEFER_TASKRUN
+#define IORING_SETUP_DEFER_TASKRUN (1U << 13)
+#endif
+#ifndef IORING_REGISTER_FILES
+#define IORING_REGISTER_FILES 2
+#endif
+#ifndef IORING_UNREGISTER_FILES
+#define IORING_UNREGISTER_FILES 3
+#endif
+#ifndef IOSQE_FIXED_FILE
+#define IOSQE_FIXED_FILE (1U << 0)
+#endif
 #ifndef IORING_ASYNC_CANCEL_ALL
 #define IORING_ASYNC_CANCEL_ALL (1U << 0)
 #endif
@@ -63,6 +75,8 @@ typedef struct ArvelUringFallbackOp {
 typedef struct ArvelIoRing {
     int kernel_active;
     int buffers_registered;
+    int files_registered;
+    int reg_fd;
     uint32_t buf_count;
     uint32_t buf_size;
     uint8_t* slab;
@@ -124,10 +138,16 @@ int64_t pal_uring_new(int64_t entries_i64, int64_t buf_count_i64, int64_t buf_si
 
 #ifdef __linux__
     r->ring_fd = -1;
+    r->reg_fd = -1;
     struct io_uring_params p;
     memset(&p, 0, sizeof(p));
-    p.flags = IORING_SETUP_COOP_TASKRUN | IORING_SETUP_SINGLE_ISSUER;
+    p.flags = IORING_SETUP_SINGLE_ISSUER | IORING_SETUP_DEFER_TASKRUN;
     int fd = sys_io_uring_setup(entries, &p);
+    if (fd < 0 && errno == EINVAL) {
+        memset(&p, 0, sizeof(p));
+        p.flags = IORING_SETUP_COOP_TASKRUN | IORING_SETUP_SINGLE_ISSUER;
+        fd = sys_io_uring_setup(entries, &p);
+    }
     if (fd < 0 && errno == EINVAL) {
         memset(&p, 0, sizeof(p));
         fd = sys_io_uring_setup(entries, &p);
@@ -203,6 +223,48 @@ int64_t pal_uring_fixed_bufs_active(int64_t ring_i64) {
     return r ? (int64_t)r->buffers_registered : 0;
 }
 
+int64_t pal_uring_register_file(int64_t ring_i64, int64_t fd_i64) {
+    ArvelIoRing* r = (ArvelIoRing*)(uintptr_t)ring_i64;
+    if (!r || fd_i64 < 0) return 0;
+#ifdef __linux__
+    if (r->kernel_active) {
+        if (r->files_registered) {
+            (void)sys_io_uring_register(r->ring_fd, IORING_UNREGISTER_FILES, NULL, 0);
+            r->files_registered = 0;
+            r->reg_fd = -1;
+        }
+        int fds[1] = { (int)fd_i64 };
+        if (sys_io_uring_register(r->ring_fd, IORING_REGISTER_FILES, fds, 1) == 0) {
+            r->files_registered = 1;
+            r->reg_fd = (int)fd_i64;
+            return 1;
+        }
+    }
+#endif
+    return 0;
+}
+
+int64_t pal_uring_fixed_files_active(int64_t ring_i64) {
+    ArvelIoRing* r = (ArvelIoRing*)(uintptr_t)ring_i64;
+    return r ? (int64_t)r->files_registered : 0;
+}
+
+int64_t pal_uring_unregister_files(int64_t ring_i64) {
+    ArvelIoRing* r = (ArvelIoRing*)(uintptr_t)ring_i64;
+    if (!r) return 0;
+#ifdef __linux__
+    if (r->kernel_active && r->files_registered) {
+        (void)sys_io_uring_register(r->ring_fd, IORING_UNREGISTER_FILES, NULL, 0);
+        r->files_registered = 0;
+        r->reg_fd = -1;
+        return 1;
+    }
+#endif
+    r->files_registered = 0;
+    r->reg_fd = -1;
+    return 0;
+}
+
 int64_t pal_uring_leased_count(int64_t ring_i64) {
     ArvelIoRing* r = (ArvelIoRing*)(uintptr_t)ring_i64;
     return r ? (int64_t)r->leased_count : 0;
@@ -241,10 +303,14 @@ int64_t pal_uring_open_file(int64_t path_ptr, int64_t path_len, int64_t create_r
     memcpy(p, (const void*)(uintptr_t)path_ptr, (size_t)path_len);
     p[path_len] = '\0';
 #ifdef _WIN32
-    int flags = create_rw ? (_O_RDWR | _O_CREAT | _O_TRUNC | _O_BINARY) : (_O_RDONLY | _O_BINARY);
+    int flags = (create_rw == 1) ? (_O_RDWR | _O_CREAT | _O_TRUNC | _O_BINARY)
+              : (create_rw == 2) ? (_O_RDWR | _O_BINARY)
+                                 : (_O_RDONLY | _O_BINARY);
     int fd = _open(p, flags, _S_IREAD | _S_IWRITE);
 #else
-    int flags = create_rw ? (O_RDWR | O_CREAT | O_TRUNC) : O_RDONLY;
+    int flags = (create_rw == 1) ? (O_RDWR | O_CREAT | O_TRUNC)
+              : (create_rw == 2) ? O_RDWR
+                                 : O_RDONLY;
     int fd = open(p, flags, 0644);
 #endif
     free(p);
@@ -277,23 +343,27 @@ static int64_t uring_enqueue_op(ArvelIoRing* r, int op_kind, int fd, int64_t off
         struct io_uring_sqe* sqe = &r->sqes[idx];
         memset(sqe, 0, sizeof(*sqe));
         sqe->user_data = user_data;
+        int use_fixed_fd = (r->files_registered && fd == r->reg_fd);
         if (op_kind == 1) {
             sqe->opcode = r->buffers_registered ? IORING_OP_READ_FIXED : IORING_OP_READ;
-            sqe->fd = fd;
+            sqe->fd = use_fixed_fd ? 0 : fd;
+            if (use_fixed_fd) sqe->flags |= IOSQE_FIXED_FILE;
             sqe->addr = (uint64_t)(uintptr_t)(r->slab + (size_t)buf_idx * (size_t)r->buf_size);
             sqe->len = (uint32_t)len;
             sqe->off = (uint64_t)offset;
             if (r->buffers_registered) sqe->buf_index = (uint16_t)buf_idx;
         } else if (op_kind == 2) {
             sqe->opcode = r->buffers_registered ? IORING_OP_WRITE_FIXED : IORING_OP_WRITE;
-            sqe->fd = fd;
+            sqe->fd = use_fixed_fd ? 0 : fd;
+            if (use_fixed_fd) sqe->flags |= IOSQE_FIXED_FILE;
             sqe->addr = (uint64_t)(uintptr_t)(r->slab + (size_t)buf_idx * (size_t)r->buf_size);
             sqe->len = (uint32_t)len;
             sqe->off = (uint64_t)offset;
             if (r->buffers_registered) sqe->buf_index = (uint16_t)buf_idx;
         } else if (op_kind == 3) {
             sqe->opcode = IORING_OP_FSYNC;
-            sqe->fd = fd;
+            sqe->fd = use_fixed_fd ? 0 : fd;
+            if (use_fixed_fd) sqe->flags |= IOSQE_FIXED_FILE;
         } else {
             sqe->opcode = IORING_OP_NOP;
         }
@@ -338,11 +408,12 @@ int64_t pal_uring_submit_write_fsync_linked(int64_t ring_i64, int64_t fd_i64, in
         uint32_t i0 = tail & mask;
         uint32_t i1 = (tail + 1u) & mask;
 
+        int use_fixed_fd = (r->files_registered && (int)fd_i64 == r->reg_fd);
         struct io_uring_sqe* sqe0 = &r->sqes[i0];
         memset(sqe0, 0, sizeof(*sqe0));
         sqe0->opcode = r->buffers_registered ? IORING_OP_WRITE_FIXED : IORING_OP_WRITE;
-        sqe0->flags = IOSQE_IO_LINK;
-        sqe0->fd = (int)fd_i64;
+        sqe0->flags = IOSQE_IO_LINK | (use_fixed_fd ? IOSQE_FIXED_FILE : 0);
+        sqe0->fd = use_fixed_fd ? 0 : (int)fd_i64;
         sqe0->addr = (uint64_t)(uintptr_t)(r->slab + (size_t)bidx * (size_t)r->buf_size);
         sqe0->len = (uint32_t)len;
         sqe0->off = (uint64_t)offset;
@@ -353,7 +424,8 @@ int64_t pal_uring_submit_write_fsync_linked(int64_t ring_i64, int64_t fd_i64, in
         struct io_uring_sqe* sqe1 = &r->sqes[i1];
         memset(sqe1, 0, sizeof(*sqe1));
         sqe1->opcode = IORING_OP_FSYNC;
-        sqe1->fd = (int)fd_i64;
+        sqe1->flags = use_fixed_fd ? IOSQE_FIXED_FILE : 0;
+        sqe1->fd = use_fixed_fd ? 0 : (int)fd_i64;
         sqe1->user_data = 2u;
         r->sq_array[i1] = i1;
 

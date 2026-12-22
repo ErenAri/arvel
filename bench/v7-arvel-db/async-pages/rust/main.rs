@@ -1,6 +1,7 @@
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::thread;
 use std::time::Instant;
 
 fn read_env_i64(name: &str, def_v: i64) -> i64 {
@@ -135,6 +136,7 @@ mod linux_uring {
 fn main() {
     let n_pages = read_env_i64("V81_PAGES", 4096);
     let n_rounds = read_env_i64("V81_ROUNDS", 1024);
+    let shards = read_env_i64("V81_SHARDS", 1);
     let page_mask = n_pages - 1;
     const QD: usize = 16;
     const PAGE_BYTES: usize = 4096;
@@ -176,47 +178,121 @@ fn main() {
 
     let t0 = Instant::now();
     let mut chk = 0u64;
-    for r in 0..n_rounds {
-        for k in 0..QD {
-            pids[k] = ((r * 16 + k as i64) * 2654435761) & page_mask;
-        }
-        #[cfg(target_os = "linux")]
-        if let Some(ref mut rg) = ring {
-            rg.batch_rw(&f, false, &pids, &mut slab, QD, PAGE_BYTES);
-        } else {
+    if shards == 4 {
+        let mut outs = [0u64; 4];
+        thread::scope(|sc| {
+            for (s, out) in outs.iter_mut().enumerate() {
+                let sid = s as i64;
+                sc.spawn(move || {
+                    let mut sslab = vec![0u8; QD * PAGE_BYTES];
+                    let mut sf = OpenOptions::new().read(true).write(true).open(path).unwrap();
+                    #[cfg(target_os = "linux")]
+                    let mut sring = linux_uring::DirectUringQd::init(64, &mut sslab, QD, PAGE_BYTES);
+                    let mut spids = [0i64; QD];
+                    let mut lchk = 0u64;
+                    let mut r = 0i64;
+                    while r < n_rounds {
+                        let br = (n_rounds - r).min(4);
+                        let bn = (br * 4) as usize;
+                        let mut slot = 0usize;
+                        for dr in 0..br {
+                            for dk in 0..4i64 {
+                                spids[slot] = (((r + dr) * 16 + (sid + dk * 4)) * 2654435761) & page_mask;
+                                slot += 1;
+                            }
+                        }
+                        #[cfg(target_os = "linux")]
+                        if let Some(ref mut rg) = sring {
+                            rg.batch_rw(&sf, false, &spids, &mut sslab, bn, PAGE_BYTES);
+                        } else {
+                            for k in 0..bn {
+                                sf.seek(SeekFrom::Start((spids[k] as u64) * (PAGE_BYTES as u64))).unwrap();
+                                sf.read_exact(&mut sslab[k * PAGE_BYTES..(k + 1) * PAGE_BYTES]).unwrap();
+                            }
+                        }
+                        #[cfg(not(target_os = "linux"))]
+                        for k in 0..bn {
+                            sf.seek(SeekFrom::Start((spids[k] as u64) * (PAGE_BYTES as u64))).unwrap();
+                            sf.read_exact(&mut sslab[k * PAGE_BYTES..(k + 1) * PAGE_BYTES]).unwrap();
+                        }
+                        slot = 0;
+                        for dr in 0..br {
+                            for dk in 0..4i64 {
+                                let base = slot * PAGE_BYTES;
+                                let cur0 = i64::from_le_bytes(sslab[base..base + 8].try_into().unwrap());
+                                let cur511 = i64::from_le_bytes(sslab[base + 4088..base + 4096].try_into().unwrap());
+                                let w0 = cur0.wrapping_add((r + dr) * 17 + (sid + dk * 4) + 1);
+                                let w511 = cur511 ^ w0;
+                                sslab[base..base + 8].copy_from_slice(&w0.to_le_bytes());
+                                sslab[base + 4088..base + 4096].copy_from_slice(&w511.to_le_bytes());
+                                lchk = lchk.wrapping_add((w0 ^ w511) as u64);
+                                slot += 1;
+                            }
+                        }
+                        #[cfg(target_os = "linux")]
+                        if let Some(ref mut rg) = sring {
+                            rg.batch_rw(&sf, true, &spids, &mut sslab, bn, PAGE_BYTES);
+                        } else {
+                            for k in 0..bn {
+                                sf.seek(SeekFrom::Start((spids[k] as u64) * (PAGE_BYTES as u64))).unwrap();
+                                sf.write_all(&sslab[k * PAGE_BYTES..(k + 1) * PAGE_BYTES]).unwrap();
+                            }
+                        }
+                        #[cfg(not(target_os = "linux"))]
+                        for k in 0..bn {
+                            sf.seek(SeekFrom::Start((spids[k] as u64) * (PAGE_BYTES as u64))).unwrap();
+                            sf.write_all(&sslab[k * PAGE_BYTES..(k + 1) * PAGE_BYTES]).unwrap();
+                        }
+                        r += br;
+                    }
+                    *out = lchk;
+                });
+            }
+        });
+        for x in outs { chk = chk.wrapping_add(x); }
+    } else {
+        for r in 0..n_rounds {
+            for k in 0..QD {
+                pids[k] = ((r * 16 + k as i64) * 2654435761) & page_mask;
+            }
+            #[cfg(target_os = "linux")]
+            if let Some(ref mut rg) = ring {
+                rg.batch_rw(&f, false, &pids, &mut slab, QD, PAGE_BYTES);
+            } else {
+                for k in 0..QD {
+                    f.seek(SeekFrom::Start((pids[k] as u64) * (PAGE_BYTES as u64))).unwrap();
+                    f.read_exact(&mut slab[k * PAGE_BYTES..(k + 1) * PAGE_BYTES]).unwrap();
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
             for k in 0..QD {
                 f.seek(SeekFrom::Start((pids[k] as u64) * (PAGE_BYTES as u64))).unwrap();
                 f.read_exact(&mut slab[k * PAGE_BYTES..(k + 1) * PAGE_BYTES]).unwrap();
             }
-        }
-        #[cfg(not(target_os = "linux"))]
-        for k in 0..QD {
-            f.seek(SeekFrom::Start((pids[k] as u64) * (PAGE_BYTES as u64))).unwrap();
-            f.read_exact(&mut slab[k * PAGE_BYTES..(k + 1) * PAGE_BYTES]).unwrap();
-        }
-        for k in 0..QD {
-            let base = k * PAGE_BYTES;
-            let cur0 = i64::from_le_bytes(slab[base..base + 8].try_into().unwrap());
-            let cur511 = i64::from_le_bytes(slab[base + 4088..base + 4096].try_into().unwrap());
-            let w0 = cur0.wrapping_add(r * 17 + k as i64 + 1);
-            let w511 = cur511 ^ w0;
-            slab[base..base + 8].copy_from_slice(&w0.to_le_bytes());
-            slab[base + 4088..base + 4096].copy_from_slice(&w511.to_le_bytes());
-            chk = chk.wrapping_add((w0 ^ w511) as u64);
-        }
-        #[cfg(target_os = "linux")]
-        if let Some(ref mut rg) = ring {
-            rg.batch_rw(&f, true, &pids, &mut slab, QD, PAGE_BYTES);
-        } else {
+            for k in 0..QD {
+                let base = k * PAGE_BYTES;
+                let cur0 = i64::from_le_bytes(slab[base..base + 8].try_into().unwrap());
+                let cur511 = i64::from_le_bytes(slab[base + 4088..base + 4096].try_into().unwrap());
+                let w0 = cur0.wrapping_add(r * 17 + k as i64 + 1);
+                let w511 = cur511 ^ w0;
+                slab[base..base + 8].copy_from_slice(&w0.to_le_bytes());
+                slab[base + 4088..base + 4096].copy_from_slice(&w511.to_le_bytes());
+                chk = chk.wrapping_add((w0 ^ w511) as u64);
+            }
+            #[cfg(target_os = "linux")]
+            if let Some(ref mut rg) = ring {
+                rg.batch_rw(&f, true, &pids, &mut slab, QD, PAGE_BYTES);
+            } else {
+                for k in 0..QD {
+                    f.seek(SeekFrom::Start((pids[k] as u64) * (PAGE_BYTES as u64))).unwrap();
+                    f.write_all(&slab[k * PAGE_BYTES..(k + 1) * PAGE_BYTES]).unwrap();
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
             for k in 0..QD {
                 f.seek(SeekFrom::Start((pids[k] as u64) * (PAGE_BYTES as u64))).unwrap();
                 f.write_all(&slab[k * PAGE_BYTES..(k + 1) * PAGE_BYTES]).unwrap();
             }
-        }
-        #[cfg(not(target_os = "linux"))]
-        for k in 0..QD {
-            f.seek(SeekFrom::Start((pids[k] as u64) * (PAGE_BYTES as u64))).unwrap();
-            f.write_all(&slab[k * PAGE_BYTES..(k + 1) * PAGE_BYTES]).unwrap();
         }
     }
     #[cfg(target_os = "linux")]

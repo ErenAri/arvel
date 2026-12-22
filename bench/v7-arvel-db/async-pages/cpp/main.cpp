@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 #ifdef __linux__
@@ -118,6 +119,7 @@ struct DirectUringQd {
 int main() {
     int64_t n_pages = read_env_i64("V81_PAGES", 4096);
     int64_t n_rounds = read_env_i64("V81_ROUNDS", 1024);
+    int64_t shards = read_env_i64("V81_SHARDS", 1);
     int64_t page_mask = n_pages - 1;
     constexpr int64_t QD = 16;
     constexpr size_t PAGE_BYTES = 4096;
@@ -151,31 +153,74 @@ int main() {
 
     auto t0 = std::chrono::steady_clock::now();
     uint64_t chk = 0;
-    int64_t pids[QD];
-    for (int64_t r = 0; r < n_rounds; r++) {
-        for (int64_t k = 0; k < QD; k++) {
-            pids[k] = ((r * 16 + k) * 2654435761LL) & page_mask;
+    if (shards == 4) {
+        std::vector<uint64_t> outs(4, 0);
+        std::vector<std::thread> ths;
+        for (int64_t s = 0; s < 4; s++) {
+            ths.emplace_back([&, s]() {
+                std::vector<uint8_t> sslab(static_cast<size_t>(QD) * PAGE_BYTES, 0);
+                DirectUringQd sring;
+                bool su = sring.init(64, sslab.data(), QD, PAGE_BYTES);
+                int sfd = open(path, O_RDWR, 0644);
+                uint64_t lchk = 0;
+                int64_t spids[QD];
+                for (int64_t r = 0; r < n_rounds; r += 4) {
+                    int64_t br = (n_rounds - r < 4) ? (n_rounds - r) : 4;
+                    int64_t bn = br * 4;
+                    int64_t slot = 0;
+                    for (int64_t dr = 0; dr < br; dr++) {
+                        for (int64_t dk = 0; dk < 4; dk++) {
+                            spids[slot++] = (((r + dr) * 16 + (s + dk * 4)) * 2654435761LL) & page_mask;
+                        }
+                    }
+                    if (su) sring.batch_rw(sfd, false, spids, sslab.data(), static_cast<uint32_t>(bn), PAGE_BYTES);
+                    else for (int64_t k = 0; k < bn; k++) (void)pread(sfd, sslab.data() + k * PAGE_BYTES, PAGE_BYTES, static_cast<off_t>(spids[k] * PAGE_BYTES));
+                    slot = 0;
+                    for (int64_t dr = 0; dr < br; dr++) {
+                        for (int64_t dk = 0; dk < 4; dk++) {
+                            auto* w = reinterpret_cast<int64_t*>(sslab.data() + static_cast<size_t>(slot++) * PAGE_BYTES);
+                            int64_t w0 = static_cast<int64_t>(static_cast<uint64_t>(w[0]) + static_cast<uint64_t>((r + dr) * 17 + (s + dk * 4) + 1));
+                            int64_t w511 = w[511] ^ w0;
+                            w[0] = w0; w[511] = w511;
+                            lchk += static_cast<uint64_t>(w0 ^ w511);
+                        }
+                    }
+                    if (su) sring.batch_rw(sfd, true, spids, sslab.data(), static_cast<uint32_t>(bn), PAGE_BYTES);
+                    else for (int64_t k = 0; k < bn; k++) (void)pwrite(sfd, sslab.data() + k * PAGE_BYTES, PAGE_BYTES, static_cast<off_t>(spids[k] * PAGE_BYTES));
+                }
+                close(sfd);
+                outs[s] = lchk;
+            });
         }
-        if (use_uring) {
-            ring.batch_rw(fd, false, pids, slab.data(), QD, PAGE_BYTES);
-        } else {
+        for (auto& th : ths) th.join();
+        for (uint64_t x : outs) chk += x;
+    } else {
+        int64_t pids[QD];
+        for (int64_t r = 0; r < n_rounds; r++) {
             for (int64_t k = 0; k < QD; k++) {
-                (void)pread(fd, slab.data() + static_cast<size_t>(k) * PAGE_BYTES, PAGE_BYTES, static_cast<off_t>(pids[k] * PAGE_BYTES));
+                pids[k] = ((r * 16 + k) * 2654435761LL) & page_mask;
             }
-        }
-        for (int64_t k = 0; k < QD; k++) {
-            auto* w = reinterpret_cast<int64_t*>(slab.data() + static_cast<size_t>(k) * PAGE_BYTES);
-            int64_t w0 = static_cast<int64_t>(static_cast<uint64_t>(w[0]) + static_cast<uint64_t>(r * 17 + k + 1));
-            int64_t w511 = w[511] ^ w0;
-            w[0] = w0;
-            w[511] = w511;
-            chk += static_cast<uint64_t>(w0 ^ w511);
-        }
-        if (use_uring) {
-            ring.batch_rw(fd, true, pids, slab.data(), QD, PAGE_BYTES);
-        } else {
+            if (use_uring) {
+                ring.batch_rw(fd, false, pids, slab.data(), QD, PAGE_BYTES);
+            } else {
+                for (int64_t k = 0; k < QD; k++) {
+                    (void)pread(fd, slab.data() + static_cast<size_t>(k) * PAGE_BYTES, PAGE_BYTES, static_cast<off_t>(pids[k] * PAGE_BYTES));
+                }
+            }
             for (int64_t k = 0; k < QD; k++) {
-                (void)pwrite(fd, slab.data() + static_cast<size_t>(k) * PAGE_BYTES, PAGE_BYTES, static_cast<off_t>(pids[k] * PAGE_BYTES));
+                auto* w = reinterpret_cast<int64_t*>(slab.data() + static_cast<size_t>(k) * PAGE_BYTES);
+                int64_t w0 = static_cast<int64_t>(static_cast<uint64_t>(w[0]) + static_cast<uint64_t>(r * 17 + k + 1));
+                int64_t w511 = w[511] ^ w0;
+                w[0] = w0;
+                w[511] = w511;
+                chk += static_cast<uint64_t>(w0 ^ w511);
+            }
+            if (use_uring) {
+                ring.batch_rw(fd, true, pids, slab.data(), QD, PAGE_BYTES);
+            } else {
+                for (int64_t k = 0; k < QD; k++) {
+                    (void)pwrite(fd, slab.data() + static_cast<size_t>(k) * PAGE_BYTES, PAGE_BYTES, static_cast<off_t>(pids[k] * PAGE_BYTES));
+                }
             }
         }
     }

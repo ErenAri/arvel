@@ -41,71 +41,96 @@ priv fn olap_worker(let arg: i64) -> i64 {
     let end = pal_load_i64(let arg + 56);
     let out_ptr = pal_load_i64(let arg + 64);
 
-    let chunk_cap = 2048;
-    let mask: Vec[u8] = vec_zeros(let chunk_cap);
-    let mask_p = mask.data();
     let d_lo = f64_to_bits(let 0.049999);
     let d_hi = f64_to_bits(let 0.070001);
 
-    var q6_rev = 0.0;
-    var pos = start;
-    while pos < end {
-        var len = end - pos;
-        if len > chunk_cap {
-            len = chunk_cap;
-        }
-        let off = pos * 8;
-        let _m1 = simd_i64x4_range_mask(let sd_ptr + off, let 19940101, let 19950101, let mask_p, let len);
-        let _m2 = simd_i64x4_and_lt_mask(let qty_ptr + off, let 24, let mask_p, let len);
-        let _m3 = simd_f64x4_and_range_mask(let disc_ptr + off, let d_lo, let d_hi, let mask_p, let len);
-        let c_bits = simd_f64x4_masked_dot(let ep_ptr + off, let disc_ptr + off, let mask_p, let len);
-        q6_rev = q6_rev + f64_from_bits(let c_bits);
-        pos = pos + len;
-    }
-    mask.drop();
+    // Q6: Branchless 4-wide SIMD bitmask + masked FMA accumulation (zero intermediate mask buffer)
+    let acc_p = pal_alloc(let 32);
+    pal_store_i64(let acc_p +% 0, let 0);
+    pal_store_i64(let acc_p +% 8, let 0);
+    pal_store_i64(let acc_p +% 16, let 0);
+    pal_store_i64(let acc_p +% 24, let 0);
 
-    let cnt: Vec[i64] = vec_zeros(let 4);
-    let sum_qty: Vec[i64] = vec_zeros(let 4);
-    let sum_base: Vec[f64] = vec_zeros(let 4);
-    let sum_disc: Vec[f64] = vec_zeros(let 4);
-    let sum_chg: Vec[f64] = vec_zeros(let 4);
+    var pos = start;
+    let end4 = start +% ((end -% start) & -4);
+    while pos < end4 {
+        let off = pos *% 8;
+        var m = simd_i64x4_ge_bitmask(let sd_ptr +% off, let 19940101);
+        if m != 0 {
+            m = m & simd_i64x4_lt_bitmask(let sd_ptr +% off, let 19950101);
+            if m != 0 {
+                m = m & simd_i64x4_lt_bitmask(let qty_ptr +% off, let 24);
+                if m != 0 {
+                    m = m & simd_f64x4_ge_bitmask(let disc_ptr +% off, let d_lo);
+                    m = m & simd_f64x4_le_bitmask(let disc_ptr +% off, let d_hi);
+                    if m != 0 {
+                        let _acc = simd_f64x4_masked_fma_acc(let ep_ptr +% off, let disc_ptr +% off, let m, let acc_p);
+                    }
+                }
+            }
+        }
+        pos = pos +% 4;
+    }
+    var q6_rev = f64_from_bits(let simd_f64x4_reduce_add(let acc_p));
+    pal_free(let acc_p);
+    while pos < end {
+        let off = pos *% 8;
+        let sd = pal_load_i64(let sd_ptr +% off);
+        if sd >= 19940101 && sd < 19950101 {
+            let q = pal_load_i64(let qty_ptr +% off);
+            if q < 24 {
+                let d = f64_from_bits(let pal_load_i64(let disc_ptr +% off));
+                if d >= 0.049999 && d <= 0.070001 {
+                    let ep = f64_from_bits(let pal_load_i64(let ep_ptr +% off));
+                    q6_rev = q6_rev + ep * d;
+                }
+            }
+        }
+        pos = pos +% 1;
+    }
+
+    // Q1: 4-bucket GroupBy Aggregate (shipdate <= 19980902) directly into flat 160B L1 buffer (zero Vec bounds checks)
+    let bk_p = pal_alloc(let 160);
+    var zi = 0;
+    while zi < 20 {
+        pal_store_i64(let bk_p +% zi *% 8, let 0);
+        zi = zi +% 1;
+    }
 
     var i = start;
     while i < end {
-        let off = i * 8;
-        let sd = pal_load_i64(let sd_ptr + off);
+        let off = i *% 8;
+        let sd = pal_load_i64(let sd_ptr +% off);
         if sd <= 19980902 {
-            let b = pal_load_i64(let fs_ptr + off);
-            let q = pal_load_i64(let qty_ptr + off);
-            let ep = f64_from_bits(let pal_load_i64(let ep_ptr + off));
-            let d = f64_from_bits(let pal_load_i64(let disc_ptr + off));
-            let t = f64_from_bits(let pal_load_i64(let tax_ptr + off));
+            let b = pal_load_i64(let fs_ptr +% off) & 3;
+            let bo = bk_p +% b *% 40;
+            let q = pal_load_i64(let qty_ptr +% off);
+            let ep = f64_from_bits(let pal_load_i64(let ep_ptr +% off));
+            let d = f64_from_bits(let pal_load_i64(let disc_ptr +% off));
+            let t = f64_from_bits(let pal_load_i64(let tax_ptr +% off));
             let dp = ep * (1.0 - d);
-            cnt[b] = cnt[b] + 1;
-            sum_qty[b] = sum_qty[b] + q;
-            sum_base[b] = sum_base[b] + ep;
-            sum_disc[b] = sum_disc[b] + dp;
-            sum_chg[b] = sum_chg[b] + dp * (1.0 + t);
+            pal_store_i64(let bo +% 0, let pal_load_i64(let bo +% 0) +% 1);
+            pal_store_i64(let bo +% 8, let pal_load_i64(let bo +% 8) +% q);
+            pal_store_i64(let bo +% 16, let f64_to_bits(let f64_from_bits(let pal_load_i64(let bo +% 16)) + ep));
+            pal_store_i64(let bo +% 24, let f64_to_bits(let f64_from_bits(let pal_load_i64(let bo +% 24)) + dp));
+            pal_store_i64(let bo +% 32, let f64_to_bits(let f64_from_bits(let pal_load_i64(let bo +% 32)) + dp * (1.0 + t)));
         }
-        i = i + 1;
+        i = i +% 1;
     }
 
-    pal_store_i64(let out_ptr + 0, let f64_to_bits(let q6_rev));
+    pal_store_i64(let out_ptr +% 0, let f64_to_bits(let q6_rev));
     var b = 0;
     while b < 4 {
-        let bo = out_ptr + 8 + b * 40;
-        pal_store_i64(let bo + 0, let cnt[b]);
-        pal_store_i64(let bo + 8, let sum_qty[b]);
-        pal_store_i64(let bo + 16, let f64_to_bits(let sum_base[b]));
-        pal_store_i64(let bo + 24, let f64_to_bits(let sum_disc[b]));
-        pal_store_i64(let bo + 32, let f64_to_bits(let sum_chg[b]));
-        b = b + 1;
+        let src_bo = bk_p +% b *% 40;
+        let dst_bo = out_ptr +% 8 +% b *% 40;
+        pal_store_i64(let dst_bo +% 0, let pal_load_i64(let src_bo +% 0));
+        pal_store_i64(let dst_bo +% 8, let pal_load_i64(let src_bo +% 8));
+        pal_store_i64(let dst_bo +% 16, let pal_load_i64(let src_bo +% 16));
+        pal_store_i64(let dst_bo +% 24, let pal_load_i64(let src_bo +% 24));
+        pal_store_i64(let dst_bo +% 32, let pal_load_i64(let src_bo +% 32));
+        b = b +% 1;
     }
-    cnt.drop();
-    sum_qty.drop();
-    sum_base.drop();
-    sum_disc.drop();
-    sum_chg.drop();
+    pal_free(let bk_p);
     return 0;
 }
 

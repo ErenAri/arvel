@@ -16,6 +16,18 @@ fn uring_fixed_bufs_active(let ring: i64) -> i64 {
     return pal_uring_fixed_bufs_active(let ring);
 }
 
+fn uring_register_file(let ring: i64, let fd: i64) -> i64 {
+    return pal_uring_register_file(let ring, let fd);
+}
+
+fn uring_fixed_files_active(let ring: i64) -> i64 {
+    return pal_uring_fixed_files_active(let ring);
+}
+
+fn uring_unregister_files(let ring: i64) -> i64 {
+    return pal_uring_unregister_files(let ring);
+}
+
 fn uring_leased_count(let ring: i64) -> i64 {
     return pal_uring_leased_count(let ring);
 }

@@ -114,6 +114,7 @@ fn main() -> i64 {
     let fd = pal_uring_open_file(let path, let 18, let 1);
     if preinit != 0 {
         let _reg = pal_uring_register_buffers(let ring);
+        let _regf = pal_uring_register_file(let ring, let fd);
         t0 = pal_time_monotonic_ns();
     }
 

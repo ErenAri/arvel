@@ -32,3 +32,14 @@ pub fn mask_pack_indices(let mask_ptr: i64, let base_idx: i64, let n: i64, let o
 pub fn i64x4_and_lt_mask(let col_ptr: i64, let hi: i64, let mask_ptr: i64, let n: i64) -> i64;
 pub fn f64x4_and_range_mask(let col_ptr: i64, let lo_bits: i64, let hi_bits: i64, let mask_ptr: i64, let n: i64) -> i64;
 pub fn f64x4_masked_dot(let a_ptr: i64, let b_ptr: i64, let mask_ptr: i64, let n: i64) -> i64;
+pub fn i64x4_eq_bitmask(let ptr: i64, let val: i64) -> i64;
+pub fn i64x4_ge_bitmask(let ptr: i64, let lo: i64) -> i64;
+pub fn i64x4_lt_bitmask(let ptr: i64, let hi: i64) -> i64;
+pub fn f64x4_ge_bitmask(let ptr: i64, let lo_bits: i64) -> i64;
+pub fn f64x4_le_bitmask(let ptr: i64, let hi_bits: i64) -> i64;
+pub fn f64x4_lt_bitmask(let ptr: i64, let hi_bits: i64) -> i64;
+pub fn i32x8_eq_bitmask(let ptr: i64, let val: i64) -> i64;
+pub fn i32x8_ge_bitmask(let ptr: i64, let lo: i64) -> i64;
+pub fn f64x4_masked_fma_acc(let a_ptr: i64, let b_ptr: i64, let bitmask: i64, let acc_ptr: i64) -> i64;
+pub fn ctz64(let x: i64) -> i64;
+pub fn prefetch_read(let base_ptr: i64, let idx: i64, let elem_bytes: i64, let len: i64) -> i64;

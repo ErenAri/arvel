@@ -164,6 +164,7 @@ def main():
     ap.add_argument("--with-b2", action="store_true")
     ap.add_argument("--with-c2", action="store_true")
     ap.add_argument("--with-c3", action="store_true")
+    ap.add_argument("--with-c3-mt", action="store_true")
     ap.add_argument("--with-sqlite", action="store_true")
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--only", type=str, default="")
@@ -204,6 +205,8 @@ def main():
         workloads.append("wal-c2")
     if args.with_c3:
         workloads.append("async-pages")
+    if args.with_c3_mt:
+        workloads.append("c3-mt")
     if args.only:
         workloads = [w.strip() for w in args.only.split(",") if w.strip()]
 
@@ -218,6 +221,7 @@ def main():
     run_env["V7_WAL_PREINIT"] = "0"
     run_env["V81_PAGES"] = str(args.c3_pages)
     run_env["V81_ROUNDS"] = str(args.c3_rounds)
+    run_env["V81_SHARDS"] = "1"
     run_env["V7_THREADS"] = str(args.threads)
 
     with tempfile.TemporaryDirectory(prefix="arvel_v7_db_") as tmp:
@@ -229,6 +233,8 @@ def main():
                 src_wl = "wal-kv"
             elif wl == "rag-b2":
                 src_wl = "rag"
+            elif wl == "c3-mt":
+                src_wl = "async-pages"
             else:
                 src_wl = wl
             wl_env = run_env.copy()
@@ -239,9 +245,12 @@ def main():
                 wl_env["V7_WAL_PREINIT"] = "1"
             elif wl == "rag-b2":
                 wl_env["V7_RAG_REPS"] = str(args.b2_reps)
+            elif wl == "c3-mt":
+                wl_env["V81_SHARDS"] = "4"
             else:
                 wl_env["V7_WAL_PREINIT"] = "0"
                 wl_env["V7_RAG_REPS"] = "1"
+                wl_env["V81_SHARDS"] = "1"
             results = {}
             ref_chk = None
             for lang in langs:
@@ -283,7 +292,7 @@ def main():
                     tp = f"{args.rag_q / sec:.1f} QPS"
                 elif wl == "rag-b2":
                     tp = f"{(args.rag_q * args.b2_reps) / sec:.1f} QPS ({r['ms'] / args.b2_reps:.2f} ms/batch)"
-                elif wl == "async-pages":
+                elif wl in ("async-pages", "c3-mt"):
                     total_ios = args.c3_rounds * 16 * 2
                     tp = f"{total_ios / sec:.0f} IOPS ({(total_ios * 4096 / (1024 * 1024)) / sec:.0f} MB/s)"
                 elif wl == "wal-c2":

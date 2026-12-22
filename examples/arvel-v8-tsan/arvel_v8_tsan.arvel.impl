@@ -16,6 +16,21 @@ priv fn nested_outer(let arg: i64) -> i64 {
     return sum;
 }
 
+priv fn sharded_uring_cancel_worker(let tok: i64) -> i64 {
+    let r = pal_uring_new(let 64, let 16, let 4096);
+    let _rb = pal_uring_register_buffers(let r);
+    var i = 0;
+    while i < 16 {
+        let _n = pal_uring_submit_nop(let r);
+        i = i + 1;
+    }
+    let _sb = pal_uring_submit_batch(let r);
+    let _drn = pal_uring_cancel_and_drain(let r, let tok);
+    let leased = pal_uring_leased_count(let r);
+    let _dr = pal_uring_drop(let r);
+    return leased;
+}
+
 fn main() -> i64 {
     // 1. Warm up persistent worker pool + measure warm 4-task dispatch latency
     var w = 0;
@@ -56,12 +71,14 @@ fn main() -> i64 {
         return -1;
     }
 
-    // 3. Kernel registered fixed buffers + linked SQE WRITE_FIXED -> FSYNC + CancelToken drain
+    // 3. Kernel registered fixed buffers + fixed files + linked SQE WRITE_FIXED -> FSYNC
     let ring = pal_uring_new(let 32, let 4, let 4096);
     let _reg = pal_uring_register_buffers(let ring);
     let fixed_active = pal_uring_fixed_bufs_active(let ring);
     let path = "v8_tsan_fixed.wal";
     let fd = pal_uring_open_file(let path, let 17, let 1);
+    let _regf = pal_uring_register_file(let ring, let fd);
+    let fixed_files = pal_uring_fixed_files_active(let ring);
     let out_res = pal_alloc(let 8);
 
     let wb = pal_uring_acquire_buf(let ring);
@@ -102,8 +119,23 @@ fn main() -> i64 {
     let _qsd = pal_scope_drop(let qscope);
     let _qdr = pal_uring_drop(let qring);
 
-    if v0 != 123456789 || v1 != 987654321 || leased != 0 || qleased != 0 || acc != 2800 {
+    // 5. V9 4-shard thread-per-core io_uring mid-flight CancelToken abort under TSan
+    let sscope = pal_scope_new();
+    let stok = pal_scope_cancel_token(let sscope);
+    var sh = 0;
+    while sh < 4 {
+        let _sp = pal_scope_spawn_i64(let sscope, let sharded_uring_cancel_worker, let stok);
+        sh = sh + 1;
+    }
+    let _sc = pal_scope_cancel(let sscope);
+    let sleased = pal_scope_join_all(let sscope);
+    let _ssd = pal_scope_drop(let sscope);
+
+    if v0 != 123456789 || v1 != 987654321 || leased != 0 || qleased != 0 || sleased != 0 || acc != 2800 {
         return -2;
+    }
+    if fixed_files == 1 && fixed_active == 1 {
+        return 1001;
     }
     return 1000 + fixed_active;
 }

@@ -175,6 +175,9 @@ declare i64 @pal_munmap(i64, i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_kernel_active(i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_register_buffers(i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_fixed_bufs_active(i64)").unwrap();
+    writeln!(ir, "declare i64 @pal_uring_register_file(i64, i64)").unwrap();
+    writeln!(ir, "declare i64 @pal_uring_fixed_files_active(i64)").unwrap();
+    writeln!(ir, "declare i64 @pal_uring_unregister_files(i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_leased_count(i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_acquire_buf(i64)").unwrap();
     writeln!(ir, "declare i64 @pal_uring_buf_ptr(i64, i64)").unwrap();
@@ -1370,6 +1373,7 @@ entry:
 declare <8 x float> @llvm.fma.v8f32(<8 x float>, <8 x float>, <8 x float>)
 declare <4 x double> @llvm.fma.v4f64(<4 x double>, <4 x double>, <4 x double>)
 declare i64 @llvm.cttz.i64(i64, i1)
+declare void @llvm.prefetch.p0(ptr, i32, i32, i32)
 
 define internal i64 @simd_f32x8_load(i64 %src, i64 %off, i64 %dst_v) alwaysinline {
 entry:
@@ -2019,6 +2023,143 @@ tail_next:
   br label %tail
 done:
   ret i64 %tc
+}
+; ---- V9-APEX-DOMINANCE Pillar 1: First-Class SIMD Bitmask Extraction, Masked FMA & Prefetch ----
+define internal i64 @simd_i64x4_eq_bitmask(i64 %ptr, i64 %val) alwaysinline {
+entry:
+  %p = inttoptr i64 %ptr to ptr
+  %v = load <4 x i64>, ptr %p, align 8, !invariant.load !0, !tbaa !17
+  %v0 = insertelement <4 x i64> zeroinitializer, i64 %val, i32 0
+  %vv = shufflevector <4 x i64> %v0, <4 x i64> zeroinitializer, <4 x i32> zeroinitializer
+  %c = icmp eq <4 x i64> %v, %vv
+  %m = bitcast <4 x i1> %c to i4
+  %r = zext i4 %m to i64
+  ret i64 %r
+}
+define internal i64 @simd_soa_i64x4_eq_bitmask(i64 %ptr, i64 %val) alwaysinline {
+entry:
+  %p = inttoptr i64 %ptr to ptr
+  %v = load <4 x i64>, ptr %p, align 32, !invariant.load !0, !tbaa !17
+  %v0 = insertelement <4 x i64> zeroinitializer, i64 %val, i32 0
+  %vv = shufflevector <4 x i64> %v0, <4 x i64> zeroinitializer, <4 x i32> zeroinitializer
+  %c = icmp eq <4 x i64> %v, %vv
+  %m = bitcast <4 x i1> %c to i4
+  %r = zext i4 %m to i64
+  ret i64 %r
+}
+define internal i64 @simd_i64x4_ge_bitmask(i64 %ptr, i64 %lo) alwaysinline {
+entry:
+  %p = inttoptr i64 %ptr to ptr
+  %v = load <4 x i64>, ptr %p, align 8, !invariant.load !0, !tbaa !17
+  %v0 = insertelement <4 x i64> zeroinitializer, i64 %lo, i32 0
+  %vv = shufflevector <4 x i64> %v0, <4 x i64> zeroinitializer, <4 x i32> zeroinitializer
+  %c = icmp sge <4 x i64> %v, %vv
+  %m = bitcast <4 x i1> %c to i4
+  %r = zext i4 %m to i64
+  ret i64 %r
+}
+define internal i64 @simd_i64x4_lt_bitmask(i64 %ptr, i64 %hi) alwaysinline {
+entry:
+  %p = inttoptr i64 %ptr to ptr
+  %v = load <4 x i64>, ptr %p, align 8, !invariant.load !0, !tbaa !17
+  %v0 = insertelement <4 x i64> zeroinitializer, i64 %hi, i32 0
+  %vv = shufflevector <4 x i64> %v0, <4 x i64> zeroinitializer, <4 x i32> zeroinitializer
+  %c = icmp slt <4 x i64> %v, %vv
+  %m = bitcast <4 x i1> %c to i4
+  %r = zext i4 %m to i64
+  ret i64 %r
+}
+define internal i64 @simd_f64x4_ge_bitmask(i64 %ptr, i64 %lo_bits) alwaysinline {
+entry:
+  %p = inttoptr i64 %ptr to ptr
+  %v = load <4 x double>, ptr %p, align 8, !invariant.load !0, !tbaa !17
+  %lo = bitcast i64 %lo_bits to double
+  %v0 = insertelement <4 x double> zeroinitializer, double %lo, i32 0
+  %vv = shufflevector <4 x double> %v0, <4 x double> zeroinitializer, <4 x i32> zeroinitializer
+  %c = fcmp oge <4 x double> %v, %vv
+  %m = bitcast <4 x i1> %c to i4
+  %r = zext i4 %m to i64
+  ret i64 %r
+}
+define internal i64 @simd_f64x4_le_bitmask(i64 %ptr, i64 %hi_bits) alwaysinline {
+entry:
+  %p = inttoptr i64 %ptr to ptr
+  %v = load <4 x double>, ptr %p, align 8, !invariant.load !0, !tbaa !17
+  %hi = bitcast i64 %hi_bits to double
+  %v0 = insertelement <4 x double> zeroinitializer, double %hi, i32 0
+  %vv = shufflevector <4 x double> %v0, <4 x double> zeroinitializer, <4 x i32> zeroinitializer
+  %c = fcmp ole <4 x double> %v, %vv
+  %m = bitcast <4 x i1> %c to i4
+  %r = zext i4 %m to i64
+  ret i64 %r
+}
+define internal i64 @simd_f64x4_lt_bitmask(i64 %ptr, i64 %hi_bits) alwaysinline {
+entry:
+  %p = inttoptr i64 %ptr to ptr
+  %v = load <4 x double>, ptr %p, align 8, !invariant.load !0, !tbaa !17
+  %hi = bitcast i64 %hi_bits to double
+  %v0 = insertelement <4 x double> zeroinitializer, double %hi, i32 0
+  %vv = shufflevector <4 x double> %v0, <4 x double> zeroinitializer, <4 x i32> zeroinitializer
+  %c = fcmp olt <4 x double> %v, %vv
+  %m = bitcast <4 x i1> %c to i4
+  %r = zext i4 %m to i64
+  ret i64 %r
+}
+define internal i64 @simd_i32x8_eq_bitmask(i64 %ptr, i64 %val) alwaysinline {
+entry:
+  %p = inttoptr i64 %ptr to ptr
+  %v = load <8 x i32>, ptr %p, align 4, !invariant.load !0, !tbaa !17
+  %v32 = trunc i64 %val to i32
+  %v0 = insertelement <8 x i32> zeroinitializer, i32 %v32, i32 0
+  %vv = shufflevector <8 x i32> %v0, <8 x i32> zeroinitializer, <8 x i32> zeroinitializer
+  %c = icmp eq <8 x i32> %v, %vv
+  %m = bitcast <8 x i1> %c to i8
+  %r = zext i8 %m to i64
+  ret i64 %r
+}
+define internal i64 @simd_i32x8_ge_bitmask(i64 %ptr, i64 %lo) alwaysinline {
+entry:
+  %p = inttoptr i64 %ptr to ptr
+  %v = load <8 x i32>, ptr %p, align 4, !invariant.load !0, !tbaa !17
+  %v32 = trunc i64 %lo to i32
+  %v0 = insertelement <8 x i32> zeroinitializer, i32 %v32, i32 0
+  %vv = shufflevector <8 x i32> %v0, <8 x i32> zeroinitializer, <8 x i32> zeroinitializer
+  %c = icmp sge <8 x i32> %v, %vv
+  %m = bitcast <8 x i1> %c to i8
+  %r = zext i8 %m to i64
+  ret i64 %r
+}
+define internal i64 @simd_f64x4_masked_fma_acc(i64 %a_ptr, i64 %b_ptr, i64 %bitmask, i64 %acc_ptr) alwaysinline {
+entry:
+  %ap = inttoptr i64 %a_ptr to ptr
+  %bp = inttoptr i64 %b_ptr to ptr
+  %cp = inttoptr i64 %acc_ptr to ptr
+  %m4 = trunc i64 %bitmask to i4
+  %mask = bitcast i4 %m4 to <4 x i1>
+  %va = load <4 x double>, ptr %ap, align 8, !invariant.load !0, !tbaa !17
+  %vb = load <4 x double>, ptr %bp, align 8, !invariant.load !0, !tbaa !17
+  %vc = load <4 x double>, ptr %cp, align 8, !tbaa !17
+  %prod = fmul <4 x double> %va, %vb
+  %sum = fadd <4 x double> %vc, %prod
+  %res = select <4 x i1> %mask, <4 x double> %sum, <4 x double> %vc
+  store <4 x double> %res, ptr %cp, align 8, !tbaa !17
+  ret i64 0
+}
+define internal i64 @simd_ctz64(i64 %x) alwaysinline {
+entry:
+  %r = call i64 @llvm.cttz.i64(i64 %x, i1 false)
+  ret i64 %r
+}
+define internal i64 @simd_prefetch_read(i64 %ptr) alwaysinline {
+entry:
+  %ok = icmp ne i64 %ptr, 0
+  br i1 %ok, label %do_pf, label %done
+do_pf:
+  %p = inttoptr i64 %ptr to ptr
+  call void @llvm.prefetch.p0(ptr %p, i32 0, i32 3, i32 1)
+  br label %done
+done:
+  ret i64 0
 }
 define internal i64 @simd_i64x4_and_lt_mask(i64 %col_ptr, i64 %hi, i64 %mask_ptr, i64 %n) alwaysinline {
 entry:
