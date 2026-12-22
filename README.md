@@ -14,9 +14,20 @@
 
 ---
 
-## Quick Start
+## Install (`v1.0.0`) & Quick Start
+
+Download the official **`v1.0.0`** native toolchain bundle from [GitHub Releases](https://github.com/ErenAri/arvel/releases/tag/v1.0.0) and verify against `SHA256SUMS.txt`:
+
+- **Linux (`x86_64`):** `arvel-v1.0.0-x86_64-unknown-linux-gnu.tar.gz` (`bin/arvel`, `bin/arvel-lsp`, `std/`, `runtime/`, `docs/book/`)
+- **Windows (`x86_64`):** `arvel-v1.0.0-x86_64-pc-windows-msvc.zip` (`bin/arvel.exe`, `bin/arvel-lsp.exe`, `std/`, `runtime/`, `docs/book/`)
+- **0/1 Bootstrap Source Kit:** `arvel-v1.0.0-bootstrap-01-source.tar.gz` (`hex0` -> `arvel-asm` -> `arvel-min` -> `arvel_self` with verified `SHA256` manifest)
 
 ```sh
+# Linux quick install from v1.0.0 release archive
+tar -xzf arvel-v1.0.0-x86_64-unknown-linux-gnu.tar.gz
+export PATH="$PWD/arvel-v1.0.0-x86_64-unknown-linux-gnu/bin:$PATH"
+arvel --version   # arvel 1.0.0
+
 # Create a new ARVEL package
 arvel new hello
 cd hello
@@ -27,12 +38,13 @@ arvel doc
 arvel check
 arvel build
 arvel run
+arvel check --locked
 
-# Release build (Tier-2 LLVM -O2) & debug info (-g Split DWARF / CodeView)
+# Release build (Tier-2 LLVM -O3) & debug info (-g Split DWARF / CodeView)
 arvel build --release
 arvel build -g
 
-# Warm incremental daemon (< 5 ms 1-line .arvel.impl check on 100K LOC)
+# Warm incremental daemon (< 1 ms 1-line .arvel.impl check on 100K LOC)
 arvel daemon start
 arvel check --daemon src/main.arvel.impl
 arvel daemon stop

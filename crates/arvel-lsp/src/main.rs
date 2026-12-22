@@ -621,6 +621,12 @@ fn read_lsp_msg(reader: &mut impl BufRead) -> io::Result<Option<String>> {
 }
 
 fn main() {
+    if let Some(arg) = std::env::args().nth(1)
+        && (arg == "--version" || arg == "-V")
+    {
+        println!("arvel-lsp {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     // Windows' default 1 MiB main-thread stack is too small for the recursive-descent
     // parser + sema on large files; run the server loop on a 16 MiB thread.
     let handle = std::thread::Builder::new()
@@ -649,8 +655,9 @@ fn run_server() {
         match method {
             "initialize" => {
                 if let Some(req_id) = id {
+                    let ver = env!("CARGO_PKG_VERSION");
                     let resp = format!(
-                        "{{\"jsonrpc\":\"2.0\",\"id\":{req_id},\"result\":{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"completionProvider\":{{\"triggerCharacters\":[\".\",\":\"]}},\"documentFormattingProvider\":true,\"documentSymbolProvider\":true}},\"serverInfo\":{{\"name\":\"arvel-lsp\",\"version\":\"0.1.0\"}}}}}}"
+                        "{{\"jsonrpc\":\"2.0\",\"id\":{req_id},\"result\":{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"completionProvider\":{{\"triggerCharacters\":[\".\",\":\"]}},\"documentFormattingProvider\":true,\"documentSymbolProvider\":true}},\"serverInfo\":{{\"name\":\"arvel-lsp\",\"version\":\"{ver}\"}}}}}}"
                     );
                     let _ = write_lsp_msg(&mut writer, &resp);
                 }

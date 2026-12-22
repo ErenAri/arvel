@@ -2,7 +2,7 @@
   "name": "arvel-lang",
   "displayName": "ARVEL Language Support",
   "description": "Syntax highlighting, formatting, and LSP 3.17 IDE support for ARVEL (.arvel.api / .arvel.impl)",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "publisher": "arvel-lang",
   "license": "MIT",
   "engines": {

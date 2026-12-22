@@ -118,7 +118,9 @@ fn infer_package_name(root: &Path, file: &Path) -> String {
 }
 
 fn print_usage() {
+    eprintln!("arvel {}", env!("CARGO_PKG_VERSION"));
     eprintln!("Usage:");
+    eprintln!("  arvel --version");
     eprintln!("  arvel new    <name> [--lib]");
     eprintln!("  arvel init   [--lib]");
     eprintln!("  arvel fmt    [dir-or-file] [--check]");
@@ -160,6 +162,10 @@ fn run_cli() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() || args[0] == "--help" || args[0] == "-h" {
         print_usage();
+        return ExitCode::SUCCESS;
+    }
+    if args[0] == "--version" || args[0] == "-V" || args[0] == "version" {
+        println!("arvel {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
 
