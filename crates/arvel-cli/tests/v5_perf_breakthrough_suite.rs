@@ -822,6 +822,7 @@ fn export_library_ir_for_cross_language_optimization() {
     let dir = uniq_dir("export_ir");
     let build = Command::new(arvel_bin())
         .current_dir(repo_root())
+        .env("ARVEL_BUILD_DIR", dir.join("obj"))
         .arg("build")
         .arg(repo_root().join("bench/oss-suite/engine-kernels/arvel"))
         .args(["--release", "--lib", "--no-alloc", "--emit-llvm-dir"])
@@ -842,6 +843,7 @@ fn checked_kernel_explains_fusion_and_rejects_unclassified_blocking_calls() {
     let compile = |path: &Path| {
         Command::new(arvel_bin())
             .current_dir(repo_root())
+            .env("ARVEL_BUILD_DIR", dir.join("obj"))
             .arg("build").arg(path)
             .args(["--release", "--lib", "--no-alloc", "--no-block", "--explain-scans", "--out"])
             .arg(dir.join("counts.so"))
@@ -864,6 +866,7 @@ fn no_alloc_checks_private_helpers_and_unknown_calls() {
     let build = |path: &Path| {
         Command::new(arvel_bin())
             .current_dir(repo_root())
+            .env("ARVEL_BUILD_DIR", dir.join("obj"))
             .arg("build").arg(path)
             .args(["--release", "--lib", "--no-alloc", "--out"])
             .arg(dir.join("kernels.so"))
