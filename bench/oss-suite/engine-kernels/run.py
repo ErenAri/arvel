@@ -266,8 +266,8 @@ if __name__ == '__main__':
     parser.add_argument('csv', type=Path)
     parser.add_argument('--rounds',type=int,default=21)
     parser.add_argument('--seed',type=int,default=111)
-    parser.add_argument('--loop-control', action='store_true',
-                        help='include the same Arvel source built with --no-loop-scans as Control.so')
+    parser.add_argument('--loop-control', '--with-control', action='store_true',
+                        help='include Control.so alongside the peers, e.g. a --no-loop-scans build')
     parser.add_argument('--long-key', action='store_true',
                         help='exercise first-mismatch verification on a longer DuckDB search')
     parser.add_argument('--compare-previous', action='store_true',

@@ -1,4 +1,29 @@
 ; Borrowed foreign storage. Lengths in the public API are element counts.
+; Adjacent, equal-length borrows can share one overflow and range check.
+; For a nonempty range, bytes < (0 - addr) rejects both null and wrap.
+declare i64 @llvm.umin.i64(i64, i64)
+define internal i64 @arvel.slice.pair(i64 %x, i64 %y, i64 %n, i64 %width) alwaysinline {
+entry:
+  %size = call {i64, i1} @llvm.smul.with.overflow.i64(i64 %n, i64 %width)
+  %overflow = extractvalue {i64, i1} %size, 1
+  %bytes = extractvalue {i64, i1} %size, 0
+  %left = sub i64 0, %x
+  %right = sub i64 0, %y
+  %limit = call i64 @llvm.umin.i64(i64 %left, i64 %right)
+  %outside = icmp uge i64 %bytes, %limit
+  %nonempty = icmp ne i64 %n, 0
+  %bad = and i1 %outside, %nonempty
+  %negative = icmp slt i64 %n, 0
+  %invalid = or i1 %negative, %overflow
+  %trap_needed = or i1 %invalid, %bad
+  br i1 %trap_needed, label %trap, label %ok, !prof !8
+trap:
+  call void @arvel_trap_unreachable()
+  unreachable
+ok:
+  ret i64 %y
+}
+
 define internal i64 @arvel.slice.borrow(i64 %addr, i64 %n, i64 %width) alwaysinline {
 entry:
   %size = call {i64, i1} @llvm.smul.with.overflow.i64(i64 %n, i64 %width)

@@ -27,6 +27,19 @@ fn engine_bits_loop(let src: i64, let n: i64) -> i64 {
 }
 
 fn engine_prefix(let x: i64, let y: i64, let n: i64) -> i64 {
+    // The native caller guarantees readable storage. Only issue a full
+    // load when both spans have at least one vector left.
+    if n >= 32 {
+        let diff = simd_u8x32_match(let x, let y) ^ 4294967295;
+        if diff != 0 {
+            return rt_ctz64(let diff);
+        }
+        return 32 +% prefix_rest(let x +% 32, let y +% 32, let n -% 32);
+    }
+    return prefix_rest(let x, let y, let n);
+}
+
+priv fn prefix_rest(let x: i64, let y: i64, let n: i64) -> i64 {
     let a = rt_borrow_bytes(let x, let n);
     let b = rt_borrow_bytes(let y, let n);
     var i: i64 = 0;
@@ -161,13 +174,7 @@ priv fn find_prepared(let x: i64, let n: i64, let key: i64, let k: i64, let firs
 }
 
 fn engine_dot(let x: i64, let y: i64, let n: i64) -> i64 {
-    // Constant trip counts let LLVM remove the loop for short, complete rows.
-    if n == 64 {
-        return simd_f32_dot32_blocks(let x, let y, let 2);
-    }
-    if n == 32 {
-        return simd_f32_dot32_blocks(let x, let y, let 1);
-    }
+    // Keep four independent FMA chains and one shared horizontal reduction.
     let total = simd_f32_dot32_blocks(let x, let y, let n >> 5);
     if (n & 31) == 0 {
         return total;

@@ -25,7 +25,11 @@ body:
   %s2 = fadd float %s1, %m2
   %s3 = fadd float %s2, %m3
   %next = add i64 %i, 4
-  br label %loop
+  ; The ordered add chain gains no parallelism from LLVM's fourfold
+  ; unroll, which also introduces another remainder loop on short spans.
+  br label %loop, !llvm.loop !6
 exit:
   ret float %sum
 }
+!6 = distinct !{!6, !7}
+!7 = !{!"llvm.loop.unroll.disable"}

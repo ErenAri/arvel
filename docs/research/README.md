@@ -1,5 +1,8 @@
 # Arvel systems research index
 
+[Working closer to the hardware](native-loops.md) connects measured instruction
+costs, disassembly and replay of actual engine calls to the scheduling trials.
+
 The [four-engine follow-up](../../bench/oss-suite/engine-kernels/followup/README.md)
 tests the first read-only buffer views and a compiler check for heap operations.
 The original measurements below predate those changes. The notes summarize selected

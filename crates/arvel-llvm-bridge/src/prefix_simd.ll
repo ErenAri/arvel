@@ -4,12 +4,12 @@ define internal i64 @arvel.prefix(i64 %x, i64 %y, i64 %n) alwaysinline {
 entry:
   %short = icmp ult i64 %n, 32
   %last = sub i64 %n, 32
-  br i1 %short, label %tail, label %first
+  br i1 %short, label %tail, label %first, !prof !5
 first:
   %mask = call i64 @simd_u8x32_match(i64 %x, i64 %y)
   %different_bits = xor i64 %mask, 4294967295
   %same_first = icmp eq i64 %different_bits, 0
-  br i1 %same_first, label %advance, label %early
+  br i1 %same_first, label %advance, label %early, !prof !5
 early:
   %index = call i64 @llvm.cttz.i64(i64 %different_bits, i1 false)
   ret i64 %index
@@ -48,3 +48,4 @@ different:
 end:
   ret i64 %n
 }
+!5 = !{!"branch_weights", i32 1, i32 8}

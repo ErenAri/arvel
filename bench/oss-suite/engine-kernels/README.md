@@ -1,5 +1,8 @@
 # Internal kernel comparisons
 
+See the [native scheduling results](metal-results/README.md) for the
+first-vector Zstandard path, ordered FP32 tail and direct-link experiments.
+
 The [ordinary-loop trials](loop-results/README.md) compare the new compiler
 pass with a same-source control, optimized peers and stock engines.
 

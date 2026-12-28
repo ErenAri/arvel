@@ -46,8 +46,16 @@ def build(work):
         run(*cc, *defines, '-c', src, '-o', out / obj.name)
         direct.append(out / obj.name)
 
+    # An extracted checked slice can still branch to Arvel's trap handler.
+    # Keep the real handler and discard unrelated runtime sections at link time.
+    runtime = out / 'runtime.o'
+    run(*cc, '-ffunction-sections', '-fdata-sections', '-c', ROOT / 'runtime/arvel_rt.c',
+        '-o', runtime)
+
     def link(name, parts):
         target = out / (name + '.so')
+        if name in ('Arvel', 'ArvelInline'):
+            parts = [*parts, runtime]
         run(*cc, '-shared', '-pthread', '-Wl,-z,defs,--gc-sections',
             '-Wl,--version-script=' + str(out / 'exports.map'),
             *common, *parts, '-lm', '-o', target)
@@ -80,8 +88,14 @@ def build(work):
         link(name, direct + [out / (name + '.o')])
         # Link before optimizing ZSTD_count. Every use must inline, otherwise
         # the missing external definition fails the final -z defs link.
-        patch(leaf, 'define ', 'define available_externally ')
-        patch(leaf, ') local_unnamed_addr #', ') local_unnamed_addr alwaysinline #')
+        # A trap declaration may also be local_unnamed_addr. Edit only
+        # the extracted definition, whether or not it has an attribute group.
+        signature, = (line for line in leaf.read_text().splitlines()
+                      if line.startswith('define ') and '@engine_prefix(' in line)
+        if ') local_unnamed_addr' not in signature:
+            raise ValueError(f'unexpected kernel signature in {leaf}')
+        inline = signature.replace('define ', 'define available_externally ', 1)
+        patch(leaf, signature, inline.replace(') local_unnamed_addr', ') local_unnamed_addr alwaysinline', 1))
         fused = []
         for obj in hot:
             merged = out / (name + '-' + obj.stem + '.bc')

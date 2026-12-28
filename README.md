@@ -6,6 +6,11 @@
 
 ## Open-source integration
 
+The [Zstandard and llama.cpp scheduling trials](bench/oss-suite/engine-kernels/metal-results/README.md)
+compare the new kernels against the previous Arvel build and optimized C,
+C++, Rust and Zig. The [hardware notes](docs/research/native-loops.md)
+show how to inspect the generated code and replay real engine calls.
+
 Try the [borrowed byte scan example](examples/byte-scans/README.md) for
 checked reads, automatic fusion of adjacent counts and compiler diagnostics.
 The [automatic loop benchmark](bench/oss-suite/engine-kernels/loop-results/README.md)

@@ -3027,6 +3027,7 @@ fn emit_fn(
             }
         }
         let mut pending_count = None;
+        let mut pending_borrow = None;
         for (pos, inst) in b.insts.iter().enumerate() {
             let v = inst.id;
             let ty = inst.ty.llvm_name();
@@ -3306,7 +3307,21 @@ fn emit_fn(
                 }
                 CanonOp::Call { callee, args } if matches!(slice_intrinsic(callee), Some((SliceOp::Borrow, _))) => {
                     let width = slice_intrinsic(callee).unwrap().1.size_bytes();
-                    writeln!(body_buf, "  %v{v} = call i64 @arvel.slice.borrow(i64 %v{}, i64 %v{}, i64 {width})", args[0], args[1]).unwrap();
+                    if let Some(first) = pending_borrow.take() {
+                        writeln!(body_buf, "  ; arvel-scan {}: shared range check for adjacent borrows", f.name).unwrap();
+                        writeln!(body_buf, "  %v{v} = call i64 @arvel.slice.pair(i64 %v{first}, i64 %v{}, i64 %v{}, i64 {width})", args[0], args[1]).unwrap();
+                    } else if plan.reduction.is_some()
+                        && let Some(next) = b.insts[pos + 1..].iter().find(|i|
+                            !matches!(i.op, CanonOp::DbgDeclare { .. }) || dbg_sp_loc.is_some())
+                        && let CanonOp::Call { callee: other, args: rhs } = &next.op
+                        && other == callee && rhs[1] == args[1]
+                    {
+                        // Nothing can observe the first handle before the second check.
+                        writeln!(body_buf, "  %v{v} = add i64 %v{}, 0", args[0]).unwrap();
+                        pending_borrow = Some(v);
+                    } else {
+                        writeln!(body_buf, "  %v{v} = call i64 @arvel.slice.borrow(i64 %v{}, i64 %v{}, i64 {width})", args[0], args[1]).unwrap();
+                    }
                 }
                 CanonOp::Call { callee, args } if matches!(slice_intrinsic(callee), Some((SliceOp::Len, _))) => {
                     let n = slice_lengths[&args[0]];

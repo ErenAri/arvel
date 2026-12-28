@@ -7,12 +7,12 @@ import sys
 from report import NAMES
 
 
-def summarize(folder, label):
-    codec = label == 'zstd'
+def summarize(folder, label, start=701):
+    codec = label in ('zstd', 'compress')
     names = (*NAMES, 'Bridge', 'ArvelInline', 'CInline', 'CppInline') if codec else (*NAMES, 'Alternate')
     runs = []
     hashes = set()
-    for seed in (701, 702, 703):
+    for seed in range(start, start + 3):
         path = folder / f'{label}-{seed}.csv'
         samples, positions = {}, set()
         with path.open(newline='') as f:
@@ -51,5 +51,11 @@ def summarize(folder, label):
 
 
 if __name__ == '__main__':
-    for workload in ('zstd','model','large'):
-        summarize(Path(sys.argv[1]), workload)
+    if sys.argv[2:] == ['--scheduling']:
+        for workload in ('compress', 'model', 'large'):
+            summarize(Path(sys.argv[1]), workload, 941)
+    elif len(sys.argv) == 2:
+        for workload in ('zstd','model','large'):
+            summarize(Path(sys.argv[1]), workload)
+    else:
+        raise SystemExit('usage: focus_report.py FOLDER [--scheduling]')

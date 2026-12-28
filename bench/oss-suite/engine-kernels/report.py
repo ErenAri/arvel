@@ -118,8 +118,8 @@ def redis_controls(paths):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('runs', nargs='+',type=Path)
-    parser.add_argument('--loop-control', action='store_true',
-                        help='validate trials including the --no-loop-scans control')
+    parser.add_argument('--loop-control', '--with-control', action='store_true',
+                        help='validate trials including the additional Control.so build')
     parser.add_argument('--internal', action='store_true',
                         help='use process CPU time, or Redis server command time')
     parser.add_argument('--require-sweep', action='store_true',

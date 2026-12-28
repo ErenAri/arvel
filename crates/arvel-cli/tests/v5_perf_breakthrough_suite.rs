@@ -726,12 +726,50 @@ fn main() -> i64 {
         assert_eq!(ir.lines().filter(|line| line.contains("arvel-scan integers ")
             && line.contains("proven in bounds")).count(), if wide { 2 } else { 0 });
         for remark in ["vectorized first mismatch", "vectorized byte popcount",
-                       "vectorized f32 products", "unit-stride read proven in bounds"] {
+                       "vectorized f32 products", "unit-stride read proven in bounds",
+                       "shared range check for adjacent borrows", "llvm.loop.unroll.disable"] {
             assert_eq!(ir.contains(remark), wide, "{cpu} {remark}");
         }
         if !wide || (std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("popcnt")) {
             let (ok, _, out) = run_exe(&exe);
             assert!(ok && out.contains("0x0000000000000011"), "{cpu}: {out}");
+        }
+    }
+}
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn paired_scan_validates_both_ranges_before_the_first_read() {
+    if !std::is_x86_feature_detected!("avx2") {
+        return;
+    }
+    let dir = uniq_dir("paired_ranges");
+    for (x, y, n) in [(0, 0, 0), (0, 1, 1), (1, 0, 1), (-8, 1, 8),
+                      (1, -8, 8), (1, 1, -1)] {
+        let src = format!(r#"impl module t::paired;
+priv fn mismatch(let x: i64, let y: i64, let n: i64) -> i64 {{
+    let a = rt_borrow_bytes(let x, let n);
+    let b = rt_borrow_bytes(let y, let n);
+    var i: i64 = 0;
+    while i < n {{
+        if rt_bytes_get(let a, let i) != rt_bytes_get(let b, let i) {{
+            return i;
+        }}
+        i = i + 1;
+    }}
+    return i;
+}}
+fn main() -> i64 {{
+    return mismatch(let {x}, let {y}, let {n});
+}}
+"#);
+        write_arvel_pkg(&dir, "api module t::paired;\npub fn main() -> i64;\n", &src);
+        let (exe, ir) = build_and_get_ir(&dir, &dir.join("obj"), "paired", true, Some("x86-64-v3"));
+        assert!(ir.contains("call i64 @arvel.slice.pair("));
+        let result = Command::new(exe).output().unwrap();
+        assert_eq!(result.status.success(), n == 0, "{x}, {y}, {n}");
+        if n != 0 {
+            assert!(String::from_utf8_lossy(&result.stderr).contains("ARVEL_TRAP"));
         }
     }
 }
