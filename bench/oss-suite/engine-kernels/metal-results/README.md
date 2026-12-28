@@ -71,6 +71,27 @@ The prefix difference of 1.31 ns across 69,939 calls amounts to about
 0.092 ms if it transfers unchanged. This is small beside 24 ms of
 compression. Engine timings remain the primary performance test.
 
+## Hardware counters
+
+The Linux guest exposed per-thread hardware counters. Three more launches
+recorded one event at a time for 21 paired rounds after warmup. The table
+shows the median of the three run medians per call, including the replay
+loop, indirect dispatch and comparison. These are guest observations on a
+single host. Events from different replays cannot be interpreted as a
+simultaneous sample.
+
+| Kernel | Build | Cycles | Instructions | Branches | Branch misses |
+|---|---|---:|---:|---:|---:|
+| Prefix | Control | 31.196 | 41.938 | 9.503 | 0.18490 |
+| Prefix | Arvel | 27.597 | 26.796 | 6.646 | 0.18586 |
+| Dot | Control | 68.855 | 164.001 | 23.000 | 0.00022 |
+| Dot | Arvel | 66.213 | 144.001 | 17.000 | 0.00020 |
+
+Both kernels retired fewer instructions. Prefix branch misses per call
+were almost unchanged. The wall-time and cycle trials occurred separately
+and disagreed on the small dot change. These data do not prove a repeatable
+wall-time gain.
+
 ## Integration checks
 
 An independent Zstandard experiment linked the same replacement directly
@@ -109,6 +130,8 @@ git -C ../../.. archive 97046bd | tar -x -C "$work/control-src"
    bench/oss-suite/engine-kernels/arvel --lib --release --no-block --no-alloc \
    --target-cpu=x86-64-v3 --out "$work/Control.so")
 clang -Wall -Werror -O3 -shared -fPIC replay.c -o "$work/replay.so"
+clang -O2 -Wall -Werror guard_pages.c "$work/Arvel.so" -o "$work/guard-pages"
+"$work/guard-pages"
 for seed in 911 912 913; do
     taskset -c 2 python -B replay.py "$work" "$work/model.gguf" "$work/replay-$seed.csv" --seed "$seed"
 done
@@ -127,6 +150,18 @@ for model in model large; do
         taskset -c 2 python -B decode.py "$work" "$work/$model.gguf" "$work/$model-$seed.csv" \
             --seed "$seed" --alternate "$work/Control.so"
     done
+done
+```
+
+The guard-page check places the end of each valid input against an
+inaccessible page. It covers 525,825 prefix cases and 1,025 dot lengths.
+On Linux hosts with user-mode performance events enabled, run the optional
+counter experiment. It rejects multiplexed samples.
+
+```bash
+clang -O3 -fPIC -Wall -Werror -shared counters.c -o "$work/counters.so"
+for seed in 951 952 953; do
+    taskset -c 2 python -B counters.py "$work" "$work/model.gguf" "$work/counters-$seed.csv" --seed "$seed"
 done
 ```
 

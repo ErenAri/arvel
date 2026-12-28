@@ -55,7 +55,11 @@ estimate under the [LLVM MCA model](https://llvm.org/docs/CommandGuide/llvm-mca.
 It excludes the real mix of branches, misses and caller work. Use the
 paired replay and full application timings to decide what to ship.
 
-## Next measurement
+## Measured counters and next experiment
+
+The [replay counter logs](../../bench/oss-suite/engine-kernels/metal-results/README.md#hardware-counters)
+show fewer retired instructions and cycles per call for both kernels
+in the Linux guest. First-mismatch branch misses hardly changed.
 
 Use a physical Linux host with hardware counters available. Record cycles,
 retired instructions, branch misses and cache misses for the same input
