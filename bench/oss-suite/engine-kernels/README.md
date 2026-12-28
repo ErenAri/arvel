@@ -1,5 +1,8 @@
 # Internal kernel comparisons
 
+The [scheduling experiment](scheduling/README.md) combines `--with-control`
+and `--double-fast` to compare two Arvel builds in each randomized round.
+
 Use the [DoubleFast build](dfast/README.md) with `--double-fast` to replace
 the whole level-3 no-dictionary block search in Zstandard. The default
 measurement below still uses the smaller prefix-counting hook.

@@ -294,8 +294,8 @@ if __name__ == '__main__':
     parser.add_argument('--compare-previous', action='store_true',
                         help='diagnostic mode comparing stock, before.so and Arvel.so only')
     args = parser.parse_args()
-    if args.double_fast and (args.loop_control or args.compare_previous):
-        parser.error('--double-fast requires the standard five replacement libraries')
+    if args.double_fast and args.compare_previous:
+        parser.error('use --with-control and Control.so in both directories with --double-fast')
     if args.loop_control:
         if args.compare_previous:
             parser.error('select one control group')

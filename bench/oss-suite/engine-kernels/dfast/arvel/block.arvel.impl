@@ -66,16 +66,15 @@ fn arvel_double_fast(let ctx: i64) -> i64 {
         var step: i64 = 1;
         var threshold = ip +% 256;
         var next = ip +% 1;
-        var word = rt_load_u64_le(let base +% ip);
-        var long_slot = slot(let large, let word, let multi, let ls);
         var curr = ip;
         var length: i64 = 0;
         var code: i64 = 0;
         while next <= limit {
             curr = ip;
             let ptr = base +% ip;
-            let ahead = rt_load_u64_le(let base +% next);
-            let next_slot = slot(let large, let ahead, let multi, let ls);
+            // Hash only the current word on a miss. Look ahead on the match paths.
+            let word = rt_load_u64_le(let ptr);
+            let long_slot = slot(let large, let word, let multi, let ls);
             let short_slot = slot(let small, let word, let prime, let ss);
             let long_idx = rt_load_u32(let long_slot);
             let short_idx = rt_load_u32(let short_slot);
@@ -92,6 +91,8 @@ fn arvel_double_fast(let ctx: i64) -> i64 {
                 length = 8 +% extend(let ptr +% 8, let base +% long_idx +% 8, let end -% ip -% 8);
             } else {
                 if short_idx >= low && rt_load_u32(let base +% short_idx) == (word & 4294967295) {
+                    let ahead = rt_load_u64_le(let base +% next);
+                    let next_slot = slot(let large, let ahead, let multi, let ls);
                     let future = rt_load_u32(let next_slot);
                     candidate = short_idx;
                     length = 4 +% extend(let ptr +% 4, let base +% short_idx +% 4, let end -% ip -% 4);
@@ -103,9 +104,6 @@ fn arvel_double_fast(let ctx: i64) -> i64 {
                             candidate = future;
                         }
                     }
-                } else {
-                    long_slot = next_slot;
-                    word = ahead;
                 }
             }
             if length != 0 {
@@ -118,6 +116,7 @@ fn arvel_double_fast(let ctx: i64) -> i64 {
                     length = length +% 1;
                 }
                 if step < 4 {
+                    let next_slot = slot(let large, let rt_load_u64_le(let base +% next), let multi, let ls);
                     rt_store_u32(let next_slot, let next);
                 }
                 break;

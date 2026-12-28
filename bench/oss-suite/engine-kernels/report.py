@@ -53,9 +53,11 @@ def report(paths, internal, min_rounds=1, control=False, double_fast=False):
     runs = [read(path, internal, min_rounds, names, double_fast) for path in paths]
     sweep = True
     labels = ['C++' if n == 'Cpp' else n for n in names]
-    extra = ['Beats four peers', 'Beats Control'] if control else []
+    extra = ['Beats four peers'] if control or double_fast else []
+    if control:
+        extra.append('Beats Control')
     if double_fast:
-        extra = ['Beats four peers', 'Beats stock']
+        extra.append('Beats stock')
     print('| Engine | ' + ' | '.join(labels + extra + ['Arvel first']) + ' |')
     print('|---|' + '---:|' * (len(names)+len(extra)+1))
     for name in WORKLOADS:
@@ -63,14 +65,15 @@ def report(paths, internal, min_rounds=1, control=False, double_fast=False):
         wins = sum(row[-1] < min(row[:-1]) for row in rows)
         sweep &= wins == len(rows)
         cells = ' | '.join(f'{median(col):.2f}' for col in zip(*rows))
+        if control or double_fast:
+            peers = sum(row[-1] < min(row[1:5]) for row in rows)
+            cells += f' | {peers}/{len(rows)}'
         if control:
-            peers = sum(row[-1] < min(row[1:-2]) for row in rows)
             improved = sum(row[-1] < row[-2] for row in rows)
-            cells += f' | {peers}/{len(rows)} | {improved}/{len(rows)}'
+            cells += f' | {improved}/{len(rows)}'
         if double_fast:
-            peers = sum(row[-1] < min(row[1:-1]) for row in rows)
             stock = sum(row[-1] < row[0] for row in rows)
-            cells += f' | {peers}/{len(rows)} | {stock}/{len(rows)}'
+            cells += f' | {stock}/{len(rows)}'
         print(f'| {name} | {cells} | {wins}/{len(rows)} |')
     return sweep
 
@@ -137,8 +140,6 @@ if __name__ == '__main__':
     parser.add_argument('--double-fast', action='store_true',
                         help='validate full block coverage on the pinned Redis source corpus')
     args = parser.parse_args()
-    if args.double_fast and args.loop_control:
-        parser.error('select either DoubleFast or loop controls')
     rounds = 21 if args.require_sweep or args.loop_control or args.double_fast else 1
     if args.require_sweep:
         if len({path.read_bytes() for path in args.runs}) < 3 or len(args.redis_controls or []) < 3:

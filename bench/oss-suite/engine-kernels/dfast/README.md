@@ -3,9 +3,10 @@
 This experiment replaces `ZSTD_compressBlock_doubleFast` inside Zstandard
 1.5.7. The [Arvel implementation](arvel/block.arvel.impl) searches both
 hash tables, chooses matches, extends them forward and backward, updates
-repeat offsets and writes literals and sequences. It carries the next
-eight-byte word into the next iteration and computes its long-table
-address before testing the current match. It uses unaligned stores and
+repeat offsets and writes literals and sequences. The
+[latest scheduling experiment](../scheduling/README.md) computes both
+hashes from one current word and defers lookahead to match paths.
+It uses unaligned stores and
 a logical right shift for hash indexing. The release object has one
 external dependency, `memcpy`.
 
@@ -37,9 +38,9 @@ call totals, exact compressed output (1,223,911 bytes) and round trip after
 timing. The stock frame SHA-256 is
 `6be1d3c611a8ead49df88b459312551c1e3d7db1584c4cac91a4ceae61c8bdec`.
 
-## Current implementation
+## Delayed lookup at `159fbef`
 
-The current loop carries the next word and hash slot, then reads the
+This revision carries the next word and hash slot, then reads the
 long-table index alongside the short-table index on the next iteration.
 Only a short match needs an immediate lookahead read. This removes one
 loop-carried index. The resulting library passed the same differential
@@ -58,9 +59,9 @@ run beat both. The median paired difference against stock was 0.94%
 slower. The repeatability check failed on wall and CPU time.
 
 To isolate the loop change, a separate local pilot compared the initial
-and current Arvel libraries on the same level-3 input. After warmup, each
+and delayed Arvel libraries on the same level-3 input. After warmup, each
 group ran A-B-B-A with first implementation chosen randomly. Across 41
-groups per seed (981–983), the median ratio of current to initial total
+groups per seed (981–983), the median ratio of delayed to initial total
 time per group was 0.968, 0.988 and 0.982. Every frame matched the stock
 digest. Only summary values were retained for this pilot. Host load varied
 between batches, so comparing absolute times across the two tables would
@@ -95,6 +96,9 @@ the existing Redis size controls (seeds 931–933). These workloads cannot
 establish a consistent performance lead.
 
 ## Reproduce
+
+Check out `159fbef` for the delayed lookup results below or use the
+[new protocol](../scheduling/README.md) to include that build as a control.
 
 From the repository root, complete the [suite setup](../README.md#reproduce)
 through the build and thread environment exports. Keep the virtual

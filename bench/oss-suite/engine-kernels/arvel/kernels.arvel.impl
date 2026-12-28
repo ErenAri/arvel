@@ -180,6 +180,11 @@ fn engine_dot(let x: i64, let y: i64, let n: i64) -> i64 {
         return total;
     }
     let off = (n & -32) << 2;
+    // GGML supplies complete groups of four. Expose that fact to the
+    // ordered dot pass so this path needs no scalar cleanup loop.
+    if (n & 3) == 0 {
+        return dot_tail(let x +% off, let y +% off, let n & 28, let total);
+    }
     return dot_tail(let x +% off, let y +% off, let n & 31, let total);
 }
 

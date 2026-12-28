@@ -6,6 +6,10 @@
 
 ## Open-source integration
 
+The [register and FP32 scheduling results](bench/oss-suite/engine-kernels/scheduling/README.md)
+compare the latest kernels against the prior Arvel build, stock engines
+and four native peers. They include hardware counters and raw timings.
+
 The [DoubleFast experiment](bench/oss-suite/engine-kernels/dfast/README.md)
 runs the full Zstandard no-dictionary block compressor in Arvel. It checks
 compressed bytes against stock and publishes all four engines' timings.
