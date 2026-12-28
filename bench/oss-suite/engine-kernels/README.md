@@ -1,5 +1,9 @@
 # Internal kernel comparisons
 
+Use the [DoubleFast build](dfast/README.md) with `--double-fast` to replace
+the whole level-3 no-dictionary block search in Zstandard. The default
+measurement below still uses the smaller prefix-counting hook.
+
 See the [native scheduling results](metal-results/README.md) for the
 first-vector Zstandard path, ordered FP32 tail and direct-link experiments.
 

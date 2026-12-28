@@ -146,7 +146,7 @@ def zstd(path):
     return z
 
 
-def run(work, model_path, rounds, log, seed, needle='return '):
+def run(work, model_path, rounds, log, seed, needle='return ', double_fast=None):
     engines = Engines(work)
     engines.check()
     import duckdb
@@ -156,7 +156,7 @@ def run(work, model_path, rounds, log, seed, needle='return '):
     rows = []
     print('median us'.ljust(16), *(f'{name:>11}' for name in NAMES))
 
-    def measure(label, operation, validate, reps=1, command_count=None):
+    def measure(label, operation, validate, reps=1, command_count=None, block_count=None):
         samples = {name: [] for name in NAMES}
         rng = random.Random(seed)
         for r in range(rounds+1):
@@ -167,6 +167,8 @@ def run(work, model_path, rounds, log, seed, needle='return '):
                 engines.choose(name)
                 if command_count:
                     before = command_count(name)
+                if block_count:
+                    old_calls, old_bytes = block_count(name)
                 cpu = time.process_time_ns()
                 start = time.perf_counter_ns()
                 for _ in range(reps):
@@ -180,6 +182,12 @@ def run(work, model_path, rounds, log, seed, needle='return '):
                     raise ValueError(f'{label}: output mismatch in {name}')
                 hits = engines.bridge.kernel_calls()
                 skipped = engines.bridge.kernel_skips()
+                if block_count:
+                    new_calls, new_bytes = block_count(name)
+                    hits = new_calls - old_calls
+                    if name != 'Stock' and (new_bytes - old_bytes != len(raw) * reps
+                                            or hits != ((len(raw) + 131071) // 131072) * reps):
+                        raise ValueError((name, 'incomplete DoubleFast coverage', hits, new_bytes - old_bytes))
                 if command_count:
                     # One full-key BITCOUNT enters redisPopcount once. The
                     # server independently logs the selected function on entry.
@@ -224,14 +232,26 @@ def run(work, model_path, rounds, log, seed, needle='return '):
             raise ValueError('DuckDB reference disagrees with Python')
         measure('DuckDB', search, lambda result: result)
 
-    stock = zstd(work/'stock-zstd.so')
-    hooked = zstd(work/'hook-zstd.so')
+    if double_fast:
+        codecs = {name: zstd(double_fast / (name + '.so')) for name in NAMES}
+        stock = codecs['Stock']
+        for name in NAMES[1:]:
+            codecs[name].df_calls.restype = codecs[name].df_bytes.restype = ct.c_uint64
+    else:
+        stock = zstd(work/'stock-zstd.so')
+        hooked = zstd(work/'hook-zstd.so')
+        codecs = {name: stock if name == 'Stock' else hooked for name in NAMES}
+
+    def coverage(name):
+        if name == 'Stock':
+            return 0, 0
+        return codecs[name].df_calls(), codecs[name].df_bytes()
     cap = stock.ZSTD_compressBound(len(raw))
     packed = ct.create_string_buffer(cap)
     plain = ct.create_string_buffer(len(raw))
 
     def compress(name):
-        z = stock if name == 'Stock' else hooked
+        z = codecs[name]
         return z.ZSTD_compress(packed,cap,raw,len(raw),3)
 
     def verify(n):
@@ -239,7 +259,7 @@ def run(work, model_path, rounds, log, seed, needle='return '):
             raise ValueError('Zstandard round trip')
         return packed.raw[:n]
 
-    measure('Zstandard', compress, verify)
+    measure('Zstandard', compress, verify, block_count=coverage if double_fast else None)
 
     with ExitStack() as stack:
         clients = {name:stack.enter_context(redis_client(work,name)) for name in NAMES}
@@ -266,6 +286,7 @@ if __name__ == '__main__':
     parser.add_argument('csv', type=Path)
     parser.add_argument('--rounds',type=int,default=21)
     parser.add_argument('--seed',type=int,default=111)
+    parser.add_argument('--double-fast', type=Path, help='full block libraries built by dfast/build_blocks.py')
     parser.add_argument('--loop-control', '--with-control', action='store_true',
                         help='include Control.so alongside the peers, e.g. a --no-loop-scans build')
     parser.add_argument('--long-key', action='store_true',
@@ -273,6 +294,8 @@ if __name__ == '__main__':
     parser.add_argument('--compare-previous', action='store_true',
                         help='diagnostic mode comparing stock, before.so and Arvel.so only')
     args = parser.parse_args()
+    if args.double_fast and (args.loop_control or args.compare_previous):
+        parser.error('--double-fast requires the standard five replacement libraries')
     if args.loop_control:
         if args.compare_previous:
             parser.error('select one control group')
@@ -282,4 +305,4 @@ if __name__ == '__main__':
     if args.rounds <= 0 or args.csv.exists():
         parser.error('use positive rounds and a new log path')
     needle = 'Redistribution and use in source and binary forms' if args.long_key else 'return '
-    run(args.work.resolve(), args.model, args.rounds, args.csv, args.seed, needle)
+    run(args.work.resolve(), args.model, args.rounds, args.csv, args.seed, needle, args.double_fast)

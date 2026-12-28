@@ -58,6 +58,7 @@ fn check_kernel_effects(modules: &[(String, CanonModule)], no_block: bool) -> Re
                     | CanonOp::Fence { .. } if no_block => "unclassified arena or synchronization operation",
                     CanonOp::Call { callee, .. } => match callee.as_str() {
                         "rt_popcount64" | "rt_ctz64" | "rt_load_u64_le" | "rt_load_u32"
+                        | "rt_store_u32" | "rt_store_u64_le" | "rt_lshr64" | "pal_memcpy"
                         | "pal_load_u8" | "rt_f32_mul" | "rt_f32_add" | "rt_store_i64"
                         | "simd_popcount512_blocks" | "simd_u8x32_match"
                         | "simd_u8x32_eq_mask" | "simd_f32_dot32_blocks" => continue,

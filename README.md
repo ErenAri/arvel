@@ -6,6 +6,10 @@
 
 ## Open-source integration
 
+The [DoubleFast experiment](bench/oss-suite/engine-kernels/dfast/README.md)
+runs the full Zstandard no-dictionary block compressor in Arvel. It checks
+compressed bytes against stock and publishes all four engines' timings.
+
 The [Zstandard and llama.cpp scheduling trials](bench/oss-suite/engine-kernels/metal-results/README.md)
 compare the new kernels against the previous Arvel build and optimized C,
 C++, Rust and Zig. The [hardware notes](docs/research/native-loops.md)

@@ -9,7 +9,7 @@ NAMES = ('Stock', 'C', 'Cpp', 'Rust', 'Zig', 'Arvel')
 WORKLOADS = ('llama.cpp', 'DuckDB', 'Zstandard', 'Redis')
 
 
-def read(path, internal, min_rounds=1, names=NAMES):
+def read(path, internal, min_rounds=1, names=NAMES, double_fast=False):
     records = defaultdict(dict)
     positions = set()
     with path.open(newline='') as f:
@@ -26,6 +26,8 @@ def read(path, internal, min_rounds=1, names=NAMES):
                 raise ValueError(f'{path}: missing kernel or fallback {row}')
             if batch == 'Redis' and calls != reps:
                 raise ValueError(f'{path}: Redis command count mismatch')
+            if double_fast and batch == 'Zstandard' and calls != (0 if name == 'Stock' else 40 * reps):
+                raise ValueError(f'{path}: expected 40 DoubleFast calls per replacement compression')
             us = int(row['elapsed_ns']) / 1000
             if internal:
                 us = (int(row['redis_command_us']) if batch == 'Redis'
@@ -46,12 +48,14 @@ def read(path, internal, min_rounds=1, names=NAMES):
                    for name in names] for batch in WORKLOADS}
 
 
-def report(paths, internal, min_rounds=1, control=False):
+def report(paths, internal, min_rounds=1, control=False, double_fast=False):
     names = (*NAMES[:-1], 'Control', 'Arvel') if control else NAMES
-    runs = [read(path, internal, min_rounds, names) for path in paths]
+    runs = [read(path, internal, min_rounds, names, double_fast) for path in paths]
     sweep = True
     labels = ['C++' if n == 'Cpp' else n for n in names]
     extra = ['Beats four peers', 'Beats Control'] if control else []
+    if double_fast:
+        extra = ['Beats four peers', 'Beats stock']
     print('| Engine | ' + ' | '.join(labels + extra + ['Arvel first']) + ' |')
     print('|---|' + '---:|' * (len(names)+len(extra)+1))
     for name in WORKLOADS:
@@ -63,6 +67,10 @@ def report(paths, internal, min_rounds=1, control=False):
             peers = sum(row[-1] < min(row[1:-2]) for row in rows)
             improved = sum(row[-1] < row[-2] for row in rows)
             cells += f' | {peers}/{len(rows)} | {improved}/{len(rows)}'
+        if double_fast:
+            peers = sum(row[-1] < min(row[1:-1]) for row in rows)
+            stock = sum(row[-1] < row[0] for row in rows)
+            cells += f' | {peers}/{len(rows)} | {stock}/{len(rows)}'
         print(f'| {name} | {cells} | {wins}/{len(rows)} |')
     return sweep
 
@@ -126,17 +134,22 @@ if __name__ == '__main__':
                         help='require Arvel to win every run median on both clocks')
     parser.add_argument('--redis-controls', nargs='+', type=Path,
                         help='Redis size sweeps from redis_bits.py, required with --require-sweep')
+    parser.add_argument('--double-fast', action='store_true',
+                        help='validate full block coverage on the pinned Redis source corpus')
     args = parser.parse_args()
+    if args.double_fast and args.loop_control:
+        parser.error('select either DoubleFast or loop controls')
+    rounds = 21 if args.require_sweep or args.loop_control or args.double_fast else 1
     if args.require_sweep:
         if len({path.read_bytes() for path in args.runs}) < 3 or len(args.redis_controls or []) < 3:
             parser.error('provide at least three distinct runs and three --redis-controls logs')
-        wall = report(args.runs, False, 21, args.loop_control)
+        wall = report(args.runs, False, rounds, args.loop_control, args.double_fast)
         print('\nProcess CPU or Redis server time\n')
-        internal = report(args.runs, True, 21, args.loop_control)
+        internal = report(args.runs, True, rounds, args.loop_control, args.double_fast)
         controls = redis_controls(args.redis_controls)
         if not (wall and internal and controls):
             raise SystemExit('Arvel did not win every workload and control')
     else:
-        report(args.runs, args.internal, 21 if args.loop_control else 1, args.loop_control)
+        report(args.runs, args.internal, rounds, args.loop_control, args.double_fast)
         if args.redis_controls:
             redis_controls(args.redis_controls)

@@ -385,6 +385,36 @@ fn v5_18_simd_u8x16_eq_mask_finds_exact_bitmask_both_tiers() {
 }
 
 #[test]
+fn double_fast_unaligned_writes_and_logical_shift_both_tiers() {
+    let dir = uniq_dir("dfast");
+    let api = include_str!("../../../bench/oss-suite/engine-kernels/dfast/arvel/block.arvel.api");
+    let body = include_str!("../../../bench/oss-suite/engine-kernels/dfast/arvel/block.arvel.impl");
+    write_arvel_pkg(&dir, &format!("{api}\npub fn main() -> i64;\n"), &format!("{body}\n{}", r#"
+fn main() -> i64 {
+    let addr = pal_alloc(let 18);
+    let p = addr +% 1;
+    rt_store_u64_le(let p, let -1);
+    rt_store_u32(let p +% 1, let 4294967296);
+    pal_memcpy(let p +% 8, let p, let 8);
+    let word = rt_load_u64_le(let p +% 8);
+    let lower = rt_load_u32(let p);
+    let upper = rt_lshr64(let word, let 104);
+    let top = rt_lshr64(let word, let -1);
+    pal_free(let addr);
+    if lower != 255 || upper != 16777215 || top != 1 {
+        return 0;
+    }
+    return 17;
+}
+"#));
+    for release in [false, true] {
+        let (exe, _) = build_and_get_ir(&dir, &dir.join(release.to_string()), "block", release, None);
+        let (ok, _, out) = run_exe(&exe);
+        assert!(ok && out.contains("0x0000000000000011"), "{out}");
+    }
+}
+
+#[test]
 fn engine_kernels_unaligned_loads_and_ordered_dot_both_tiers() {
     let dir = uniq_dir("engine_kernels");
     let api = include_str!("../../../bench/oss-suite/engine-kernels/arvel/kernels.arvel.api");

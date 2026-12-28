@@ -866,6 +866,25 @@ entry:
   %r = call i64 @pal_store_i64(i64 %addr, i64 %val)
   ret i64 %r
 }
+define internal i64 @rt_lshr64(i64 %word, i64 %distance) alwaysinline {
+entry:
+  %shift = and i64 %distance, 63
+  %result = lshr i64 %word, %shift
+  ret i64 %result
+}
+define internal i64 @rt_store_u32(i64 %addr, i64 %val) alwaysinline {
+entry:
+  %p = inttoptr i64 %addr to ptr
+  %word = trunc i64 %val to i32
+  store i32 %word, ptr %p, align 1, !tbaa !17
+  ret i64 0
+}
+define internal i64 @rt_store_u64_le(i64 %addr, i64 %val) alwaysinline {
+entry:
+  %p = inttoptr i64 %addr to ptr
+  store i64 %val, ptr %p, align 1, !tbaa !17
+  ret i64 0
+}
 define internal i64 @rt_load_u32(i64 %addr) alwaysinline {
 entry:
   %p = inttoptr i64 %addr to ptr
