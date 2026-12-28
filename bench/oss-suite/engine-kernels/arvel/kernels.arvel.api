@@ -1,0 +1,21 @@
+api module engines::kernels;
+
+// Internal read-only view. The C caller retains ownership of the storage.
+pub struct BorrowedBytes {
+    data: i64,
+    len: i64,
+}
+
+// All addresses are borrowed for the duration of the call. Buffers must
+// contain at least the indicated byte counts, or n floats for the dot.
+pub fn engine_bits(let src: i64, let n: i64) -> i64;
+pub fn engine_bits_loop(let src: i64, let n: i64) -> i64;
+pub fn engine_prefix(let x: i64, let y: i64, let n: i64) -> i64;
+pub fn engine_find(let x: i64, let n: i64, let key: i64, let k: i64) -> i64;
+// rows holds count pairs of (address, byte length). out holds count i64s.
+// Both buffers remain valid for this call and out must not overlap input.
+pub fn engine_find_batch(let rows: i64, let count: i64, let key: i64, let k: i64, let out: i64) -> i64;
+pub fn engine_find_rows(let rows: i64, let count: i64, let key: i64, let k: i64, let out: i64) -> i64;
+// Non-null duckdb_string_t values on little-endian DuckDB 2.0.1 x86-64.
+pub fn engine_find_duck(let rows: i64, let count: i64, let key: i64, let k: i64, let out: i64) -> i64;
+pub fn engine_dot(let x: i64, let y: i64, let n: i64) -> i64;

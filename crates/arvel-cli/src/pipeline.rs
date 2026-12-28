@@ -17,6 +17,12 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 pub struct BuildOptions {
+    pub pgo: Option<arvel_llvm_bridge::Pgo>,
+    pub no_block: bool,
+    pub explain_scans: bool,
+    pub no_loop_scans: bool,
+    pub emit_llvm_dir: Option<PathBuf>,
+    pub no_alloc: bool,
     pub tier: CodegenTier,
     pub release: bool,
     pub debug_info: bool,
@@ -30,6 +36,42 @@ pub struct BuildOptions {
 
 pub struct BuildSummary {
     pub exe_path: PathBuf,
+}
+
+// Check every lowered body, including private helpers and specializations.
+// Only explicit, audited leaves are trusted. A namespace prefix is not proof.
+fn check_kernel_effects(modules: &[(String, CanonModule)], no_block: bool) -> Result<(), String> {
+    let flag = if no_block { "--no-block" } else { "--no-alloc" };
+    let definitions: FxHashSet<_> = modules.iter()
+        .flat_map(|(_, m)| &m.functions)
+        .map(|f| f.name.as_str())
+        .collect();
+    for (pkg, module) in modules {
+        for f in &module.functions {
+            for inst in f.blocks.iter().flat_map(|b| &b.insts) {
+                let reason = match &inst.op {
+                    CanonOp::ArenaNew { .. } | CanonOp::ArenaInsert { .. } => "arena allocation or growth",
+                    CanonOp::ArenaDrop { .. } | CanonOp::ArenaPin { .. }
+                    | CanonOp::ArenaRemove { .. } | CanonOp::ArenaGetChecked { .. }
+                    | CanonOp::ArenaGetPinned { .. } | CanonOp::ArenaContains { .. }
+                    | CanonOp::AtomicLoad { .. } | CanonOp::AtomicStore { .. }
+                    | CanonOp::Fence { .. } if no_block => "unclassified arena or synchronization operation",
+                    CanonOp::Call { callee, .. } => match callee.as_str() {
+                        "rt_popcount64" | "rt_ctz64" | "rt_load_u64_le" | "rt_load_u32"
+                        | "pal_load_u8" | "rt_f32_mul" | "rt_f32_add" | "rt_store_i64"
+                        | "simd_popcount512_blocks" | "simd_u8x32_match"
+                        | "simd_u8x32_eq_mask" | "simd_f32_dot32_blocks" => continue,
+                        name if arvel_abi::canon_ir::slice_intrinsic(name).is_some() => continue,
+                        name if definitions.contains(name) => continue,
+                        name => name,
+                    },
+                    _ => continue,
+                };
+                return Err(format!("{flag}: {pkg}::{} cannot certify {reason}", f.name));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn find_runtime_c() -> Option<PathBuf> {
@@ -350,6 +392,8 @@ pub fn run_build_pipeline(
         CodegenConfig::dev()
     };
     cg_cfg.target_cpu = opts.target_cpu.clone();
+    cg_cfg.pgo = opts.pgo.clone();
+    cg_cfg.no_loop_scans = opts.no_loop_scans;
     cg_cfg.pic = opts.lib_kind.is_some();
 
     for fname in type_env.sret_fns.keys() {
@@ -448,10 +492,32 @@ pub fn run_build_pipeline(
             }
         }
     }
+    if opts.no_alloc || opts.no_block {
+        check_kernel_effects(&cmods, opts.no_block)?;
+    }
+    if let Some(dir) = &opts.emit_llvm_dir {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("cannot create LLVM output directory {}: {e}", dir.display()))?;
+    }
     let cg_results: Result<Vec<(String, PathBuf)>, String> = cmods
         .par_iter()
         .map(|(pkg, cmod)| {
             let res = compile_canon_module_to_obj(cmod, &build_dir, &cg_cfg)?;
+            if opts.explain_scans || opts.emit_llvm_dir.is_some() {
+                let ir = std::fs::read_to_string(&res.ll_path)
+                    .map_err(|e| format!("cannot read LLVM IR for {pkg}: {e}"))?;
+                if opts.explain_scans {
+                    for remark in ir.lines().filter_map(|line| line.strip_prefix("  ; arvel-scan ")) {
+                        eprintln!("scan: {pkg}::{remark}");
+                    }
+                }
+                if let Some(dir) = &opts.emit_llvm_dir {
+                    let file = res.ll_path.file_name().ok_or("missing LLVM module filename")?;
+                    let dest = dir.join(file);
+                    std::fs::write(&dest, ir)
+                        .map_err(|e| format!("cannot export LLVM IR to {}: {e}", dest.display()))?;
+                }
+            }
             Ok((pkg.clone(), res.obj_path))
         })
         .collect();
@@ -489,7 +555,9 @@ pub fn run_build_pipeline(
     let link_rep = linker.link(&LinkRequest {
         objects: all_objs.clone(),
         output_exe: exe_path.clone(),
-        profile: if opts.release {
+        profile: if matches!(opts.pgo, Some(arvel_llvm_bridge::Pgo::Generate)) {
+            LinkProfile::Instrumented
+        } else if opts.release {
             LinkProfile::Release
         } else {
             LinkProfile::Dev

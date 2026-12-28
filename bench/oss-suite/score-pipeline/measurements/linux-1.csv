@@ -1,0 +1,1471 @@
+batch,round,position,language,elapsed_ns,reps
+random 64x512,1,0,Rust,1218465,512
+random 64x512,1,1,Cpp,1152461,512
+random 64x512,1,2,C,1130960,512
+random 64x512,1,3,Arvel,877047,512
+random 64x512,1,4,Zig,2117813,512
+random 64x512,2,0,Zig,2146115,512
+random 64x512,2,1,Cpp,1159462,512
+random 64x512,2,2,Rust,1170962,512
+random 64x512,2,3,C,1161562,512
+random 64x512,2,4,Arvel,847645,512
+random 64x512,3,0,Zig,2120014,512
+random 64x512,3,1,C,1144261,512
+random 64x512,3,2,Arvel,861446,512
+random 64x512,3,3,Rust,1211165,512
+random 64x512,3,4,Cpp,1272768,512
+random 64x512,4,0,C,1183964,512
+random 64x512,4,1,Arvel,940851,512
+random 64x512,4,2,Zig,2208518,512
+random 64x512,4,3,Rust,1190363,512
+random 64x512,4,4,Cpp,1153062,512
+random 64x512,5,0,Arvel,914049,512
+random 64x512,5,1,Zig,2429230,512
+random 64x512,5,2,Rust,1421476,512
+random 64x512,5,3,Cpp,1329171,512
+random 64x512,5,4,C,1385874,512
+random 64x512,6,0,C,1760995,512
+random 64x512,6,1,Zig,2271822,512
+random 64x512,6,2,Cpp,1274468,512
+random 64x512,6,3,Arvel,907249,512
+random 64x512,6,4,Rust,1233266,512
+random 64x512,7,0,Cpp,1180964,512
+random 64x512,7,1,Zig,2259621,512
+random 64x512,7,2,Arvel,909949,512
+random 64x512,7,3,Rust,1212564,512
+random 64x512,7,4,C,1165062,512
+random 64x512,8,0,Rust,1349472,512
+random 64x512,8,1,Zig,2247420,512
+random 64x512,8,2,Cpp,1212065,512
+random 64x512,8,3,C,1185264,512
+random 64x512,8,4,Arvel,942150,512
+random 64x512,9,0,Zig,2157016,512
+random 64x512,9,1,Arvel,946550,512
+random 64x512,9,2,Rust,1475879,512
+random 64x512,9,3,C,1253167,512
+random 64x512,9,4,Cpp,1163462,512
+random 64x512,10,0,Cpp,1200064,512
+random 64x512,10,1,Arvel,944350,512
+random 64x512,10,2,Zig,2370027,512
+random 64x512,10,3,C,1202764,512
+random 64x512,10,4,Rust,1245366,512
+random 64x512,11,0,Arvel,917249,512
+random 64x512,11,1,Zig,2291223,512
+random 64x512,11,2,Rust,1240066,512
+random 64x512,11,3,Cpp,1169562,512
+random 64x512,11,4,C,1191264,512
+random 64x512,12,0,Rust,1284169,512
+random 64x512,12,1,Zig,2470732,512
+random 64x512,12,2,Cpp,1197564,512
+random 64x512,12,3,C,1184663,512
+random 64x512,12,4,Arvel,898448,512
+random 64x512,13,0,Zig,2260321,512
+random 64x512,13,1,Cpp,1294170,512
+random 64x512,13,2,Arvel,1021654,512
+random 64x512,13,3,C,1171662,512
+random 64x512,13,4,Rust,1261268,512
+random 64x512,14,0,Cpp,1202964,512
+random 64x512,14,1,Arvel,907048,512
+random 64x512,14,2,C,1169063,512
+random 64x512,14,3,Rust,1668989,512
+random 64x512,14,4,Zig,2204518,512
+random 64x512,15,0,Cpp,1303970,512
+random 64x512,15,1,Zig,2538935,512
+random 64x512,15,2,Rust,1367173,512
+random 64x512,15,3,Arvel,890347,512
+random 64x512,15,4,C,1287369,512
+random 64x512,16,0,Rust,1335571,512
+random 64x512,16,1,Cpp,1446977,512
+random 64x512,16,2,Zig,2914956,512
+random 64x512,16,3,C,1327171,512
+random 64x512,16,4,Arvel,966752,512
+random 64x512,17,0,Cpp,1277469,512
+random 64x512,17,1,C,1240466,512
+random 64x512,17,2,Zig,2304123,512
+random 64x512,17,3,Rust,1235066,512
+random 64x512,17,4,Arvel,899749,512
+random 64x512,18,0,Zig,2259921,512
+random 64x512,18,1,C,1154761,512
+random 64x512,18,2,Arvel,1045256,512
+random 64x512,18,3,Rust,1206265,512
+random 64x512,18,4,Cpp,1214565,512
+random 64x512,19,0,C,1349173,512
+random 64x512,19,1,Arvel,863546,512
+random 64x512,19,2,Zig,2133814,512
+random 64x512,19,3,Cpp,1140361,512
+random 64x512,19,4,Rust,1209365,512
+random 64x512,20,0,Rust,1250367,512
+random 64x512,20,1,Cpp,1174063,512
+random 64x512,20,2,C,1138161,512
+random 64x512,20,3,Zig,2163215,512
+random 64x512,20,4,Arvel,937350,512
+random 64x512,21,0,C,1215565,512
+random 64x512,21,1,Arvel,978752,512
+random 64x512,21,2,Rust,1235466,512
+random 64x512,21,3,Cpp,1169163,512
+random 64x512,21,4,Zig,2230319,512
+random 64x4096,1,0,Rust,1314270,64
+random 64x4096,1,1,Cpp,1294270,64
+random 64x4096,1,2,C,1282069,64
+random 64x4096,1,3,Arvel,1214865,64
+random 64x4096,1,4,Zig,2014307,64
+random 64x4096,2,0,Zig,1975506,64
+random 64x4096,2,1,Cpp,1300670,64
+random 64x4096,2,2,Rust,1317070,64
+random 64x4096,2,3,C,1313570,64
+random 64x4096,2,4,Arvel,1210865,64
+random 64x4096,3,0,Zig,1968405,64
+random 64x4096,3,1,C,1333071,64
+random 64x4096,3,2,Arvel,1265067,64
+random 64x4096,3,3,Rust,1340272,64
+random 64x4096,3,4,Cpp,1361473,64
+random 64x4096,4,0,C,1331271,64
+random 64x4096,4,1,Arvel,1296169,64
+random 64x4096,4,2,Zig,2076711,64
+random 64x4096,4,3,Rust,1328271,64
+random 64x4096,4,4,Cpp,1476879,64
+random 64x4096,5,0,Arvel,1261668,64
+random 64x4096,5,1,Zig,2138414,64
+random 64x4096,5,2,Rust,1452377,64
+random 64x4096,5,3,Cpp,1667389,64
+random 64x4096,5,4,C,1872600,64
+random 64x4096,6,0,C,1646388,64
+random 64x4096,6,1,Zig,2419030,64
+random 64x4096,6,2,Cpp,3291477,64
+random 64x4096,6,3,Arvel,1672090,64
+random 64x4096,6,4,Rust,4993767,64
+random 64x4096,7,0,Cpp,1509781,64
+random 64x4096,7,1,Zig,2445731,64
+random 64x4096,7,2,Arvel,1339672,64
+random 64x4096,7,3,Rust,1402576,64
+random 64x4096,7,4,C,1411476,64
+random 64x4096,8,0,Rust,2051409,64
+random 64x4096,8,1,Zig,4825758,64
+random 64x4096,8,2,Cpp,2537136,64
+random 64x4096,8,3,C,1828798,64
+random 64x4096,8,4,Arvel,1822297,64
+random 64x4096,9,0,Zig,2302123,64
+random 64x4096,9,1,Arvel,1553383,64
+random 64x4096,9,2,Rust,1579084,64
+random 64x4096,9,3,C,1823298,64
+random 64x4096,9,4,Cpp,1427977,64
+random 64x4096,10,0,Cpp,1506680,64
+random 64x4096,10,1,Arvel,1323771,64
+random 64x4096,10,2,Zig,3563391,64
+random 64x4096,10,3,C,1336471,64
+random 64x4096,10,4,Rust,1351972,64
+random 64x4096,11,0,Arvel,1273968,64
+random 64x4096,11,1,Zig,2162915,64
+random 64x4096,11,2,Rust,1403675,64
+random 64x4096,11,3,Cpp,1354573,64
+random 64x4096,11,4,C,2682943,64
+random 64x4096,12,0,Rust,1679389,64
+random 64x4096,12,1,Zig,2496133,64
+random 64x4096,12,2,Cpp,1548382,64
+random 64x4096,12,3,C,1318170,64
+random 64x4096,12,4,Arvel,1175062,64
+random 64x4096,13,0,Zig,1983506,64
+random 64x4096,13,1,Cpp,1287868,64
+random 64x4096,13,2,Arvel,1220665,64
+random 64x4096,13,3,C,1301269,64
+random 64x4096,13,4,Rust,1407275,64
+random 64x4096,14,0,Cpp,3174170,64
+random 64x4096,14,1,Arvel,1614786,64
+random 64x4096,14,2,C,1617586,64
+random 64x4096,14,3,Rust,3163869,64
+random 64x4096,14,4,Zig,2284622,64
+random 64x4096,15,0,Cpp,1402275,64
+random 64x4096,15,1,Zig,2320024,64
+random 64x4096,15,2,Rust,1499080,64
+random 64x4096,15,3,Arvel,1325371,64
+random 64x4096,15,4,C,1659989,64
+random 64x4096,16,0,Rust,1557884,64
+random 64x4096,16,1,Cpp,1562984,64
+random 64x4096,16,2,Zig,3013762,64
+random 64x4096,16,3,C,1527882,64
+random 64x4096,16,4,Arvel,1486180,64
+random 64x4096,17,0,Cpp,2037809,64
+random 64x4096,17,1,C,1569284,64
+random 64x4096,17,2,Zig,2289522,64
+random 64x4096,17,3,Rust,1639788,64
+random 64x4096,17,4,Arvel,1579285,64
+random 64x4096,18,0,Zig,6393142,64
+random 64x4096,18,1,C,1507281,64
+random 64x4096,18,2,Arvel,1270868,64
+random 64x4096,18,3,Rust,1293369,64
+random 64x4096,18,4,Cpp,1483980,64
+random 64x4096,19,0,C,1540883,64
+random 64x4096,19,1,Arvel,1418776,64
+random 64x4096,19,2,Zig,2173717,64
+random 64x4096,19,3,Cpp,1469779,64
+random 64x4096,19,4,Rust,1594386,64
+random 64x4096,20,0,Rust,2563637,64
+random 64x4096,20,1,Cpp,2022309,64
+random 64x4096,20,2,C,1886201,64
+random 64x4096,20,3,Zig,3117167,64
+random 64x4096,20,4,Arvel,1322771,64
+random 64x4096,21,0,C,1417176,64
+random 64x4096,21,1,Arvel,1256567,64
+random 64x4096,21,2,Rust,1342872,64
+random 64x4096,21,3,Cpp,1505581,64
+random 64x4096,21,4,Zig,2800649,64
+random 64x32000,1,0,Rust,7235587,8
+random 64x32000,1,1,Cpp,5902416,8
+random 64x32000,1,2,C,6080225,8
+random 64x32000,1,3,Arvel,10562065,8
+random 64x32000,1,4,Zig,16612689,8
+random 64x32000,2,0,Zig,6577151,8
+random 64x32000,2,1,Cpp,5502294,8
+random 64x32000,2,2,Rust,8792770,8
+random 64x32000,2,3,C,7150283,8
+random 64x32000,2,4,Arvel,9540910,8
+random 64x32000,3,0,Zig,15729742,8
+random 64x32000,3,1,C,6213532,8
+random 64x32000,3,2,Arvel,11477114,8
+random 64x32000,3,3,Rust,7558505,8
+random 64x32000,3,4,Cpp,15709640,8
+random 64x32000,4,0,C,6121228,8
+random 64x32000,4,1,Arvel,6748661,8
+random 64x32000,4,2,Zig,11252602,8
+random 64x32000,4,3,Rust,5818211,8
+random 64x32000,4,4,Cpp,5939618,8
+random 64x32000,5,0,Arvel,4134722,8
+random 64x32000,5,1,Zig,4542943,8
+random 64x32000,5,2,Rust,3163269,8
+random 64x32000,5,3,Cpp,3058863,8
+random 64x32000,5,4,C,5170777,8
+random 64x32000,6,0,C,4113420,8
+random 64x32000,6,1,Zig,5439191,8
+random 64x32000,6,2,Cpp,4387034,8
+random 64x32000,6,3,Arvel,4838759,8
+random 64x32000,6,4,Rust,7004275,8
+random 64x32000,7,0,Cpp,5715906,8
+random 64x32000,7,1,Zig,10085139,8
+random 64x32000,7,2,Arvel,5980120,8
+random 64x32000,7,3,Rust,5958918,8
+random 64x32000,7,4,C,6353140,8
+random 64x32000,8,0,Rust,6370840,8
+random 64x32000,8,1,Zig,7489201,8
+random 64x32000,8,2,Cpp,6864368,8
+random 64x32000,8,3,C,5831312,8
+random 64x32000,8,4,Arvel,6633255,8
+random 64x32000,9,0,Zig,7584406,8
+random 64x32000,9,1,Arvel,5394589,8
+random 64x32000,9,2,Rust,6203732,8
+random 64x32000,9,3,C,6039323,8
+random 64x32000,9,4,Cpp,5213279,8
+random 64x32000,10,0,Cpp,5848813,8
+random 64x32000,10,1,Arvel,6056524,8
+random 64x32000,10,2,Zig,5515796,8
+random 64x32000,10,3,C,4874461,8
+random 64x32000,10,4,Rust,6790363,8
+random 64x32000,11,0,Arvel,5742708,8
+random 64x32000,11,1,Zig,5906216,8
+random 64x32000,11,2,Rust,6378441,8
+random 64x32000,11,3,Cpp,6812465,8
+random 64x32000,11,4,C,5083872,8
+random 64x32000,12,0,Rust,5441091,8
+random 64x32000,12,1,Zig,7915923,8
+random 64x32000,12,2,Cpp,5317585,8
+random 64x32000,12,3,C,5118874,8
+random 64x32000,12,4,Arvel,5651702,8
+random 64x32000,13,0,Zig,6373141,8
+random 64x32000,13,1,Cpp,5601300,8
+random 64x32000,13,2,Arvel,6216533,8
+random 64x32000,13,3,C,4769255,8
+random 64x32000,13,4,Rust,5211479,8
+random 64x32000,14,0,Cpp,5499395,8
+random 64x32000,14,1,Arvel,5328185,8
+random 64x32000,14,2,C,7469299,8
+random 64x32000,14,3,Rust,5141875,8
+random 64x32000,14,4,Zig,5023769,8
+random 64x32000,15,0,Cpp,4102520,8
+random 64x32000,15,1,Zig,4322432,8
+random 64x32000,15,2,Rust,3231273,8
+random 64x32000,15,3,Arvel,4217826,8
+random 64x32000,15,4,C,3633194,8
+random 64x32000,16,0,Rust,5353487,8
+random 64x32000,16,1,Cpp,5050870,8
+random 64x32000,16,2,Zig,4319831,8
+random 64x32000,16,3,C,4060218,8
+random 64x32000,16,4,Arvel,5160176,8
+random 64x32000,17,0,Cpp,3703698,8
+random 64x32000,17,1,C,4897462,8
+random 64x32000,17,2,Zig,6163930,8
+random 64x32000,17,3,Rust,4734453,8
+random 64x32000,17,4,Arvel,3189270,8
+random 64x32000,18,0,Zig,5874914,8
+random 64x32000,18,1,C,6939371,8
+random 64x32000,18,2,Arvel,7274990,8
+random 64x32000,18,3,Rust,5916816,8
+random 64x32000,18,4,Cpp,8016429,8
+random 64x32000,19,0,C,6020322,8
+random 64x32000,19,1,Arvel,6468246,8
+random 64x32000,19,2,Zig,9847627,8
+random 64x32000,19,3,Cpp,5565998,8
+random 64x32000,19,4,Rust,14546178,8
+random 64x32000,20,0,Rust,5738407,8
+random 64x32000,20,1,Cpp,13460120,8
+random 64x32000,20,2,C,5197678,8
+random 64x32000,20,3,Zig,6616554,8
+random 64x32000,20,4,Arvel,6673657,8
+random 64x32000,21,0,C,4907363,8
+random 64x32000,21,1,Arvel,4123321,8
+random 64x32000,21,2,Rust,5767708,8
+random 64x32000,21,3,Cpp,5662003,8
+random 64x32000,21,4,Zig,6207932,8
+scores only,1,0,Rust,1333072,256
+scores only,1,1,Cpp,1361273,256
+scores only,1,2,C,1352372,256
+scores only,1,3,Arvel,1143361,256
+scores only,1,4,Zig,2386728,256
+scores only,2,0,Zig,2372327,256
+scores only,2,1,Cpp,1655988,256
+scores only,2,2,Rust,1278768,256
+scores only,2,3,C,1216165,256
+scores only,2,4,Arvel,1258367,256
+scores only,3,0,Zig,2420429,256
+scores only,3,1,C,1401675,256
+scores only,3,2,Arvel,1257968,256
+scores only,3,3,Rust,1382874,256
+scores only,3,4,Cpp,1369973,256
+scores only,4,0,C,1381474,256
+scores only,4,1,Arvel,1138061,256
+scores only,4,2,Zig,2418329,256
+scores only,4,3,Rust,1362973,256
+scores only,4,4,Cpp,1296570,256
+scores only,5,0,Arvel,1081857,256
+scores only,5,1,Zig,2292422,256
+scores only,5,2,Rust,1402575,256
+scores only,5,3,Cpp,1338372,256
+scores only,5,4,C,1258368,256
+scores only,6,0,C,1252767,256
+scores only,6,1,Zig,2201718,256
+scores only,6,2,Cpp,1494480,256
+scores only,6,3,Arvel,1411676,256
+scores only,6,4,Rust,1536382,256
+scores only,7,0,Cpp,1921003,256
+scores only,7,1,Zig,3992013,256
+scores only,7,2,Arvel,1329371,256
+scores only,7,3,Rust,1707692,256
+scores only,7,4,C,1570284,256
+scores only,8,0,Rust,1559983,256
+scores only,8,1,Zig,2667742,256
+scores only,8,2,Cpp,2256821,256
+scores only,8,3,C,2010108,256
+scores only,8,4,Arvel,1427076,256
+scores only,9,0,Zig,3144368,256
+scores only,9,1,Arvel,1179764,256
+scores only,9,2,Rust,1552883,256
+scores only,9,3,C,1463578,256
+scores only,9,4,Cpp,1501781,256
+scores only,10,0,Cpp,1562384,256
+scores only,10,1,Arvel,1231066,256
+scores only,10,2,Zig,2322824,256
+scores only,10,3,C,2068910,256
+scores only,10,4,Rust,1776195,256
+scores only,11,0,Arvel,1293269,256
+scores only,11,1,Zig,3345079,256
+scores only,11,2,Rust,1578884,256
+scores only,11,3,Cpp,1369174,256
+scores only,11,4,C,1353772,256
+scores only,12,0,Rust,1469278,256
+scores only,12,1,Zig,2439330,256
+scores only,12,2,Cpp,1344072,256
+scores only,12,3,C,1367173,256
+scores only,12,4,Arvel,1422776,256
+scores only,13,0,Zig,2745847,256
+scores only,13,1,Cpp,1488479,256
+scores only,13,2,Arvel,1163362,256
+scores only,13,3,C,1916803,256
+scores only,13,4,Rust,1557183,256
+scores only,14,0,Cpp,1319170,256
+scores only,14,1,Arvel,1215565,256
+scores only,14,2,C,1396675,256
+scores only,14,3,Rust,1575284,256
+scores only,14,4,Zig,2368827,256
+scores only,15,0,Cpp,1324571,256
+scores only,15,1,Zig,2528835,256
+scores only,15,2,Rust,1517381,256
+scores only,15,3,Arvel,1355673,256
+scores only,15,4,C,1384474,256
+scores only,16,0,Rust,1752594,256
+scores only,16,1,Cpp,1504580,256
+scores only,16,2,Zig,2420830,256
+scores only,16,3,C,1458278,256
+scores only,16,4,Arvel,1298769,256
+scores only,17,0,Cpp,1401175,256
+scores only,17,1,C,2338925,256
+scores only,17,2,Zig,3656296,256
+scores only,17,3,Rust,1562384,256
+scores only,17,4,Arvel,1190264,256
+scores only,18,0,Zig,2315824,256
+scores only,18,1,C,1378474,256
+scores only,18,2,Arvel,1150061,256
+scores only,18,3,Rust,1346272,256
+scores only,18,4,Cpp,1292269,256
+scores only,19,0,C,1326271,256
+scores only,19,1,Arvel,1129561,256
+scores only,19,2,Zig,2251420,256
+scores only,19,3,Cpp,1296669,256
+scores only,19,4,Rust,1317071,256
+scores only,20,0,Rust,1239467,256
+scores only,20,1,Cpp,1191263,256
+scores only,20,2,C,1172163,256
+scores only,20,3,Zig,2216819,256
+scores only,20,4,Arvel,1132261,256
+scores only,21,0,C,1353272,256
+scores only,21,1,Arvel,1035856,256
+scores only,21,2,Rust,1174663,256
+scores only,21,3,Cpp,1247966,256
+scores only,21,4,Zig,2309023,256
+SQLite native UDF,1,0,Rust,2229419,64
+SQLite native UDF,1,1,Cpp,2754648,64
+SQLite native UDF,1,2,C,2541736,64
+SQLite native UDF,1,3,Arvel,2070811,64
+SQLite native UDF,1,4,Zig,2241220,64
+SQLite native UDF,2,0,Zig,2283522,64
+SQLite native UDF,2,1,Cpp,1990607,64
+SQLite native UDF,2,2,Rust,1843799,64
+SQLite native UDF,2,3,C,3264875,64
+SQLite native UDF,2,4,Arvel,2414629,64
+SQLite native UDF,3,0,Zig,4806958,64
+SQLite native UDF,3,1,C,2031709,64
+SQLite native UDF,3,2,Arvel,1903302,64
+SQLite native UDF,3,3,Rust,1865400,64
+SQLite native UDF,3,4,Cpp,1829698,64
+SQLite native UDF,4,0,C,1877600,64
+SQLite native UDF,4,1,Arvel,2329624,64
+SQLite native UDF,4,2,Zig,2167016,64
+SQLite native UDF,4,3,Rust,1792296,64
+SQLite native UDF,4,4,Cpp,2384328,64
+SQLite native UDF,5,0,Arvel,1774695,64
+SQLite native UDF,5,1,Zig,2127314,64
+SQLite native UDF,5,2,Rust,1830098,64
+SQLite native UDF,5,3,Cpp,2082811,64
+SQLite native UDF,5,4,C,2012208,64
+SQLite native UDF,6,0,C,1780495,64
+SQLite native UDF,6,1,Zig,3376481,64
+SQLite native UDF,6,2,Cpp,1888001,64
+SQLite native UDF,6,3,Arvel,1777795,64
+SQLite native UDF,6,4,Rust,1797496,64
+SQLite native UDF,7,0,Cpp,1888701,64
+SQLite native UDF,7,1,Zig,2141715,64
+SQLite native UDF,7,2,Arvel,1863099,64
+SQLite native UDF,7,3,Rust,1817497,64
+SQLite native UDF,7,4,C,3571191,64
+SQLite native UDF,8,0,Rust,1972805,64
+SQLite native UDF,8,1,Zig,2273322,64
+SQLite native UDF,8,2,Cpp,1875100,64
+SQLite native UDF,8,3,C,1878600,64
+SQLite native UDF,8,4,Arvel,1780795,64
+SQLite native UDF,9,0,Zig,2367827,64
+SQLite native UDF,9,1,Arvel,1926003,64
+SQLite native UDF,9,2,Rust,1916003,64
+SQLite native UDF,9,3,C,2441831,64
+SQLite native UDF,9,4,Cpp,2735746,64
+SQLite native UDF,10,0,Cpp,2301323,64
+SQLite native UDF,10,1,Arvel,2012007,64
+SQLite native UDF,10,2,Zig,2334725,64
+SQLite native UDF,10,3,C,2185817,64
+SQLite native UDF,10,4,Rust,1966406,64
+SQLite native UDF,11,0,Arvel,2036009,64
+SQLite native UDF,11,1,Zig,3249074,64
+SQLite native UDF,11,2,Rust,2275521,64
+SQLite native UDF,11,3,Cpp,2210418,64
+SQLite native UDF,11,4,C,3059764,64
+SQLite native UDF,12,0,Rust,2442631,64
+SQLite native UDF,12,1,Zig,2562537,64
+SQLite native UDF,12,2,Cpp,2154615,64
+SQLite native UDF,12,3,C,2112313,64
+SQLite native UDF,12,4,Arvel,2783849,64
+SQLite native UDF,13,0,Zig,3191771,64
+SQLite native UDF,13,1,Cpp,2603040,64
+SQLite native UDF,13,2,Arvel,1886601,64
+SQLite native UDF,13,3,C,2023608,64
+SQLite native UDF,13,4,Rust,1925903,64
+SQLite native UDF,14,0,Cpp,2059710,64
+SQLite native UDF,14,1,Arvel,1885901,64
+SQLite native UDF,14,2,C,2183017,64
+SQLite native UDF,14,3,Rust,2610240,64
+SQLite native UDF,14,4,Zig,3226373,64
+SQLite native UDF,15,0,Cpp,3425183,64
+SQLite native UDF,15,1,Zig,2373727,64
+SQLite native UDF,15,2,Rust,2121913,64
+SQLite native UDF,15,3,Arvel,2157115,64
+SQLite native UDF,15,4,C,2216219,64
+SQLite native UDF,16,0,Rust,2124913,64
+SQLite native UDF,16,1,Cpp,8642862,64
+SQLite native UDF,16,2,Zig,2671043,64
+SQLite native UDF,16,3,C,2162516,64
+SQLite native UDF,16,4,Arvel,2131814,64
+SQLite native UDF,17,0,Cpp,7972526,64
+SQLite native UDF,17,1,C,4598846,64
+SQLite native UDF,17,2,Zig,2466632,64
+SQLite native UDF,17,3,Rust,2127414,64
+SQLite native UDF,17,4,Arvel,2055110,64
+SQLite native UDF,18,0,Zig,8312945,64
+SQLite native UDF,18,1,C,3076265,64
+SQLite native UDF,18,2,Arvel,2026809,64
+SQLite native UDF,18,3,Rust,2214818,64
+SQLite native UDF,18,4,Cpp,2565737,64
+SQLite native UDF,19,0,C,4587345,64
+SQLite native UDF,19,1,Arvel,3951211,64
+SQLite native UDF,19,2,Zig,2507834,64
+SQLite native UDF,19,3,Cpp,2223119,64
+SQLite native UDF,19,4,Rust,2764348,64
+SQLite native UDF,20,0,Rust,3290476,64
+SQLite native UDF,20,1,Cpp,4665549,64
+SQLite native UDF,20,2,C,2923256,64
+SQLite native UDF,20,3,Zig,2815751,64
+SQLite native UDF,20,4,Arvel,2355326,64
+SQLite native UDF,21,0,C,2231719,64
+SQLite native UDF,21,1,Arvel,1994706,64
+SQLite native UDF,21,2,Rust,3892909,64
+SQLite native UDF,21,3,Cpp,2712245,64
+SQLite native UDF,21,4,Zig,3022862,64
+DuckDB native UDF,1,0,Rust,16466581,8
+DuckDB native UDF,1,1,Cpp,16334274,8
+DuckDB native UDF,1,2,C,16483982,8
+DuckDB native UDF,1,3,Arvel,6009922,8
+DuckDB native UDF,1,4,Zig,16638390,8
+DuckDB native UDF,2,0,Zig,29045354,8
+DuckDB native UDF,2,1,Cpp,15459328,8
+DuckDB native UDF,2,2,Rust,16797099,8
+DuckDB native UDF,2,3,C,15853949,8
+DuckDB native UDF,2,4,Arvel,16987009,8
+DuckDB native UDF,3,0,Zig,17129416,8
+DuckDB native UDF,3,1,C,17901158,8
+DuckDB native UDF,3,2,Arvel,6182731,8
+DuckDB native UDF,3,3,Rust,15427725,8
+DuckDB native UDF,3,4,Cpp,16446880,8
+DuckDB native UDF,4,0,C,17654545,8
+DuckDB native UDF,4,1,Arvel,6978774,8
+DuckDB native UDF,4,2,Zig,15858849,8
+DuckDB native UDF,4,3,Rust,5585799,8
+DuckDB native UDF,4,4,Cpp,6152630,8
+DuckDB native UDF,5,0,Arvel,5263581,8
+DuckDB native UDF,5,1,Zig,5755508,8
+DuckDB native UDF,5,2,Rust,6603853,8
+DuckDB native UDF,5,3,Cpp,5178077,8
+DuckDB native UDF,5,4,C,5286083,8
+DuckDB native UDF,6,0,C,6044823,8
+DuckDB native UDF,6,1,Zig,6855866,8
+DuckDB native UDF,6,2,Cpp,6323239,8
+DuckDB native UDF,6,3,Arvel,8515556,8
+DuckDB native UDF,6,4,Rust,5064871,8
+DuckDB native UDF,7,0,Cpp,5867014,8
+DuckDB native UDF,7,1,Zig,11430212,8
+DuckDB native UDF,7,2,Arvel,8861774,8
+DuckDB native UDF,7,3,Rust,9585513,8
+DuckDB native UDF,7,4,C,5448392,8
+DuckDB native UDF,8,0,Rust,13925345,8
+DuckDB native UDF,8,1,Zig,5854613,8
+DuckDB native UDF,8,2,Cpp,8748068,8
+DuckDB native UDF,8,3,C,7778416,8
+DuckDB native UDF,8,4,Arvel,15538431,8
+DuckDB native UDF,9,0,Zig,6783763,8
+DuckDB native UDF,9,1,Arvel,11844833,8
+DuckDB native UDF,9,2,Rust,12576773,8
+DuckDB native UDF,9,3,C,6262035,8
+DuckDB native UDF,9,4,Cpp,14615882,8
+DuckDB native UDF,10,0,Cpp,6195332,8
+DuckDB native UDF,10,1,Arvel,7063078,8
+DuckDB native UDF,10,2,Zig,7303191,8
+DuckDB native UDF,10,3,C,6293337,8
+DuckDB native UDF,10,4,Rust,6897570,8
+DuckDB native UDF,11,0,Arvel,10978387,8
+DuckDB native UDF,11,1,Zig,9591813,8
+DuckDB native UDF,11,2,Rust,6492647,8
+DuckDB native UDF,11,3,Cpp,11031790,8
+DuckDB native UDF,11,4,C,10795478,8
+DuckDB native UDF,12,0,Rust,15110408,8
+DuckDB native UDF,12,1,Zig,6588553,8
+DuckDB native UDF,12,2,Cpp,16039659,8
+DuckDB native UDF,12,3,C,8534257,8
+DuckDB native UDF,12,4,Arvel,11328506,8
+DuckDB native UDF,13,0,Zig,8962180,8
+DuckDB native UDF,13,1,Cpp,5957819,8
+DuckDB native UDF,13,2,Arvel,6276736,8
+DuckDB native UDF,13,3,C,13710334,8
+DuckDB native UDF,13,4,Rust,5192077,8
+DuckDB native UDF,14,0,Cpp,5088172,8
+DuckDB native UDF,14,1,Arvel,9860227,8
+DuckDB native UDF,14,2,C,5025569,8
+DuckDB native UDF,14,3,Rust,8882475,8
+DuckDB native UDF,14,4,Zig,5483793,8
+DuckDB native UDF,15,0,Cpp,5749908,8
+DuckDB native UDF,15,1,Zig,7831219,8
+DuckDB native UDF,15,2,Rust,6387942,8
+DuckDB native UDF,15,3,Arvel,6418244,8
+DuckDB native UDF,15,4,C,8435351,8
+DuckDB native UDF,16,0,Rust,6447545,8
+DuckDB native UDF,16,1,Cpp,5636301,8
+DuckDB native UDF,16,2,Zig,4022016,8
+DuckDB native UDF,16,3,C,4051417,8
+DuckDB native UDF,16,4,Arvel,5123674,8
+DuckDB native UDF,17,0,Cpp,6233733,8
+DuckDB native UDF,17,1,C,4095819,8
+DuckDB native UDF,17,2,Zig,4431537,8
+DuckDB native UDF,17,3,Rust,6344340,8
+DuckDB native UDF,17,4,Arvel,3932110,8
+DuckDB native UDF,18,0,Zig,3664896,8
+DuckDB native UDF,18,1,C,3625894,8
+DuckDB native UDF,18,2,Arvel,3579292,8
+DuckDB native UDF,18,3,Rust,3533889,8
+DuckDB native UDF,18,4,Cpp,3571391,8
+DuckDB native UDF,19,0,C,3943911,8
+DuckDB native UDF,19,1,Arvel,5183377,8
+DuckDB native UDF,19,2,Zig,3835205,8
+DuckDB native UDF,19,3,Cpp,3616093,8
+DuckDB native UDF,19,4,Rust,4734154,8
+DuckDB native UDF,20,0,Rust,3575991,8
+DuckDB native UDF,20,1,Cpp,3584592,8
+DuckDB native UDF,20,2,C,3622394,8
+DuckDB native UDF,20,3,Zig,3883008,8
+DuckDB native UDF,20,4,Arvel,3900808,8
+DuckDB native UDF,21,0,C,4673750,8
+DuckDB native UDF,21,1,Arvel,4682751,8
+DuckDB native UDF,21,2,Rust,4648749,8
+DuckDB native UDF,21,3,Cpp,4502241,8
+DuckDB native UDF,21,4,Zig,5046270,8
+llama.cpp eval,1,0,Rust,12835886,1
+llama.cpp eval,1,1,Cpp,12961093,1
+llama.cpp eval,1,2,C,12904290,1
+llama.cpp eval,1,3,Arvel,12702080,1
+llama.cpp eval,1,4,Zig,13062198,1
+llama.cpp eval,2,0,Zig,12675378,1
+llama.cpp eval,2,1,Cpp,12965494,1
+llama.cpp eval,2,2,Rust,13937646,1
+llama.cpp eval,2,3,C,14038751,1
+llama.cpp eval,2,4,Arvel,13045098,1
+llama.cpp eval,3,0,Zig,15117709,1
+llama.cpp eval,3,1,C,12527070,1
+llama.cpp eval,3,2,Arvel,12611274,1
+llama.cpp eval,3,3,Rust,12723581,1
+llama.cpp eval,3,4,Cpp,13043098,1
+llama.cpp eval,4,0,C,13407017,1
+llama.cpp eval,4,1,Arvel,13485521,1
+llama.cpp eval,4,2,Zig,13290811,1
+llama.cpp eval,4,3,Rust,13184405,1
+llama.cpp eval,4,4,Cpp,13033197,1
+llama.cpp eval,5,0,Arvel,12918091,1
+llama.cpp eval,5,1,Zig,13910445,1
+llama.cpp eval,5,2,Rust,13428618,1
+llama.cpp eval,5,3,Cpp,12988595,1
+llama.cpp eval,5,4,C,13520424,1
+llama.cpp eval,6,0,C,16999410,1
+llama.cpp eval,6,1,Zig,13046398,1
+llama.cpp eval,6,2,Cpp,13202506,1
+llama.cpp eval,6,3,Arvel,13589128,1
+llama.cpp eval,6,4,Rust,13081600,1
+llama.cpp eval,7,0,Cpp,13788938,1
+llama.cpp eval,7,1,Zig,12946393,1
+llama.cpp eval,7,2,Arvel,13149104,1
+llama.cpp eval,7,3,Rust,13008696,1
+llama.cpp eval,7,4,C,13654831,1
+llama.cpp eval,8,0,Rust,13549825,1
+llama.cpp eval,8,1,Zig,12461767,1
+llama.cpp eval,8,2,Cpp,13354015,1
+llama.cpp eval,8,3,C,12600574,1
+llama.cpp eval,8,4,Arvel,12620775,1
+llama.cpp eval,9,0,Zig,12505369,1
+llama.cpp eval,9,1,Arvel,13851041,1
+llama.cpp eval,9,2,Rust,13681633,1
+llama.cpp eval,9,3,C,13197707,1
+llama.cpp eval,9,4,Cpp,13007096,1
+llama.cpp eval,10,0,Cpp,13469221,1
+llama.cpp eval,10,1,Arvel,12482068,1
+llama.cpp eval,10,2,Zig,13386917,1
+llama.cpp eval,10,3,C,13130803,1
+llama.cpp eval,10,4,Rust,12930992,1
+llama.cpp eval,11,0,Arvel,12717880,1
+llama.cpp eval,11,1,Zig,12710880,1
+llama.cpp eval,11,2,Rust,16294072,1
+llama.cpp eval,11,3,Cpp,13036098,1
+llama.cpp eval,11,4,C,12781084,1
+llama.cpp eval,12,0,Rust,12728881,1
+llama.cpp eval,12,1,Zig,13099101,1
+llama.cpp eval,12,2,Cpp,14111955,1
+llama.cpp eval,12,3,C,13127502,1
+llama.cpp eval,12,4,Arvel,13085700,1
+llama.cpp eval,13,0,Zig,13574026,1
+llama.cpp eval,13,1,Cpp,15205014,1
+llama.cpp eval,13,2,Arvel,14536678,1
+llama.cpp eval,13,3,C,17151318,1
+llama.cpp eval,13,4,Rust,13072900,1
+llama.cpp eval,14,0,Cpp,12625776,1
+llama.cpp eval,14,1,Arvel,12830086,1
+llama.cpp eval,14,2,C,13373516,1
+llama.cpp eval,14,3,Rust,13791838,1
+llama.cpp eval,14,4,Zig,12749482,1
+llama.cpp eval,15,0,Cpp,15420925,1
+llama.cpp eval,15,1,Zig,15497230,1
+llama.cpp eval,15,2,Rust,12752482,1
+llama.cpp eval,15,3,Arvel,13431918,1
+llama.cpp eval,15,4,C,14807293,1
+llama.cpp eval,16,0,Rust,17926559,1
+llama.cpp eval,16,1,Cpp,15382323,1
+llama.cpp eval,16,2,Zig,16491783,1
+llama.cpp eval,16,3,C,14064652,1
+llama.cpp eval,16,4,Arvel,13471121,1
+llama.cpp eval,17,0,Cpp,13265810,1
+llama.cpp eval,17,1,C,13053299,1
+llama.cpp eval,17,2,Zig,12646977,1
+llama.cpp eval,17,3,Rust,13215207,1
+llama.cpp eval,17,4,Arvel,12952693,1
+llama.cpp eval,18,0,Zig,12073246,1
+llama.cpp eval,18,1,C,12132750,1
+llama.cpp eval,18,2,Arvel,13063499,1
+llama.cpp eval,18,3,Rust,13107101,1
+llama.cpp eval,18,4,Cpp,13532924,1
+llama.cpp eval,19,0,C,14404171,1
+llama.cpp eval,19,1,Arvel,13869142,1
+llama.cpp eval,19,2,Zig,13586127,1
+llama.cpp eval,19,3,Cpp,12582773,1
+llama.cpp eval,19,4,Rust,13452820,1
+llama.cpp eval,20,0,Rust,13315813,1
+llama.cpp eval,20,1,Cpp,14721788,1
+llama.cpp eval,20,2,C,13922445,1
+llama.cpp eval,20,3,Zig,13702233,1
+llama.cpp eval,20,4,Arvel,13854242,1
+llama.cpp eval,21,0,C,13406918,1
+llama.cpp eval,21,1,Arvel,13689433,1
+llama.cpp eval,21,2,Rust,13487022,1
+llama.cpp eval,21,3,Cpp,12077246,1
+llama.cpp eval,21,4,Zig,12061546,1
+SQLite,1,0,Rust,40702,1
+SQLite,1,1,Cpp,39602,1
+SQLite,1,2,C,39202,1
+SQLite,1,3,Arvel,38702,1
+SQLite,1,4,Zig,42102,1
+SQLite,2,0,Zig,43303,1
+SQLite,2,1,Cpp,39202,1
+SQLite,2,2,Rust,39503,1
+SQLite,2,3,C,38802,1
+SQLite,2,4,Arvel,38102,1
+SQLite,3,0,Zig,41902,1
+SQLite,3,1,C,38202,1
+SQLite,3,2,Arvel,37802,1
+SQLite,3,3,Rust,58103,1
+SQLite,3,4,Cpp,45703,1
+SQLite,4,0,C,55603,1
+SQLite,4,1,Arvel,40702,1
+SQLite,4,2,Zig,42402,1
+SQLite,4,3,Rust,39103,1
+SQLite,4,4,Cpp,38502,1
+SQLite,5,0,Arvel,38202,1
+SQLite,5,1,Zig,41602,1
+SQLite,5,2,Rust,38802,1
+SQLite,5,3,Cpp,38702,1
+SQLite,5,4,C,39002,1
+SQLite,6,0,C,39002,1
+SQLite,6,1,Zig,44902,1
+SQLite,6,2,Cpp,39302,1
+SQLite,6,3,Arvel,38602,1
+SQLite,6,4,Rust,38902,1
+SQLite,7,0,Cpp,39602,1
+SQLite,7,1,Zig,42103,1
+SQLite,7,2,Arvel,39002,1
+SQLite,7,3,Rust,38302,1
+SQLite,7,4,C,38302,1
+SQLite,8,0,Rust,39102,1
+SQLite,8,1,Zig,46202,1
+SQLite,8,2,Cpp,38602,1
+SQLite,8,3,C,38202,1
+SQLite,8,4,Arvel,38302,1
+SQLite,9,0,Zig,42902,1
+SQLite,9,1,Arvel,38402,1
+SQLite,9,2,Rust,51303,1
+SQLite,9,3,C,41803,1
+SQLite,9,4,Cpp,39802,1
+SQLite,10,0,Cpp,39602,1
+SQLite,10,1,Arvel,38802,1
+SQLite,10,2,Zig,42402,1
+SQLite,10,3,C,39302,1
+SQLite,10,4,Rust,38802,1
+SQLite,11,0,Arvel,38502,1
+SQLite,11,1,Zig,41902,1
+SQLite,11,2,Rust,38902,1
+SQLite,11,3,Cpp,38502,1
+SQLite,11,4,C,38102,1
+SQLite,12,0,Rust,38802,1
+SQLite,12,1,Zig,41802,1
+SQLite,12,2,Cpp,38402,1
+SQLite,12,3,C,38202,1
+SQLite,12,4,Arvel,37502,1
+SQLite,13,0,Zig,42002,1
+SQLite,13,1,Cpp,38402,1
+SQLite,13,2,Arvel,37802,1
+SQLite,13,3,C,38402,1
+SQLite,13,4,Rust,38602,1
+SQLite,14,0,Cpp,38602,1
+SQLite,14,1,Arvel,38002,1
+SQLite,14,2,C,39002,1
+SQLite,14,3,Rust,39002,1
+SQLite,14,4,Zig,41103,1
+SQLite,15,0,Cpp,39502,1
+SQLite,15,1,Zig,61903,1
+SQLite,15,2,Rust,42702,1
+SQLite,15,3,Arvel,45103,1
+SQLite,15,4,C,40702,1
+SQLite,16,0,Rust,39602,1
+SQLite,16,1,Cpp,38403,1
+SQLite,16,2,Zig,42102,1
+SQLite,16,3,C,39003,1
+SQLite,16,4,Arvel,38702,1
+SQLite,17,0,Cpp,39603,1
+SQLite,17,1,C,39902,1
+SQLite,17,2,Zig,42503,1
+SQLite,17,3,Rust,39602,1
+SQLite,17,4,Arvel,38902,1
+SQLite,18,0,Zig,42002,1
+SQLite,18,1,C,54302,1
+SQLite,18,2,Arvel,343518,1
+SQLite,18,3,Rust,107106,1
+SQLite,18,4,Cpp,64103,1
+SQLite,19,0,C,61903,1
+SQLite,19,1,Arvel,80404,1
+SQLite,19,2,Zig,112606,1
+SQLite,19,3,Cpp,58403,1
+SQLite,19,4,Rust,49202,1
+SQLite,20,0,Rust,47603,1
+SQLite,20,1,Cpp,43703,1
+SQLite,20,2,C,42903,1
+SQLite,20,3,Zig,46502,1
+SQLite,20,4,Arvel,43302,1
+SQLite,21,0,C,46402,1
+SQLite,21,1,Arvel,44202,1
+SQLite,21,2,Rust,45702,1
+SQLite,21,3,Cpp,70603,1
+SQLite,21,4,Zig,44402,1
+SQLite SQL UDF,1,0,Rust,933950,1
+SQLite SQL UDF,1,1,Cpp,895648,1
+SQLite SQL UDF,1,2,C,933050,1
+SQLite SQL UDF,1,3,Arvel,943450,1
+SQLite SQL UDF,1,4,Zig,927249,1
+SQLite SQL UDF,2,0,Zig,1001853,1
+SQLite SQL UDF,2,1,Cpp,1475179,1
+SQLite SQL UDF,2,2,Rust,939950,1
+SQLite SQL UDF,2,3,C,934050,1
+SQLite SQL UDF,2,4,Arvel,933850,1
+SQLite SQL UDF,3,0,Zig,1088059,1
+SQLite SQL UDF,3,1,C,916649,1
+SQLite SQL UDF,3,2,Arvel,928850,1
+SQLite SQL UDF,3,3,Rust,884547,1
+SQLite SQL UDF,3,4,Cpp,959752,1
+SQLite SQL UDF,4,0,C,925749,1
+SQLite SQL UDF,4,1,Arvel,949451,1
+SQLite SQL UDF,4,2,Zig,901148,1
+SQLite SQL UDF,4,3,Rust,945250,1
+SQLite SQL UDF,4,4,Cpp,917249,1
+SQLite SQL UDF,5,0,Arvel,1211465,1
+SQLite SQL UDF,5,1,Zig,1104959,1
+SQLite SQL UDF,5,2,Rust,1052856,1
+SQLite SQL UDF,5,3,Cpp,912749,1
+SQLite SQL UDF,5,4,C,938950,1
+SQLite SQL UDF,6,0,C,907849,1
+SQLite SQL UDF,6,1,Zig,1197264,1
+SQLite SQL UDF,6,2,Cpp,958552,1
+SQLite SQL UDF,6,3,Arvel,1090058,1
+SQLite SQL UDF,6,4,Rust,1038956,1
+SQLite SQL UDF,7,0,Cpp,927249,1
+SQLite SQL UDF,7,1,Zig,942950,1
+SQLite SQL UDF,7,2,Arvel,895148,1
+SQLite SQL UDF,7,3,Rust,986953,1
+SQLite SQL UDF,7,4,C,888748,1
+SQLite SQL UDF,8,0,Rust,1001854,1
+SQLite SQL UDF,8,1,Zig,906549,1
+SQLite SQL UDF,8,2,Cpp,952050,1
+SQLite SQL UDF,8,3,C,924250,1
+SQLite SQL UDF,8,4,Arvel,934750,1
+SQLite SQL UDF,9,0,Zig,871747,1
+SQLite SQL UDF,9,1,Arvel,922450,1
+SQLite SQL UDF,9,2,Rust,928050,1
+SQLite SQL UDF,9,3,C,904648,1
+SQLite SQL UDF,9,4,Cpp,1096258,1
+SQLite SQL UDF,10,0,Cpp,935750,1
+SQLite SQL UDF,10,1,Arvel,943750,1
+SQLite SQL UDF,10,2,Zig,895848,1
+SQLite SQL UDF,10,3,C,998454,1
+SQLite SQL UDF,10,4,Rust,1062257,1
+SQLite SQL UDF,11,0,Arvel,918549,1
+SQLite SQL UDF,11,1,Zig,1059857,1
+SQLite SQL UDF,11,2,Rust,928350,1
+SQLite SQL UDF,11,3,Cpp,984553,1
+SQLite SQL UDF,11,4,C,982853,1
+SQLite SQL UDF,12,0,Rust,945851,1
+SQLite SQL UDF,12,1,Zig,953151,1
+SQLite SQL UDF,12,2,Cpp,869647,1
+SQLite SQL UDF,12,3,C,902849,1
+SQLite SQL UDF,12,4,Arvel,890548,1
+SQLite SQL UDF,13,0,Zig,1033655,1
+SQLite SQL UDF,13,1,Cpp,916150,1
+SQLite SQL UDF,13,2,Arvel,1056356,1
+SQLite SQL UDF,13,3,C,1144661,1
+SQLite SQL UDF,13,4,Rust,958752,1
+SQLite SQL UDF,14,0,Cpp,1424477,1
+SQLite SQL UDF,14,1,Arvel,937850,1
+SQLite SQL UDF,14,2,C,886347,1
+SQLite SQL UDF,14,3,Rust,914749,1
+SQLite SQL UDF,14,4,Zig,913349,1
+SQLite SQL UDF,15,0,Cpp,930449,1
+SQLite SQL UDF,15,1,Zig,867246,1
+SQLite SQL UDF,15,2,Rust,931750,1
+SQLite SQL UDF,15,3,Arvel,897448,1
+SQLite SQL UDF,15,4,C,933650,1
+SQLite SQL UDF,16,0,Rust,910348,1
+SQLite SQL UDF,16,1,Cpp,962951,1
+SQLite SQL UDF,16,2,Zig,891248,1
+SQLite SQL UDF,16,3,C,881647,1
+SQLite SQL UDF,16,4,Arvel,905148,1
+SQLite SQL UDF,17,0,Cpp,973752,1
+SQLite SQL UDF,17,1,C,1276268,1
+SQLite SQL UDF,17,2,Zig,998453,1
+SQLite SQL UDF,17,3,Rust,1058456,1
+SQLite SQL UDF,17,4,Arvel,930950,1
+SQLite SQL UDF,18,0,Zig,1058056,1
+SQLite SQL UDF,18,1,C,1014754,1
+SQLite SQL UDF,18,2,Arvel,1113359,1
+SQLite SQL UDF,18,3,Rust,968652,1
+SQLite SQL UDF,18,4,Cpp,1001853,1
+SQLite SQL UDF,19,0,C,910549,1
+SQLite SQL UDF,19,1,Arvel,950551,1
+SQLite SQL UDF,19,2,Zig,960652,1
+SQLite SQL UDF,19,3,Cpp,966952,1
+SQLite SQL UDF,19,4,Rust,935450,1
+SQLite SQL UDF,20,0,Rust,1028455,1
+SQLite SQL UDF,20,1,Cpp,1398575,1
+SQLite SQL UDF,20,2,C,950951,1
+SQLite SQL UDF,20,3,Zig,1010954,1
+SQLite SQL UDF,20,4,Arvel,902448,1
+SQLite SQL UDF,21,0,C,938150,1
+SQLite SQL UDF,21,1,Arvel,901248,1
+SQLite SQL UDF,21,2,Rust,946951,1
+SQLite SQL UDF,21,3,Cpp,1013054,1
+SQLite SQL UDF,21,4,Zig,1130161,1
+DuckDB,1,0,Rust,836445,1
+DuckDB,1,1,Cpp,874247,1
+DuckDB,1,2,C,830144,1
+DuckDB,1,3,Arvel,1441477,1
+DuckDB,1,4,Zig,1362273,1
+DuckDB,2,0,Zig,1344972,1
+DuckDB,2,1,Cpp,1015654,1
+DuckDB,2,2,Rust,771541,1
+DuckDB,2,3,C,838145,1
+DuckDB,2,4,Arvel,1010554,1
+DuckDB,3,0,Zig,704138,1
+DuckDB,3,1,C,767641,1
+DuckDB,3,2,Arvel,719338,1
+DuckDB,3,3,Rust,763241,1
+DuckDB,3,4,Cpp,706538,1
+DuckDB,4,0,C,623033,1
+DuckDB,4,1,Arvel,564330,1
+DuckDB,4,2,Zig,469425,1
+DuckDB,4,3,Rust,477525,1
+DuckDB,4,4,Cpp,506827,1
+DuckDB,5,0,Arvel,512828,1
+DuckDB,5,1,Zig,686537,1
+DuckDB,5,2,Rust,564130,1
+DuckDB,5,3,Cpp,538629,1
+DuckDB,5,4,C,451624,1
+DuckDB,6,0,C,439024,1
+DuckDB,6,1,Zig,445824,1
+DuckDB,6,2,Cpp,463625,1
+DuckDB,6,3,Arvel,441724,1
+DuckDB,6,4,Rust,452924,1
+DuckDB,7,0,Cpp,519928,1
+DuckDB,7,1,Zig,520328,1
+DuckDB,7,2,Arvel,474826,1
+DuckDB,7,3,Rust,443224,1
+DuckDB,7,4,C,479626,1
+DuckDB,8,0,Rust,445424,1
+DuckDB,8,1,Zig,450824,1
+DuckDB,8,2,Cpp,442524,1
+DuckDB,8,3,C,494326,1
+DuckDB,8,4,Arvel,452224,1
+DuckDB,9,0,Zig,459025,1
+DuckDB,9,1,Arvel,437923,1
+DuckDB,9,2,Rust,532628,1
+DuckDB,9,3,C,470625,1
+DuckDB,9,4,Cpp,458524,1
+DuckDB,10,0,Cpp,461925,1
+DuckDB,10,1,Arvel,470625,1
+DuckDB,10,2,Zig,456224,1
+DuckDB,10,3,C,660836,1
+DuckDB,10,4,Rust,742639,1
+DuckDB,11,0,Arvel,743740,1
+DuckDB,11,1,Zig,832245,1
+DuckDB,11,2,Rust,1204464,1
+DuckDB,11,3,Cpp,735539,1
+DuckDB,11,4,C,592732,1
+DuckDB,12,0,Rust,515727,1
+DuckDB,12,1,Zig,560830,1
+DuckDB,12,2,Cpp,513827,1
+DuckDB,12,3,C,454425,1
+DuckDB,12,4,Arvel,439224,1
+DuckDB,13,0,Zig,460325,1
+DuckDB,13,1,Cpp,484626,1
+DuckDB,13,2,Arvel,444324,1
+DuckDB,13,3,C,462224,1
+DuckDB,13,4,Rust,441324,1
+DuckDB,14,0,Cpp,476025,1
+DuckDB,14,1,Arvel,447224,1
+DuckDB,14,2,C,450924,1
+DuckDB,14,3,Rust,496027,1
+DuckDB,14,4,Zig,489526,1
+DuckDB,15,0,Cpp,454825,1
+DuckDB,15,1,Zig,538029,1
+DuckDB,15,2,Rust,530528,1
+DuckDB,15,3,Arvel,724939,1
+DuckDB,15,4,C,582531,1
+DuckDB,16,0,Rust,507027,1
+DuckDB,16,1,Cpp,450424,1
+DuckDB,16,2,Zig,431723,1
+DuckDB,16,3,C,473626,1
+DuckDB,16,4,Arvel,470826,1
+DuckDB,17,0,Cpp,442223,1
+DuckDB,17,1,C,488226,1
+DuckDB,17,2,Zig,505827,1
+DuckDB,17,3,Rust,521728,1
+DuckDB,17,4,Arvel,470625,1
+DuckDB,18,0,Zig,510127,1
+DuckDB,18,1,C,489826,1
+DuckDB,18,2,Arvel,496327,1
+DuckDB,18,3,Rust,469025,1
+DuckDB,18,4,Cpp,469225,1
+DuckDB,19,0,C,515628,1
+DuckDB,19,1,Arvel,478525,1
+DuckDB,19,2,Zig,527829,1
+DuckDB,19,3,Cpp,481126,1
+DuckDB,19,4,Rust,515428,1
+DuckDB,20,0,Rust,453225,1
+DuckDB,20,1,Cpp,461325,1
+DuckDB,20,2,C,449124,1
+DuckDB,20,3,Zig,472825,1
+DuckDB,20,4,Arvel,487926,1
+DuckDB,21,0,C,474125,1
+DuckDB,21,1,Arvel,436623,1
+DuckDB,21,2,Rust,539129,1
+DuckDB,21,3,Cpp,714439,1
+DuckDB,21,4,Zig,680736,1
+DuckDB SQL UDF,1,0,Rust,2103913,1
+DuckDB SQL UDF,1,1,Cpp,2036108,1
+DuckDB SQL UDF,1,2,C,2683144,1
+DuckDB SQL UDF,1,3,Arvel,2810251,1
+DuckDB SQL UDF,1,4,Zig,1953205,1
+DuckDB SQL UDF,2,0,Zig,1947104,1
+DuckDB SQL UDF,2,1,Cpp,1883800,1
+DuckDB SQL UDF,2,2,Rust,2026908,1
+DuckDB SQL UDF,2,3,C,2111513,1
+DuckDB SQL UDF,2,4,Arvel,2137014,1
+DuckDB SQL UDF,3,0,Zig,3002761,1
+DuckDB SQL UDF,3,1,C,2544336,1
+DuckDB SQL UDF,3,2,Arvel,1974205,1
+DuckDB SQL UDF,3,3,Rust,2231420,1
+DuckDB SQL UDF,3,4,Cpp,1968105,1
+DuckDB SQL UDF,4,0,C,12335560,1
+DuckDB SQL UDF,4,1,Arvel,2095812,1
+DuckDB SQL UDF,4,2,Zig,2255221,1
+DuckDB SQL UDF,4,3,Rust,1945004,1
+DuckDB SQL UDF,4,4,Cpp,2113713,1
+DuckDB SQL UDF,5,0,Arvel,9774923,1
+DuckDB SQL UDF,5,1,Zig,2218819,1
+DuckDB SQL UDF,5,2,Rust,2047110,1
+DuckDB SQL UDF,5,3,Cpp,2051310,1
+DuckDB SQL UDF,5,4,C,3874007,1
+DuckDB SQL UDF,6,0,C,7031176,1
+DuckDB SQL UDF,6,1,Zig,1988006,1
+DuckDB SQL UDF,6,2,Cpp,1966505,1
+DuckDB SQL UDF,6,3,Arvel,1948704,1
+DuckDB SQL UDF,6,4,Rust,2661243,1
+DuckDB SQL UDF,7,0,Cpp,3928910,1
+DuckDB SQL UDF,7,1,Zig,2839252,1
+DuckDB SQL UDF,7,2,Arvel,2492434,1
+DuckDB SQL UDF,7,3,Rust,2149615,1
+DuckDB SQL UDF,7,4,C,2041509,1
+DuckDB SQL UDF,8,0,Rust,2075411,1
+DuckDB SQL UDF,8,1,Zig,11295005,1
+DuckDB SQL UDF,8,2,Cpp,2160715,1
+DuckDB SQL UDF,8,3,C,2153216,1
+DuckDB SQL UDF,8,4,Arvel,7432098,1
+DuckDB SQL UDF,9,0,Zig,6967873,1
+DuckDB SQL UDF,9,1,Arvel,1964505,1
+DuckDB SQL UDF,9,2,Rust,2205218,1
+DuckDB SQL UDF,9,3,C,2148115,1
+DuckDB SQL UDF,9,4,Cpp,2332625,1
+DuckDB SQL UDF,10,0,Cpp,3163369,1
+DuckDB SQL UDF,10,1,Arvel,5384188,1
+DuckDB SQL UDF,10,2,Zig,2012108,1
+DuckDB SQL UDF,10,3,C,2228120,1
+DuckDB SQL UDF,10,4,Rust,2289323,1
+DuckDB SQL UDF,11,0,Arvel,2115713,1
+DuckDB SQL UDF,11,1,Zig,2015508,1
+DuckDB SQL UDF,11,2,Rust,3631094,1
+DuckDB SQL UDF,11,3,Cpp,4168923,1
+DuckDB SQL UDF,11,4,C,2789049,1
+DuckDB SQL UDF,12,0,Rust,2095712,1
+DuckDB SQL UDF,12,1,Zig,1991307,1
+DuckDB SQL UDF,12,2,Cpp,1982306,1
+DuckDB SQL UDF,12,3,C,1798196,1
+DuckDB SQL UDF,12,4,Arvel,1997407,1
+DuckDB SQL UDF,13,0,Zig,8119135,1
+DuckDB SQL UDF,13,1,Cpp,2689343,1
+DuckDB SQL UDF,13,2,Arvel,2146115,1
+DuckDB SQL UDF,13,3,C,1994407,1
+DuckDB SQL UDF,13,4,Rust,1882401,1
+DuckDB SQL UDF,14,0,Cpp,2881254,1
+DuckDB SQL UDF,14,1,Arvel,2268721,1
+DuckDB SQL UDF,14,2,C,5624101,1
+DuckDB SQL UDF,14,3,Rust,2015507,1
+DuckDB SQL UDF,14,4,Zig,2030309,1
+DuckDB SQL UDF,15,0,Cpp,11475314,1
+DuckDB SQL UDF,15,1,Zig,2065410,1
+DuckDB SQL UDF,15,2,Rust,2177316,1
+DuckDB SQL UDF,15,3,Arvel,2049710,1
+DuckDB SQL UDF,15,4,C,2136114,1
+DuckDB SQL UDF,16,0,Rust,11507616,1
+DuckDB SQL UDF,16,1,Cpp,2191517,1
+DuckDB SQL UDF,16,2,Zig,2107913,1
+DuckDB SQL UDF,16,3,C,2075211,1
+DuckDB SQL UDF,16,4,Arvel,2164515,1
+DuckDB SQL UDF,17,0,Cpp,10259649,1
+DuckDB SQL UDF,17,1,C,2166616,1
+DuckDB SQL UDF,17,2,Zig,2277622,1
+DuckDB SQL UDF,17,3,Rust,2161916,1
+DuckDB SQL UDF,17,4,Arvel,2309224,1
+DuckDB SQL UDF,18,0,Zig,2746647,1
+DuckDB SQL UDF,18,1,C,2262521,1
+DuckDB SQL UDF,18,2,Arvel,2351825,1
+DuckDB SQL UDF,18,3,Rust,2258421,1
+DuckDB SQL UDF,18,4,Cpp,5426490,1
+DuckDB SQL UDF,19,0,C,2958359,1
+DuckDB SQL UDF,19,1,Arvel,4498341,1
+DuckDB SQL UDF,19,2,Zig,2192717,1
+DuckDB SQL UDF,19,3,Cpp,2140814,1
+DuckDB SQL UDF,19,4,Rust,8754569,1
+DuckDB SQL UDF,20,0,Rust,2794450,1
+DuckDB SQL UDF,20,1,Cpp,2152216,1
+DuckDB SQL UDF,20,2,C,2190317,1
+DuckDB SQL UDF,20,3,Zig,2133014,1
+DuckDB SQL UDF,20,4,Arvel,6143329,1
+DuckDB SQL UDF,21,0,C,4240827,1
+DuckDB SQL UDF,21,1,Arvel,2363826,1
+DuckDB SQL UDF,21,2,Rust,2697544,1
+DuckDB SQL UDF,21,3,Cpp,2481032,1
+DuckDB SQL UDF,21,4,Zig,10551365,1
+Zstd decompress,1,0,Rust,262214,1
+Zstd decompress,1,1,Cpp,301116,1
+Zstd decompress,1,2,C,309516,1
+Zstd decompress,1,3,Arvel,293616,1
+Zstd decompress,1,4,Zig,259914,1
+Zstd decompress,2,0,Zig,257314,1
+Zstd decompress,2,1,Cpp,262614,1
+Zstd decompress,2,2,Rust,256814,1
+Zstd decompress,2,3,C,251013,1
+Zstd decompress,2,4,Arvel,252714,1
+Zstd decompress,3,0,Zig,293915,1
+Zstd decompress,3,1,C,257314,1
+Zstd decompress,3,2,Arvel,253214,1
+Zstd decompress,3,3,Rust,251713,1
+Zstd decompress,3,4,Cpp,255514,1
+Zstd decompress,4,0,C,269215,1
+Zstd decompress,4,1,Arvel,284915,1
+Zstd decompress,4,2,Zig,259814,1
+Zstd decompress,4,3,Rust,247413,1
+Zstd decompress,4,4,Cpp,10603667,1
+Zstd decompress,5,0,Arvel,269714,1
+Zstd decompress,5,1,Zig,247113,1
+Zstd decompress,5,2,Rust,244613,1
+Zstd decompress,5,3,Cpp,236513,1
+Zstd decompress,5,4,C,236313,1
+Zstd decompress,6,0,C,235713,1
+Zstd decompress,6,1,Zig,241413,1
+Zstd decompress,6,2,Cpp,235112,1
+Zstd decompress,6,3,Arvel,234512,1
+Zstd decompress,6,4,Rust,259213,1
+Zstd decompress,7,0,Cpp,235812,1
+Zstd decompress,7,1,Zig,237313,1
+Zstd decompress,7,2,Arvel,235213,1
+Zstd decompress,7,3,Rust,240013,1
+Zstd decompress,7,4,C,256313,1
+Zstd decompress,8,0,Rust,237612,1
+Zstd decompress,8,1,Zig,264414,1
+Zstd decompress,8,2,Cpp,235813,1
+Zstd decompress,8,3,C,236113,1
+Zstd decompress,8,4,Arvel,232613,1
+Zstd decompress,9,0,Zig,237213,1
+Zstd decompress,9,1,Arvel,253813,1
+Zstd decompress,9,2,Rust,236713,1
+Zstd decompress,9,3,C,234013,1
+Zstd decompress,9,4,Cpp,260714,1
+Zstd decompress,10,0,Cpp,236412,1
+Zstd decompress,10,1,Arvel,234312,1
+Zstd decompress,10,2,Zig,241013,1
+Zstd decompress,10,3,C,235313,1
+Zstd decompress,10,4,Rust,252014,1
+Zstd decompress,11,0,Arvel,234812,1
+Zstd decompress,11,1,Zig,267114,1
+Zstd decompress,11,2,Rust,239613,1
+Zstd decompress,11,3,Cpp,237312,1
+Zstd decompress,11,4,C,235912,1
+Zstd decompress,12,0,Rust,235213,1
+Zstd decompress,12,1,Zig,238513,1
+Zstd decompress,12,2,Cpp,238813,1
+Zstd decompress,12,3,C,341918,1
+Zstd decompress,12,4,Arvel,1033955,1
+Zstd decompress,13,0,Zig,289715,1
+Zstd decompress,13,1,Cpp,449124,1
+Zstd decompress,13,2,Arvel,580031,1
+Zstd decompress,13,3,C,1197064,1
+Zstd decompress,13,4,Rust,554730,1
+Zstd decompress,14,0,Cpp,3095566,1
+Zstd decompress,14,1,Arvel,272415,1
+Zstd decompress,14,2,C,279515,1
+Zstd decompress,14,3,Rust,248813,1
+Zstd decompress,14,4,Zig,248613,1
+Zstd decompress,15,0,Cpp,258113,1
+Zstd decompress,15,1,Zig,273515,1
+Zstd decompress,15,2,Rust,272115,1
+Zstd decompress,15,3,Arvel,273415,1
+Zstd decompress,15,4,C,252414,1
+Zstd decompress,16,0,Rust,243813,1
+Zstd decompress,16,1,Cpp,239813,1
+Zstd decompress,16,2,Zig,245213,1
+Zstd decompress,16,3,C,292316,1
+Zstd decompress,16,4,Arvel,244314,1
+Zstd decompress,17,0,Cpp,266414,1
+Zstd decompress,17,1,C,246813,1
+Zstd decompress,17,2,Zig,249314,1
+Zstd decompress,17,3,Rust,247714,1
+Zstd decompress,17,4,Arvel,242613,1
+Zstd decompress,18,0,Zig,259714,1
+Zstd decompress,18,1,C,241213,1
+Zstd decompress,18,2,Arvel,263614,1
+Zstd decompress,18,3,Rust,242913,1
+Zstd decompress,18,4,Cpp,244814,1
+Zstd decompress,19,0,C,244013,1
+Zstd decompress,19,1,Arvel,636934,1
+Zstd decompress,19,2,Zig,1233066,1
+Zstd decompress,19,3,Cpp,316517,1
+Zstd decompress,19,4,Rust,277215,1
+Zstd decompress,20,0,Rust,242113,1
+Zstd decompress,20,1,Cpp,245713,1
+Zstd decompress,20,2,C,273114,1
+Zstd decompress,20,3,Zig,254814,1
+Zstd decompress,20,4,Arvel,270914,1
+Zstd decompress,21,0,C,305516,1
+Zstd decompress,21,1,Arvel,246613,1
+Zstd decompress,21,2,Rust,241413,1
+Zstd decompress,21,3,Cpp,240613,1
+Zstd decompress,21,4,Zig,240713,1
+Redis GET,1,0,Rust,493226,1
+Redis GET,1,1,Cpp,553030,1
+Redis GET,1,2,C,529129,1
+Redis GET,1,3,Arvel,512027,1
+Redis GET,1,4,Zig,463825,1
+Redis GET,2,0,Zig,482426,1
+Redis GET,2,1,Cpp,7905823,1
+Redis GET,2,2,Rust,1910902,1
+Redis GET,2,3,C,591032,1
+Redis GET,2,4,Arvel,610133,1
+Redis GET,3,0,Zig,551030,1
+Redis GET,3,1,C,515228,1
+Redis GET,3,2,Arvel,572031,1
+Redis GET,3,3,Rust,417223,1
+Redis GET,3,4,Cpp,420322,1
+Redis GET,4,0,C,378521,1
+Redis GET,4,1,Arvel,416222,1
+Redis GET,4,2,Zig,806343,1
+Redis GET,4,3,Rust,430423,1
+Redis GET,4,4,Cpp,553330,1
+Redis GET,5,0,Arvel,554330,1
+Redis GET,5,1,Zig,550929,1
+Redis GET,5,2,Rust,579731,1
+Redis GET,5,3,Cpp,598032,1
+Redis GET,5,4,C,579131,1
+Redis GET,6,0,C,5613801,1
+Redis GET,6,1,Zig,1186163,1
+Redis GET,6,2,Cpp,902748,1
+Redis GET,6,3,Arvel,521828,1
+Redis GET,6,4,Rust,402022,1
+Redis GET,7,0,Cpp,590331,1
+Redis GET,7,1,Zig,603133,1
+Redis GET,7,2,Arvel,575931,1
+Redis GET,7,3,Rust,642134,1
+Redis GET,7,4,C,510827,1
+Redis GET,8,0,Rust,455924,1
+Redis GET,8,1,Zig,508627,1
+Redis GET,8,2,Cpp,489526,1
+Redis GET,8,3,C,500827,1
+Redis GET,8,4,Arvel,459624,1
+Redis GET,9,0,Zig,445724,1
+Redis GET,9,1,Arvel,467725,1
+Redis GET,9,2,Rust,10653170,1
+Redis GET,9,3,C,544329,1
+Redis GET,9,4,Cpp,464525,1
+Redis GET,10,0,Cpp,441723,1
+Redis GET,10,1,Arvel,482425,1
+Redis GET,10,2,Zig,411822,1
+Redis GET,10,3,C,429423,1
+Redis GET,10,4,Rust,547329,1
+Redis GET,11,0,Arvel,710438,1
+Redis GET,11,1,Zig,614233,1
+Redis GET,11,2,Rust,461524,1
+Redis GET,11,3,Cpp,533728,1
+Redis GET,11,4,C,477626,1
+Redis GET,12,0,Rust,414422,1
+Redis GET,12,1,Zig,391421,1
+Redis GET,12,2,Cpp,368720,1
+Redis GET,12,3,C,352719,1
+Redis GET,12,4,Arvel,410922,1
+Redis GET,13,0,Zig,378721,1
+Redis GET,13,1,Cpp,449524,1
+Redis GET,13,2,Arvel,444424,1
+Redis GET,13,3,C,1066657,1
+Redis GET,13,4,Rust,2819451,1
+Redis GET,14,0,Cpp,503227,1
+Redis GET,14,1,Arvel,484326,1
+Redis GET,14,2,C,500226,1
+Redis GET,14,3,Rust,3621494,1
+Redis GET,14,4,Zig,656735,1
+Redis GET,15,0,Cpp,525928,1
+Redis GET,15,1,Zig,576431,1
+Redis GET,15,2,Rust,451724,1
+Redis GET,15,3,Arvel,473625,1
+Redis GET,15,4,C,459925,1
+Redis GET,16,0,Rust,522728,1
+Redis GET,16,1,Cpp,619934,1
+Redis GET,16,2,Zig,578431,1
+Redis GET,16,3,C,501627,1
+Redis GET,16,4,Arvel,580831,1
+Redis GET,17,0,Cpp,606133,1
+Redis GET,17,1,C,493326,1
+Redis GET,17,2,Zig,5974020,1
+Redis GET,17,3,Rust,653635,1
+Redis GET,17,4,Arvel,704437,1
+Redis GET,18,0,Zig,743140,1
+Redis GET,18,1,C,1715092,1
+Redis GET,18,2,Arvel,628534,1
+Redis GET,18,3,Rust,509428,1
+Redis GET,18,4,Cpp,604232,1
+Redis GET,19,0,C,502126,1
+Redis GET,19,1,Arvel,503427,1
+Redis GET,19,2,Zig,424222,1
+Redis GET,19,3,Cpp,465625,1
+Redis GET,19,4,Rust,416323,1
+Redis GET,20,0,Rust,395021,1
+Redis GET,20,1,Cpp,389921,1
+Redis GET,20,2,C,544329,1
+Redis GET,20,3,Zig,563830,1
+Redis GET,20,4,Arvel,457324,1
+Redis GET,21,0,C,2380228,1
+Redis GET,21,1,Arvel,1068858,1
+Redis GET,21,2,Rust,4010115,1
+Redis GET,21,3,Cpp,2155216,1
+Redis GET,21,4,Zig,605233,1
+Linux TCP,1,0,Rust,144807,1
+Linux TCP,1,1,Cpp,142108,1
+Linux TCP,1,2,C,189810,1
+Linux TCP,1,3,Arvel,142508,1
+Linux TCP,1,4,Zig,147708,1
+Linux TCP,2,0,Zig,154708,1
+Linux TCP,2,1,Cpp,144808,1
+Linux TCP,2,2,Rust,149708,1
+Linux TCP,2,3,C,146908,1
+Linux TCP,2,4,Arvel,147808,1
+Linux TCP,3,0,Zig,148408,1
+Linux TCP,3,1,C,147208,1
+Linux TCP,3,2,Arvel,142607,1
+Linux TCP,3,3,Rust,189410,1
+Linux TCP,3,4,Cpp,144108,1
+Linux TCP,4,0,C,142308,1
+Linux TCP,4,1,Arvel,137708,1
+Linux TCP,4,2,Zig,142608,1
+Linux TCP,4,3,Rust,137107,1
+Linux TCP,4,4,Cpp,136807,1
+Linux TCP,5,0,Arvel,138307,1
+Linux TCP,5,1,Zig,138007,1
+Linux TCP,5,2,Rust,172209,1
+Linux TCP,5,3,Cpp,138608,1
+Linux TCP,5,4,C,170309,1
+Linux TCP,6,0,C,139007,1
+Linux TCP,6,1,Zig,139307,1
+Linux TCP,6,2,Cpp,136207,1
+Linux TCP,6,3,Arvel,135207,1
+Linux TCP,6,4,Rust,143707,1
+Linux TCP,7,0,Cpp,138007,1
+Linux TCP,7,1,Zig,136907,1
+Linux TCP,7,2,Arvel,134008,1
+Linux TCP,7,3,Rust,672736,1
+Linux TCP,7,4,C,2617640,1
+Linux TCP,8,0,Rust,720839,1
+Linux TCP,8,1,Zig,529029,1
+Linux TCP,8,2,Cpp,171409,1
+Linux TCP,8,3,C,169309,1
+Linux TCP,8,4,Arvel,152208,1
+Linux TCP,9,0,Zig,149508,1
+Linux TCP,9,1,Arvel,142307,1
+Linux TCP,9,2,Rust,141608,1
+Linux TCP,9,3,C,137807,1
+Linux TCP,9,4,Cpp,164809,1
+Linux TCP,10,0,Cpp,146508,1
+Linux TCP,10,1,Arvel,138607,1
+Linux TCP,10,2,Zig,149908,1
+Linux TCP,10,3,C,139508,1
+Linux TCP,10,4,Rust,178610,1
+Linux TCP,11,0,Arvel,143807,1
+Linux TCP,11,1,Zig,159609,1
+Linux TCP,11,2,Rust,147808,1
+Linux TCP,11,3,Cpp,147107,1
+Linux TCP,11,4,C,140408,1
+Linux TCP,12,0,Rust,153408,1
+Linux TCP,12,1,Zig,156608,1
+Linux TCP,12,2,Cpp,144508,1
+Linux TCP,12,3,C,142608,1
+Linux TCP,12,4,Arvel,142707,1
+Linux TCP,13,0,Zig,172409,1
+Linux TCP,13,1,Cpp,156008,1
+Linux TCP,13,2,Arvel,144207,1
+Linux TCP,13,3,C,149008,1
+Linux TCP,13,4,Rust,148108,1
+Linux TCP,14,0,Cpp,153609,1
+Linux TCP,14,1,Arvel,148108,1
+Linux TCP,14,2,C,161108,1
+Linux TCP,14,3,Rust,141408,1
+Linux TCP,14,4,Zig,146808,1
+Linux TCP,15,0,Cpp,176009,1
+Linux TCP,15,1,Zig,150308,1
+Linux TCP,15,2,Rust,142108,1
+Linux TCP,15,3,Arvel,138907,1
+Linux TCP,15,4,C,138107,1
+Linux TCP,16,0,Rust,137508,1
+Linux TCP,16,1,Cpp,139208,1
+Linux TCP,16,2,Zig,147608,1
+Linux TCP,16,3,C,141107,1
+Linux TCP,16,4,Arvel,136507,1
+Linux TCP,17,0,Cpp,137507,1
+Linux TCP,17,1,C,173409,1
+Linux TCP,17,2,Zig,144507,1
+Linux TCP,17,3,Rust,142608,1
+Linux TCP,17,4,Arvel,150108,1
+Linux TCP,18,0,Zig,153308,1
+Linux TCP,18,1,C,145008,1
+Linux TCP,18,2,Arvel,140407,1
+Linux TCP,18,3,Rust,3763201,1
+Linux TCP,18,4,Cpp,5402090,1
+Linux TCP,19,0,C,227012,1
+Linux TCP,19,1,Arvel,155409,1
+Linux TCP,19,2,Zig,148008,1
+Linux TCP,19,3,Cpp,138207,1
+Linux TCP,19,4,Rust,140007,1
+Linux TCP,20,0,Rust,141808,1
+Linux TCP,20,1,Cpp,169009,1
+Linux TCP,20,2,C,147708,1
+Linux TCP,20,3,Zig,139907,1
+Linux TCP,20,4,Arvel,136607,1
+Linux TCP,21,0,C,138107,1
+Linux TCP,21,1,Arvel,141108,1
+Linux TCP,21,2,Rust,141308,1
+Linux TCP,21,3,Cpp,138407,1
+Linux TCP,21,4,Zig,171209,1

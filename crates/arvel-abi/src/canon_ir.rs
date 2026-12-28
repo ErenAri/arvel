@@ -6,7 +6,7 @@
 //! `Undef` / `Poison` nodes are forbidden and rejected by `verify_canon_module`.
 
 use arvel_air::{AirBody, AirOp, air::air_flags};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum CanonTy {
@@ -125,6 +125,42 @@ pub enum CmpPred {
 }
 
 pub type ValId = u32;
+
+/// Local borrowed slices retain their element kind through SSA verification.
+/// Handles never become ordinary integers or exported ABI parameters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SliceOp {
+    Borrow,
+    Len,
+    Get,
+    Word,
+    Count,
+}
+
+pub fn slice_intrinsic(name: &str) -> Option<(SliceOp, CanonTy)> {
+    use CanonTy::{F32, F64, I32, I64, U8};
+    use SliceOp::*;
+    Some(match name {
+        "rt_borrow_bytes" => (Borrow, U8),
+        "rt_borrow_i32" => (Borrow, I32),
+        "rt_borrow_i64" => (Borrow, I64),
+        "rt_borrow_f32" => (Borrow, F32),
+        "rt_borrow_f64" => (Borrow, F64),
+        "rt_bytes_len" => (Len, U8),
+        "rt_i32_len" => (Len, I32),
+        "rt_i64_len" => (Len, I64),
+        "rt_f32_len" => (Len, F32),
+        "rt_f64_len" => (Len, F64),
+        "rt_bytes_get" => (Get, U8),
+        "rt_i32_get" => (Get, I32),
+        "rt_i64_get" => (Get, I64),
+        "rt_f32_get" => (Get, F32),
+        "rt_f64_get" => (Get, F64),
+        "rt_bytes_word" => (Word, U8),
+        "rt_bytes_count" => (Count, U8),
+        _ => return None,
+    })
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum CanonOp {
@@ -259,6 +295,7 @@ pub struct CanonModule {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CanonVerifyError {
+    InvalidByteBorrow { fn_name: String, inst: ValId, detail: &'static str },
     UndefOrPoisonForbidden { fn_name: String, inst: ValId },
     UntaggedArithmetic { fn_name: String, inst: ValId },
     FastMathForbidden { fn_name: String, inst: ValId },
@@ -284,6 +321,9 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
         }
         let num_blocks = f.blocks.len() as u32;
         let mut defined: FxHashMap<ValId, CanonTy> = FxHashMap::default();
+        // A borrowed span is an opaque SSA value, never a first-class
+        // integer. Its length is kept separately during LLVM lowering.
+        let mut borrows = FxHashMap::default();
         let mut preds: Vec<Vec<u32>> = vec![Vec::new(); f.blocks.len()];
 
         // Pass 1: register all defined ValIds and CFG edges
@@ -296,6 +336,12 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
             }
             let mut seen_non_phi = false;
             for inst in &blk.insts {
+                if let CanonOp::Call { callee, args } = &inst.op
+                    && let Some((SliceOp::Borrow, kind)) = slice_intrinsic(callee)
+                    && let Some(&addr) = args.first()
+                {
+                    borrows.insert(inst.id, (kind, addr));
+                }
                 if defined.insert(inst.id, inst.ty).is_some() {
                     errs.push(CanonVerifyError::DuplicateValueId {
                         fn_name: f.name.clone(),
@@ -348,6 +394,7 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
 
         // Pass 2: validate instruction semantics & uses
         for blk in &f.blocks {
+            let mut freed = FxHashSet::default();
             for inst in &blk.insts {
                 let mut used_vals: Vec<ValId> = Vec::new();
                 match &inst.op {
@@ -508,7 +555,43 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
                     CanonOp::Ret { val: Some(v) } => used_vals.push(*v),
                     _ => {}
                 }
-                for u in used_vals {
+                let invalid = |detail| CanonVerifyError::InvalidByteBorrow {
+                    fn_name: f.name.clone(), inst: inst.id, detail,
+                };
+                let mut accepts_borrow = false;
+                if let CanonOp::Call { callee, args } = &inst.op {
+                    if callee == "pal_free" && let Some(&addr) = args.first() {
+                        freed.insert(addr);
+                    }
+                    if let Some((op, kind)) = slice_intrinsic(callee) {
+                        let n = if op == SliceOp::Len { 1 } else { 2 };
+                        let result = match (op, kind) {
+                            (SliceOp::Get, CanonTy::F32 | CanonTy::F64) => kind,
+                            _ => CanonTy::I64,
+                        };
+                        accepts_borrow = op != SliceOp::Borrow;
+                        if args.len() != n || inst.ty != result
+                            || args.iter().any(|v| defined.get(v) != Some(&CanonTy::I64))
+                        {
+                            errs.push(invalid("wrong slice arguments or result type"));
+                        } else if accepts_borrow {
+                            match borrows.get(&args[0]) {
+                                Some(&(actual, addr)) if actual == kind => {
+                                    if freed.contains(&addr) {
+                                        errs.push(invalid("slice used after pal_free"));
+                                    }
+                                }
+                                _ => errs.push(invalid("expected a local borrow with matching element type")),
+                            }
+                        } else if freed.contains(&args[0]) {
+                            errs.push(invalid("cannot borrow storage after pal_free"));
+                        }
+                    }
+                }
+                for (index, u) in used_vals.into_iter().enumerate() {
+                    if borrows.contains_key(&u) && !(accepts_borrow && index == 0) {
+                        errs.push(invalid("borrow cannot escape or be used as an integer"));
+                    }
                     if !defined.contains_key(&u) {
                         errs.push(CanonVerifyError::UndefinedValueUse {
                             fn_name: f.name.clone(),

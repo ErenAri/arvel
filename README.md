@@ -4,6 +4,37 @@
 
 ---
 
+## Open-source integration
+
+Try the [borrowed byte scan example](examples/byte-scans/README.md) for
+checked reads, automatic fusion of adjacent counts and compiler diagnostics.
+The [automatic loop benchmark](bench/oss-suite/engine-kernels/loop-results/README.md)
+compares ordinary Arvel loops with the compiler pass enabled and disabled
+inside four open-source engines.
+The [DuckDB chunk experiments](bench/oss-suite/engine-kernels/batch-results/README.md)
+measure the cost of packing row descriptors and borrowing DuckDB's native layout.
+The [profile-guided build guide](bench/oss-suite/engine-kernels/pgo-results/README.md)
+trains an Arvel library on Zstandard sources and measures DuckDB queries on Redis sources.
+
+The [systems research index](docs/research/README.md) connects the benchmark
+results to published work, open questions and proposed tests.
+
+[Run the internal engine benchmarks](bench/oss-suite/engine-kernels/README.md)
+to replace GGML float32 dot products, DuckDB substring search, Zstandard
+match extension and Redis bit counts with Arvel, C, C++, Rust or Zig kernels.
+The [engine results and raw timings](bench/oss-suite/engine-kernels/RESULTS.md)
+include stock baselines, call verification and regressions.
+
+[Compare Arvel, C, C++, Rust and Zig](bench/oss-suite/score-pipeline/README.md)
+on token selection with llama.cpp, SQLite, DuckDB, Redis, Zstandard and TCP.
+The [measured results](bench/oss-suite/score-pipeline/RESULTS.md) separate
+in-memory scans from application timings and include all five implementations.
+
+[Run Arvel inside zlib](bench/oss-suite/zlib/README.md) to compare the original
+Adler-32 checksum with an Arvel SIMD implementation. The harness checks
+compressed output, round trips and corrupt data, then measures checksum,
+compression and decompression separately.
+
 ## Core Architectural Pillars
 
 - **Zero-GC, Zero-Lifetime-Annotation Memory Safety:** Explicit parameter conventions (`let`, `inout`, `sink`, `yield`), function-local Law of Exclusivity, 64-bit generational `Arena[T]`/`Handle[T]` with `freeze` scopes, and opt-in Biased Reference Counting (`Shared[T]`).

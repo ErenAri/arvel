@@ -11,6 +11,7 @@ use std::time::Instant;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum LinkProfile {
+    Instrumented,
     /// Dev profile: Split DWARF (`-gsplit-dwarf` on ELF) + component dynamic linking support.
     Dev,
     /// Release profile: static/ThinLTO optimized executable.
@@ -114,6 +115,12 @@ impl LinkerDriver for MoldDriver {
         let t0 = Instant::now();
         let mut cmd = Command::new(clang);
         cmd.arg("-fuse-ld=mold");
+        if req.profile == LinkProfile::Instrumented {
+            cmd.arg("-fprofile-generate");
+            if let Some(dir) = std::env::var_os("ARVEL_CLANG_RESOURCE_DIR") {
+                cmd.arg("-resource-dir").arg(dir);
+            }
+        }
         if req.kind == LinkKind::SharedLib {
             cmd.arg("-shared");
         } else if req.split_dwarf {

@@ -1806,7 +1806,11 @@ fn lower_expr(
                     .push_inst(AirOp::PtrToInt, 0, prim::I64, slot.0, 0, b.cur_block);
                 arg_ids.insert(0, slot_i64);
             }
-            let call_ret_ty = env.fn_ret_types.get(cname).copied().unwrap_or(prim::I64);
+            let call_ret_ty = match cname {
+                "rt_f32_get" => prim::F32,
+                "rt_f64_get" => prim::F64,
+                _ => env.fn_ret_types.get(cname).copied().unwrap_or(prim::I64),
+            };
             emit_call_sym(b, cname, &arg_ids, call_ret_ty)
         }
         NodeTag::Block => lower_block(b, ast, src, expr, env),

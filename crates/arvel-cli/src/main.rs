@@ -6,7 +6,7 @@ mod pipeline;
 
 use arvel_base::FileId;
 use arvel_link::LinkKind;
-use arvel_llvm_bridge::CodegenTier;
+use arvel_llvm_bridge::{CodegenTier, Pgo};
 use arvel_query::Durability;
 use arvel_sema::{SourceInput, Workspace};
 use arvel_syntax::FileKind;
@@ -128,8 +128,9 @@ fn print_usage() {
     eprintln!("  arvel daemon <start|stop|status> [dir]");
     eprintln!("  arvel parse  [dir-or-file] [--timings] [--threads N]");
     eprintln!("  arvel check  [dir-or-file] [--daemon] [--locked] [--timings] [--incremental-stats] [--bench-edit] [--threads N]");
-    eprintln!("  arvel build  [dir-or-file] [--release] [--lib] [--crate-type=cdylib|staticlib] [--emit-c-header <path.h>] [--locked] [--tier1|--tier2] [-g] [--timings] [--out <exe>] [--threads N]");
+    eprintln!("  arvel build  [dir-or-file] [--release] [--lib [--no-alloc] [--no-block]] [--explain-scans] [--no-loop-scans] [--crate-type=cdylib|staticlib] [--emit-c-header <path.h>] [--emit-llvm-dir <dir>] [--locked] [--tier1|--tier2] [-g] [--timings] [--out <exe>] [--threads N]");
     eprintln!("  arvel run    [dir-or-file] [--release] [--locked] [--tier1|--tier2] [--timings]");
+    eprintln!("  Linux release builds: --profile-generate or --profile-use <merged.profdata>");
     eprintln!("  arvel test   [dir-or-file] [--release] [--locked]");
 }
 
@@ -251,9 +252,15 @@ fn run_cli() -> ExitCode {
     let mut is_lib_build = false;
     let mut crate_type: Option<LinkKind> = None;
     let mut emit_c_header: Option<PathBuf> = None;
+    let mut emit_llvm_dir: Option<PathBuf> = None;
     let mut timings = false;
     let mut inc_stats = false;
     let mut bench_edit = false;
+    let mut pgo = None;
+    let mut no_alloc = false;
+    let mut no_block = false;
+    let mut explain_scans = false;
+    let mut no_loop_scans = false;
     let mut release = false;
     let mut debug_info = false;
     let mut check_only = false;
@@ -270,6 +277,34 @@ fn run_cli() -> ExitCode {
             "--timings" => timings = true,
             "--incremental-stats" => inc_stats = true,
             "--bench-edit" => bench_edit = true,
+            "--no-alloc" => no_alloc = true,
+            "--profile-generate" | "--profile-use" => {
+                if pgo.is_some() {
+                    eprintln!("choose only one of --profile-generate or --profile-use <file>");
+                    return ExitCode::FAILURE;
+                }
+                pgo = Some(if args[i] == "--profile-generate" {
+                    Pgo::Generate
+                } else {
+                    i += 1;
+                    let Some(path) = args.get(i).map(PathBuf::from).filter(|p| p.is_file()) else {
+                        eprintln!("--profile-use requires an existing merged .profdata file");
+                        return ExitCode::FAILURE;
+                    };
+                    Pgo::Use(path)
+                });
+            }
+            "--no-block" => no_block = true,
+            "--explain-scans" => explain_scans = true,
+            "--no-loop-scans" => no_loop_scans = true,
+            "--emit-llvm-dir" => {
+                i += 1;
+                let Some(path) = args.get(i).filter(|s| !s.is_empty() && !s.starts_with('-')) else {
+                    eprintln!("--emit-llvm-dir needs an output directory");
+                    return ExitCode::FAILURE;
+                };
+                emit_llvm_dir = Some(PathBuf::from(path));
+            }
             "--release" => release = true,
             "--check" => check_only = true,
             "--locked" => locked = true,
@@ -366,6 +401,21 @@ fn run_cli() -> ExitCode {
         i += 1;
     }
 
+    if pgo.is_some() && (!cfg!(target_os = "linux") || cmd != "build" || !release
+        || debug_info || bench_edit || tier_override == Some(CodegenTier::Tier1Dev)
+        || crate_type == Some(LinkKind::StaticLib))
+    {
+        eprintln!("PGO requires a Linux release executable or shared library build without debug or edit mode");
+        return ExitCode::FAILURE;
+    }
+    if (emit_llvm_dir.is_some() || explain_scans || no_loop_scans) && (cmd != "build" || bench_edit) {
+        eprintln!("--emit-llvm-dir, --explain-scans and --no-loop-scans require build without --bench-edit");
+        return ExitCode::FAILURE;
+    }
+    if (no_alloc || no_block) && (cmd != "build" || !is_lib_build || bench_edit) {
+        eprintln!("--no-alloc and --no-block require build --lib without --bench-edit");
+        return ExitCode::FAILURE;
+    }
     if let Some(n) = threads {
         let _ = rayon::ThreadPoolBuilder::new().num_threads(n).build_global();
     }
@@ -704,12 +754,18 @@ fn run_cli() -> ExitCode {
                 None
             };
             let opts = BuildOptions {
+                pgo,
                 tier,
                 release,
                 debug_info,
                 timings,
                 inc_stats,
                 bench_edit,
+                no_alloc,
+                no_block,
+                explain_scans,
+                no_loop_scans,
+                emit_llvm_dir,
                 out_exe,
                 target_cpu,
                 lib_kind,
