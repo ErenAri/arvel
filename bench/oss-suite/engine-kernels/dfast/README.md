@@ -37,7 +37,36 @@ call totals, exact compressed output (1,223,911 bytes) and round trip after
 timing. The stock frame SHA-256 is
 `6be1d3c611a8ead49df88b459312551c1e3d7db1584c4cac91a4ceae61c8bdec`.
 
-## Measurements
+## Current implementation
+
+The current loop carries the next word and hash slot, then reads the
+long-table index alongside the short-table index on the next iteration.
+Only a short match needs an immediate lookahead read. This removes one
+loop-carried index. The resulting library passed the same differential
+checks. These are the [three follow-up runs](results/delayed/) in
+microseconds, using the same protocol as the first experiment below.
+
+| Engine | Stock | C | C++ | Rust | Zig | Arvel | Beats four peers | Beats stock |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| llama.cpp | 14850.63 | 13656.06 | 15315.85 | 12618.00 | 15150.44 | 12754.31 | 1/3 | 3/3 |
+| DuckDB | 4323.83 | 3288.07 | 3205.06 | 3221.67 | 3200.06 | 2966.26 | 3/3 | 3/3 |
+| Zstandard | 24769.69 | 24526.58 | 24464.38 | 25364.73 | 26850.70 | 25958.86 | 1/3 | 1/3 |
+| Redis | 884.61 | 641.99 | 617.75 | 617.49 | 646.81 | 508.43 | 3/3 | 3/3 |
+
+The Zstandard peer win and stock win occurred in different runs. No
+run beat both. The median paired difference against stock was 0.94%
+slower. The repeatability check failed on wall and CPU time.
+
+To isolate the loop change, a separate local pilot compared the initial
+and current Arvel libraries on the same level-3 input. After warmup, each
+group ran A-B-B-A with first implementation chosen randomly. Across 41
+groups per seed (981–983), the median ratio of current to initial total
+time per group was 0.968, 0.988 and 0.982. Every frame matched the stock
+digest. Only summary values were retained for this pilot. Host load varied
+between batches, so comparing absolute times across the two tables would
+overstate the gain.
+
+## Initial implementation at `07c1f5b`
 
 Arvel won against all four peers in three of six Zstandard runs and beat
 stock in two. For each seed, divide Arvel's median wall time by stock's
@@ -76,13 +105,14 @@ Use an available logical CPU in place of 2 if needed.
 set -e
 python -B "$suite/dfast/build_blocks.py" "$work/blocks"
 taskset -c 2 python -B "$suite/dfast/verify.py" "$work" "$work/blocks"
-for seed in 961 962 963 964 965 966; do
+for seed in 971 972 973; do
     taskset -c 2 python -Bu "$suite/run.py" "$work" "$work/model.gguf" \
         "$work/$seed.csv" --double-fast "$work/blocks" --seed "$seed"
 done
-python -B "$suite/report.py" --double-fast "$work"/96?.csv
-python -B "$suite/report.py" --double-fast --internal "$work"/96?.csv
+python -B "$suite/report.py" --double-fast "$work"/97?.csv
+python -B "$suite/report.py" --double-fast --internal "$work"/97?.csv
 ```
 
 To inspect the archived runs directly, use
-`python -B bench/oss-suite/engine-kernels/report.py --double-fast bench/oss-suite/engine-kernels/dfast/results/*.csv`.
+`python -B bench/oss-suite/engine-kernels/report.py --double-fast bench/oss-suite/engine-kernels/dfast/results/delayed/*.csv`.
+For the first implementation use `dfast/results/*.csv` instead.

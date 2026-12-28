@@ -68,7 +68,6 @@ fn arvel_double_fast(let ctx: i64) -> i64 {
         var next = ip +% 1;
         var word = rt_load_u64_le(let base +% ip);
         var long_slot = slot(let large, let word, let multi, let ls);
-        var long_idx = rt_load_u32(let long_slot);
         var curr = ip;
         var length: i64 = 0;
         var code: i64 = 0;
@@ -78,6 +77,7 @@ fn arvel_double_fast(let ctx: i64) -> i64 {
             let ahead = rt_load_u64_le(let base +% next);
             let next_slot = slot(let large, let ahead, let multi, let ls);
             let short_slot = slot(let small, let word, let prime, let ss);
+            let long_idx = rt_load_u32(let long_slot);
             let short_idx = rt_load_u32(let short_slot);
             rt_store_u32(let short_slot, let ip);
             rt_store_u32(let long_slot, let ip);
@@ -91,8 +91,8 @@ fn arvel_double_fast(let ctx: i64) -> i64 {
             if long_idx >= low && rt_load_u64_le(let base +% long_idx) == word {
                 length = 8 +% extend(let ptr +% 8, let base +% long_idx +% 8, let end -% ip -% 8);
             } else {
-                let future = rt_load_u32(let next_slot);
                 if short_idx >= low && rt_load_u32(let base +% short_idx) == (word & 4294967295) {
+                    let future = rt_load_u32(let next_slot);
                     candidate = short_idx;
                     length = 4 +% extend(let ptr +% 4, let base +% short_idx +% 4, let end -% ip -% 4);
                     if future > low && rt_load_u64_le(let base +% future) == ahead {
@@ -104,7 +104,6 @@ fn arvel_double_fast(let ctx: i64) -> i64 {
                         }
                     }
                 } else {
-                    long_idx = future;
                     long_slot = next_slot;
                     word = ahead;
                 }
