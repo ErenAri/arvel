@@ -1,11 +1,11 @@
 #!/bin/sh
 # =============================================================================
-# ARVEL V2-BOOTSTRAP-02 Stage 3 Conformance, Safety & V1 Oracle Suite (46 Tests)
+# ARVEL V2-BOOTSTRAP-02 Stage 3 Conformance, Safety & V1 Oracle Suite (52 Tests)
 #   - 32 Positive Execution & Runtime-Trap Programs (`arvel_self_gen2 == V1_ORACLE`)
 #     including non-zero 64-bit checksums, 64-bit generational Arena[T] + ABA +
 #     freeze/PinnedHandle, saturating arith (+| -| *|), and traps 101/102/103
 #   - 2 Stage-3 Syntax Tests (enum + match, Spec 01 Point.{ x, y } struct R/W)
-#   - 12 Negative Static Safety & Syntax Rejection Tests
+#   - 18 Negative Static Safety, Contract & Syntax Rejection Tests
 #     (E-SYN-001, E-SYN-002, E-SYN-004, E-SYN-005, E-MOD-001,
 #      E-MEM-001, E-MEM-003, E-MEM-008)
 # =============================================================================
@@ -93,6 +93,11 @@ run_neg_reject() {
     EC=$?
     set -e
     ERR=$(cat "$PDIR/err.log" | tr -d '\r\n')
+    if [ "$EXP_CODE" = "E-BOOT-001" ] && [ -s "$PDIR/out.bin" ]; then
+        echo "  [FAIL] $NAME emitted a binary despite the unsupported contract"
+        NEG_FAIL=$((NEG_FAIL + 1))
+        return
+    fi
     if [ "$EC" -ne 0 ] && echo "$ERR" | grep -q "$EXP_CODE"; then
         echo "  [PASS] $NAME (rejected exit=$EC, diag='$ERR')"
         NEG_PASS=$((NEG_PASS + 1))
@@ -106,6 +111,7 @@ echo "=== Part A: Stage 3 Positive Execution & Trap Differential Suite (34 Progr
 
 run_pos_diff 01_const_ret 0 1 << 'EOF'
 impl module s3::p01;
+// Attribute names such as @no_alloc in comments have no effect.
 fn main() -> i64 { 42 }
 EOF
 
@@ -624,7 +630,7 @@ fn main() -> i64 {
 }
 EOF
 
-echo "=== Part B: Stage 3 Negative Static Safety & Syntax Rejection Suite (12 Tests) ==="
+echo "=== Part B: Stage 3 Negative Static Safety, Contract & Syntax Rejection Suite (18 Tests) ==="
 
 run_neg_reject neg_01_braceless_if "E-SYN-001" << 'EOF'
 impl module bad::n01;
@@ -711,5 +717,12 @@ fn main() -> i64 {
 }
 EOF
 
-echo "=== STAGE3_SUITE_SUMMARY: positive=${POS_PASS}/34 (fail=${POS_FAIL}), negative=${NEG_PASS}/12 (fail=${NEG_FAIL}) ==="
+for contract in no_alloc no_block no_hidden_copy 'max_frame(16)' 'max_stack(256)' require_vectorization; do
+    run_neg_reject "unsupported_${contract%%(*}" "E-BOOT-001" <<EOF
+impl module s3::contract;
+@$contract fn main() -> i64 { 42 }
+EOF
+done
+
+echo "=== STAGE3_SUITE_SUMMARY: positive=${POS_PASS}/34 (fail=${POS_FAIL}), negative=${NEG_PASS}/18 (fail=${NEG_FAIL}) ==="
 [ "$POS_FAIL" -eq 0 ] && [ "$NEG_FAIL" -eq 0 ]

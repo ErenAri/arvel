@@ -406,7 +406,7 @@ jobs:
           echo "V3B3_RELEASE_BUNDLE_SMOKE: OK"
 
   bootstrap-01-to-03-linux-elf:
-    name: Linux ELF 0/1 Full Bootstrap (hex0 -> arvel-asm -> arvel-min -> arvel-self Gen1==Gen2 + Wheeler DDC + 46 Tests)
+    name: Linux ELF 0/1 Full Bootstrap (hex0 -> arvel-asm -> arvel-min -> arvel-self Gen1==Gen2 + Wheeler DDC + 52 Tests)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -430,6 +430,6 @@ jobs:
           sha256sum /tmp/arvel_bootstrap_out/arvel_self_gen1 /tmp/arvel_bootstrap_out/arvel_self_gen2 /tmp/arvel_self_ddc
           cmp -s /tmp/arvel_bootstrap_out/arvel_self_gen1 /tmp/arvel_self_ddc
           echo "WHEELER_DDC_VERIFIED: sha256(arvel_self_ddc) == sha256(arvel_self_gen1) == sha256(arvel_self_gen2)"
-      - name: Run 46-Test Stage 3 Conformance, Safety Rejection & V1 Oracle Differential Suite
+      - name: Run 52-Test Stage 3 Conformance, Safety Rejection & V1 Oracle Differential Suite
         run: |
           sh bootstrap/tests/stage3_suite.sh /tmp/arvel_bootstrap_out "$PWD/target/release/arvel" /tmp/arvel_stage3_tests
