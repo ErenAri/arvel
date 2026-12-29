@@ -125,3 +125,27 @@ from trusted builds. Logs are created exclusively and never overwritten.
   Model setup, database population, codec validation and server startup are
   outside the timers. Timing includes Python dispatch for each operation,
   plus a local socket round trip per Redis command.
+
+## Screen for regressions against a control build
+
+Use at least three independent launches of the same workload, host and
+build configuration. Include the previous Arvel binary as Control in
+every randomized launch. From this directory, replay the historical data with
+
+```sh
+python3 regression.py --limit-percent 10 metal-results/921.csv metal-results/922.csv metal-results/923.csv
+python3 regression.py --limit-percent 10 --double-fast scheduling/140[1-6].csv
+python3 test_regression.py
+```
+
+For each engine the script compares median elapsed time per operation
+against Control within each launch. Positive percentages mean slower.
+It exits 1 when a strict majority of launches for any engine exceed the
+specified tolerance and 2 for invalid input. It checks the peer matrix,
+fallbacks, repetitions and duplicate launch data. The operator must
+verify hardware, build provenance and independence separately.
+
+The 10 percent tolerance is a test fixture. Calibrate real limits on
+independent machines before using them for release decisions. CI replays
+archived data and injects a slowdown into one launch and then two.
+This checks detection logic. It does not time the current compiler.

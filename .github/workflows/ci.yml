@@ -30,6 +30,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      - name: Validate engine regression detection with seeded slowdowns
+        run: python3 -B bench/oss-suite/engine-kernels/test_regression.py
       - name: Install LLVM 22, Clang 22, CMake, Ninja, and mold
         run: |
           sudo apt-get update
