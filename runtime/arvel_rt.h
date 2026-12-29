@@ -78,7 +78,8 @@ void*       arvel_arena_try_get(ArvelArena* arena, ArvelHandle h);
 bool        arvel_arena_try_get2(ArvelArena* arena, ArvelHandle h1, ArvelHandle h2,
                                  void** out1, void** out2);
 
-/* Freeze + PinnedHandle[T]: 1 generation check on pin, 0% overhead on get_pinned */
+/* A pin is an index valid only in its original frozen arena. Reads check bounds
+ * and liveness, but cannot distinguish a recycled slot or a different arena. */
 ArvelPinnedHandle arvel_arena_pin(const ArvelArena* arena, ArvelHandle h);
 const void*       arvel_arena_get_pinned(const ArvelArena* arena, ArvelPinnedHandle ph);
 

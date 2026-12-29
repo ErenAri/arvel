@@ -1,6 +1,7 @@
 //! Unified ARVEL CLI (`parse`, `check`, `build`, `run`, `test`, `new`, `init`, `fmt`, `doc`, `daemon`).
 
 mod c_header;
+mod contracts;
 mod daemon;
 mod pipeline;
 
@@ -128,7 +129,7 @@ fn print_usage() {
     eprintln!("  arvel daemon <start|stop|status> [dir]");
     eprintln!("  arvel parse  [dir-or-file] [--timings] [--threads N]");
     eprintln!("  arvel check  [dir-or-file] [--daemon] [--locked] [--timings] [--incremental-stats] [--bench-edit] [--threads N]");
-    eprintln!("  arvel build  [dir-or-file] [--release] [--lib [--no-alloc] [--no-block] [--effect-root <export>...]] [--explain-scans] [--no-loop-scans] [--crate-type=cdylib|staticlib] [--emit-c-header <path.h>] [--emit-llvm-dir <dir>] [--locked] [--tier1|--tier2] [-g] [--timings] [--out <exe>] [--threads N]");
+    eprintln!("  arvel build  [dir-or-file] [--release] [--lib [--no-alloc] [--no-block] [--effect-root <export>...]] [--resource-report <dir>] [--explain-scans] [--no-loop-scans] [--crate-type=cdylib|staticlib] [--emit-c-header <path.h>] [--emit-llvm-dir <dir>] [--locked] [--tier1|--tier2] [-g] [--timings] [--out <exe>] [--threads N]");
     eprintln!("  arvel run    [dir-or-file] [--release] [--locked] [--tier1|--tier2] [--timings]");
     eprintln!("  Linux release builds: --profile-generate or --profile-use <merged.profdata>");
     eprintln!("  arvel test   [dir-or-file] [--release] [--locked]");
@@ -260,6 +261,7 @@ fn run_cli() -> ExitCode {
     let mut no_alloc = false;
     let mut no_block = false;
     let mut effect_roots = Vec::new();
+    let mut resource_report = None;
     let mut explain_scans = false;
     let mut no_loop_scans = false;
     let mut release = false;
@@ -296,6 +298,17 @@ fn run_cli() -> ExitCode {
                 });
             }
             "--no-block" => no_block = true,
+            "--resource-report" => {
+                i += 1;
+                let Some(dir) = args.get(i).filter(|s| !s.is_empty() && !s.starts_with('-')) else {
+                    eprintln!("--resource-report needs an output directory");
+                    return ExitCode::FAILURE;
+                };
+                if resource_report.replace(PathBuf::from(dir)).is_some() {
+                    eprintln!("only one --resource-report directory is allowed");
+                    return ExitCode::FAILURE;
+                }
+            }
             "--effect-root" => {
                 i += 1;
                 let Some(name) = args.get(i).filter(|s| !s.is_empty() && !s.starts_with('-')) else {
@@ -419,6 +432,10 @@ fn run_cli() -> ExitCode {
     }
     if (emit_llvm_dir.is_some() || explain_scans || no_loop_scans) && (cmd != "build" || bench_edit) {
         eprintln!("--emit-llvm-dir, --explain-scans and --no-loop-scans require build without --bench-edit");
+        return ExitCode::FAILURE;
+    }
+    if resource_report.is_some() && (cmd != "build" || bench_edit) {
+        eprintln!("--resource-report requires build without --bench-edit");
         return ExitCode::FAILURE;
     }
     if !effect_roots.is_empty() && !(no_alloc || no_block) {
@@ -777,6 +794,7 @@ fn run_cli() -> ExitCode {
                 no_alloc,
                 no_block,
                 effect_roots,
+                resource_report,
                 explain_scans,
                 no_loop_scans,
                 emit_llvm_dir,

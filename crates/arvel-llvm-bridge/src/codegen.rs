@@ -33,6 +33,8 @@ pub enum Pgo {
 
 #[derive(Clone, Debug)]
 pub struct CodegenConfig {
+    /// Request Clang's target-specific frame measurements for this object.
+    pub stack_usage: bool,
     pub pgo: Option<Pgo>,
     pub no_loop_scans: bool,
     pub tier: CodegenTier,
@@ -49,6 +51,7 @@ pub struct CodegenConfig {
 impl CodegenConfig {
     pub fn dev() -> Self {
         Self {
+            stack_usage: false,
             pgo: None,
             no_loop_scans: false,
             tier: CodegenTier::Tier1Dev,
@@ -63,6 +66,7 @@ impl CodegenConfig {
 
     pub fn dev_debug(source_file: impl Into<String>) -> Self {
         Self {
+            stack_usage: false,
             pgo: None,
             no_loop_scans: false,
             tier: CodegenTier::Tier1Dev,
@@ -77,6 +81,7 @@ impl CodegenConfig {
 
     pub fn release() -> Self {
         Self {
+            stack_usage: false,
             pgo: None,
             no_loop_scans: false,
             tier: CodegenTier::Tier2Release,
@@ -318,6 +323,20 @@ pub fn compile_canon_module_to_obj(
     let t0 = Instant::now();
     let mut cmd = Command::new(&clang);
     cmd.args(["-x", "ir", "-c"]);
+    if cfg.stack_usage {
+        let records = obj_path.with_extension("opt.yaml");
+        for file in [obj_path.with_extension("su"), records.clone()] {
+            if let Err(err) = fs::remove_file(file)
+                && err.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(format!("cannot clear previous resource measurements: {err}"));
+            }
+        }
+        let mut record_arg = std::ffi::OsString::from("-foptimization-record-file=");
+        record_arg.push(records);
+        cmd.args(["-fstack-usage", "-fsave-optimization-record",
+            "-foptimization-record-passes=regalloc|loop-vectorize|slp-vectorizer"]).arg(record_arg);
+    }
     match &cfg.pgo {
         Some(Pgo::Generate) => {
             cmd.arg("-fprofile-generate");

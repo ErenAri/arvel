@@ -1,7 +1,7 @@
 //! V1 Concurrency, Biased Reference Counting (BRC), and Step 0 Codegen Test Suite (30 tests).
 //!
 //! Verifies:
-//! - Step 0: Inline LLVM GEP intrinsics & `!invariant.load` on frozen arena reads,
+//! - Step 0: Inline LLVM GEP intrinsics and guarded frozen arena reads,
 //!   0 RC instructions emitted for plain MVS functions (`INV-03` VC #1).
 //! - Step 1 (`Shared[T]` / `Weak[T]` BRC):
 //!   - Single-thread lifecycle (`new`, `clone`, `drop`, `get`),
@@ -137,7 +137,7 @@ fn build_and_run_canon(
 }
 
 // =========================================================================
-// Step 0: Inline LLVM GEP Intrinsics, !invariant.load, Zero-RC MVS Proof
+// Step 0: Inline LLVM GEP Intrinsics, checked reads, Zero-RC MVS Proof
 // =========================================================================
 
 #[test]
@@ -165,7 +165,34 @@ fn v1_01_step0_llvm_ir_emits_inline_buf_and_arena_geps() {
     assert!(ir.contains("define internal i64 @rt_buf_pop("));
     assert!(ir.contains("define internal i64 @rt_arena_get("));
     assert!(ir.contains("define internal i64 @rt_arena_get_pinned("));
-    assert!(ir.contains("!invariant.load !0"), "frozen arena read must carry !invariant.load metadata");
+    assert!(ir.contains("call ptr @arvel.checked.word"));
+    assert!(ir.contains("call i64 @rt_arena_get_pinned_ptr"));
+}
+
+#[test]
+fn c_arena_validates_slots_before_word_access() {
+    for (i, (op, expected)) in [
+        ("arvel_arena_get_pinned(a, ARVEL_PINNED_INVALID);", 103),
+        ("arvel_arena_remove(a, h, NULL); arvel_arena_get_pinned(a, pin);", 103),
+        ("arvel_arena_get_pinned_word(a, pin, 1);", 103),
+        ("arvel_arena_set_word(a, h, 1, 9);", 103),
+        ("arvel_arena_insert_words(arvel_arena_new(33, 1, 1), 0, 0, 0, 0);", 103),
+        ("if (arvel_arena_swap_words_2(a, first, h, 0, 99, 1, 88)) return 2;", 0),
+    ].iter().enumerate() {
+        let (code, _, err) = run_v1_c_harness(&format!("word_guard_{i}"), &format!(r#"
+int main(void) {{
+    ArvelArena* a = arvel_arena_new(9, 2, 1);
+    ArvelHandle first = arvel_arena_insert_words(a, 11, 0, 0, 0);
+    ArvelHandle h = arvel_arena_insert_words(a, 42, 0, 0, 0);
+    ArvelPinnedHandle pin = arvel_arena_pin(a, h);
+    if (arvel_arena_get_pinned_word(a, pin, 0) != 42) return 1;
+    {op}
+    if (arvel_arena_get_word(a, first, 0) != 11) return 3;
+    arvel_arena_drop(a);
+    return 0;
+}}"#));
+        assert_eq!(code, *expected, "{op} {err}");
+    }
 }
 
 #[test]
@@ -950,7 +977,7 @@ int main(void) {
 fn v1_27_parallel_freeze_pinned_handle_zero_cost_reads() {
     // Populate an Arena with 10,000 i64 nodes, pin all handles (simulating `freeze arena as ro`),
     // then spawn 4 worker threads in `task.scope` that concurrently read all 10,000 nodes via
-    // `arvel_arena_get_pinned` (0 generation checks, 0 locks, 0 atomics!) and verify bit-exact sum!
+    // `arvel_arena_get_pinned` (slot and liveness checks) and verify bit-exact sum!
     let (code, out, err) = run_v1_c_harness(
         "conc_27_freeze_parallel_reads",
         r#"

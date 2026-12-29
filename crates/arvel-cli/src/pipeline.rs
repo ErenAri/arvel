@@ -19,6 +19,7 @@ use std::time::Instant;
 pub struct BuildOptions {
     pub pgo: Option<arvel_llvm_bridge::Pgo>,
     pub no_block: bool,
+    pub resource_report: Option<PathBuf>,
     pub effect_roots: Vec<String>,
     pub explain_scans: bool,
     pub no_loop_scans: bool,
@@ -37,89 +38,6 @@ pub struct BuildOptions {
 
 pub struct BuildSummary {
     pub exe_path: PathBuf,
-}
-
-// By default check every lowered body. Scoped checks use the library's export
-// list and follow direct calls, including private helpers and specializations.
-fn check_kernel_effects(
-    modules: &[(String, CanonModule)],
-    exports: &[String],
-    roots: &[String],
-    no_block: bool,
-) -> Result<(), String> {
-    let flag = if no_block { "--no-block" } else { "--no-alloc" };
-    let mut local = FxHashMap::default();
-    let mut public = FxHashMap::default();
-    let mut queue = std::collections::VecDeque::new();
-    let mut parents = FxHashMap::default();
-    for (m, (_, module)) in modules.iter().enumerate() {
-        for (i, f) in module.functions.iter().enumerate() {
-            let id = (m, i);
-            if local.insert((m, f.name.as_str()), id).is_some() {
-                return Err(format!("{flag}: ambiguous function {}", f.name));
-            }
-            if f.is_exported && exports.binary_search(&f.name).is_ok()
-                && public.insert(f.name.as_str(), id).is_some()
-            {
-                return Err(format!("{flag}: ambiguous export {}", f.name));
-            }
-            if roots.is_empty() {
-                queue.push_back(id);
-                parents.insert(id, None);
-            }
-        }
-    }
-    for name in roots {
-        let Some(&id) = public.get(name.as_str()) else {
-            return Err(format!("{flag}: --effect-root {name} is not a defined library export"));
-        };
-        if parents.insert(id, None).is_none() {
-            queue.push_back(id);
-        }
-    }
-    // Mark on enqueue to terminate on cycles and retain a shortest diagnostic path.
-    while let Some(id @ (m, i)) = queue.pop_front() {
-        let f = &modules[m].1.functions[i];
-        for inst in f.blocks.iter().flat_map(|b| &b.insts) {
-            if let CanonOp::Call { callee, .. } = &inst.op {
-                let name = callee.as_str();
-                if let Some(&target) = local.get(&(m, name)).or_else(|| public.get(name)) {
-                    if let std::collections::hash_map::Entry::Vacant(entry) = parents.entry(target) {
-                        entry.insert(Some(id));
-                        queue.push_back(target);
-                    }
-                    continue;
-                }
-            }
-            let reason = match &inst.op {
-                CanonOp::ArenaNew { .. } | CanonOp::ArenaInsert { .. } => "arena allocation or growth",
-                CanonOp::ArenaDrop { .. } | CanonOp::ArenaPin { .. }
-                | CanonOp::ArenaRemove { .. } | CanonOp::ArenaGetChecked { .. }
-                | CanonOp::ArenaGetPinned { .. } | CanonOp::ArenaContains { .. }
-                | CanonOp::AtomicLoad { .. } | CanonOp::AtomicStore { .. }
-                | CanonOp::Fence { .. } if no_block => "unclassified arena or synchronization operation",
-                CanonOp::Call { callee, .. } => match callee.as_str() {
-                    "rt_popcount64" | "rt_ctz64" | "rt_load_u64_le" | "rt_load_u32"
-                    | "rt_store_u32" | "rt_store_u64_le" | "rt_lshr64" | "pal_memcpy"
-                    | "pal_load_u8" | "rt_f32_mul" | "rt_f32_add" | "rt_store_i64"
-                    | "simd_popcount512_blocks" | "simd_u8x32_match"
-                    | "simd_u8x32_eq_mask" | "simd_f32_dot32_blocks" => continue,
-                    name if arvel_abi::canon_ir::slice_intrinsic(name).is_some() => continue,
-                    name => name,
-                },
-                _ => continue,
-            };
-            let mut path = Vec::new();
-            let mut cursor = Some(id);
-            while let Some(node @ (pkg, index)) = cursor {
-                path.push(format!("{}::{}", modules[pkg].0, modules[pkg].1.functions[index].name));
-                cursor = parents[&node];
-            }
-            path.reverse();
-            return Err(format!("{flag}: {} cannot certify {reason}", path.join(" -> ")));
-        }
-    }
-    Ok(())
 }
 
 fn find_runtime_c() -> Option<PathBuf> {
@@ -331,9 +249,11 @@ pub fn run_build_pipeline(
         .find(|(_, _, _, k, _)| *k == FileKind::Impl)
         .map(|(_, p, _, _, _)| p.to_string_lossy().into_owned());
     // Pass 1: Ingest all struct/enum/const definitions across the workspace before resolving `sret` fns
+    let mut contracts = crate::contracts::Contracts::default();
     let mut parsed_for_sret = Vec::with_capacity(loaded.len());
     for (fid, p, pkg, kind, txt) in loaded {
         let parsed = arvel_syntax::parse_file(fid, &txt);
+        contracts.collect(&parsed.ast, &txt, &top_level_items(&parsed.ast))?;
         type_env.ingest_types(&parsed.ast, &txt);
         parsed_for_sret.push((fid, p, pkg, kind, txt, parsed));
     }
@@ -541,7 +461,13 @@ pub fn run_build_pipeline(
         }
     }
     if opts.no_alloc || opts.no_block {
-        check_kernel_effects(&cmods, &exported_symbols, &opts.effect_roots, opts.no_block)?;
+        crate::contracts::check_kernel_effects(&cmods, &exported_symbols, &opts.effect_roots,
+            crate::contracts::Scope::Library(opts.no_block))?;
+    }
+    contracts.check(&cmods, &exported_symbols)?;
+    cg_cfg.stack_usage = contracts.needs_machine_data() || opts.resource_report.is_some();
+    if cg_cfg.stack_usage && !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        return Err("machine contracts and --resource-report require Linux x86-64".into());
     }
     if let Some(dir) = &opts.emit_llvm_dir {
         std::fs::create_dir_all(dir)
@@ -570,6 +496,9 @@ pub fn run_build_pipeline(
         })
         .collect();
     let pkg_objs = cg_results?;
+    if cg_cfg.stack_usage {
+        contracts.inspect(&cmods, &pkg_objs, opts.resource_report.as_deref())?;
+    }
     let codegen_ms = t_cg.elapsed().as_secs_f64() * 1000.0;
 
     let link_kind = opts.lib_kind.unwrap_or(LinkKind::Executable);
@@ -696,44 +625,4 @@ pub fn run_build_pipeline(
     }
 
     Ok(BuildSummary { exe_path })
-}
-
-#[cfg(test)]
-mod effect_tests {
-    use super::*;
-
-    fn function(name: &str, callees: &[&str]) -> CanonFn {
-        let insts = callees.iter().enumerate().map(|(i, name)| CanonInst {
-            id: i as u32,
-            ty: CanonTy::Void,
-            op: CanonOp::Call { callee: (*name).into(), args: vec![] },
-        }).collect();
-        CanonFn {
-            name: name.into(), params: vec![], ret_ty: CanonTy::Void,
-            blocks: vec![CanonBlock { id: 0, insts }], is_exported: true,
-        }
-    }
-
-    #[test]
-    fn recursive_cross_package_effects_check_all_reachable_edges() {
-        let mut modules = vec![
-            ("entry".into(), CanonModule {
-                functions: vec![function("run", &["work"]), function("other", &["pal_alloc"])],
-                ..Default::default()
-            }),
-            ("helpers".into(), CanonModule {
-                functions: vec![function("work", &["run"])],
-                ..Default::default()
-            }),
-        ];
-        let exports = ["other".into(), "run".into(), "work".into()];
-        let roots = ["run".into()];
-        check_kernel_effects(&modules, &exports, &roots, true).unwrap();
-        modules[1].1.functions[0] = function("work", &["run", "pal_unknown_effect"]);
-        let err = check_kernel_effects(&modules, &exports, &roots, false).unwrap_err();
-        assert!(err.contains("entry::run -> helpers::work cannot certify pal_unknown_effect"), "{err}");
-        modules[1].1.functions[0].is_exported = false;
-        let err = check_kernel_effects(&modules, &exports, &roots, false).unwrap_err();
-        assert!(err.contains("entry::run cannot certify work"), "{err}");
-    }
 }

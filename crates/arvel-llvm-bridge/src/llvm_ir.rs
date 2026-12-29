@@ -424,110 +424,54 @@ ok:
   ret i64 0
 }
 
-define internal i64 @rt_arena_get(i64 %a, i64 %h, i64 %word) alwaysinline {
+define internal ptr @arvel.checked.word(i64 %a, i64 %slot, i64 %word) alwaysinline {
 entry:
   %ap = inttoptr i64 %a to ptr
-  %idx64 = and i64 %h, 4294967295
-  %idx32 = trunc i64 %idx64 to i32
-  %hm64 = lshr i64 %h, 32
-  %hm32 = trunc i64 %hm64 to i32
-  %len_p = getelementptr inbounds i8, ptr %ap, i64 24
-  %len32 = load i32, ptr %len_p, align 4, !tbaa !15
-  %oob = icmp uge i32 %idx32, %len32
-  br i1 %oob, label %trap, label %chk_gen, !prof !8
-chk_gen:
-  %meta_p = getelementptr inbounds i8, ptr %ap, i64 8
-  %meta = load ptr, ptr %meta_p, align 8, !tbaa !15
-  %mp = getelementptr inbounds i32, ptr %meta, i64 %idx64
-  %cur_m = load i32, ptr %mp, align 4, !tbaa !16
-  %bad = icmp ne i32 %cur_m, %hm32
-  br i1 %bad, label %trap, label %ok, !prof !8
+  %ep = getelementptr inbounds i8, ptr %ap, i64 32
+  %size = load i32, ptr %ep, align 4, !tbaa !15
+  %words = lshr i32 %size, 3
+  %n = zext i32 %words to i64
+  %valid = icmp ult i64 %word, %n
+  br i1 %valid, label %ok, label %trap, !prof !9
 trap:
   call void @arvel_trap_arena_stale()
   unreachable
 ok:
-  %vals = load ptr, ptr %ap, align 8, !tbaa !15
-  %esz_p = getelementptr inbounds i8, ptr %ap, i64 32
-  %esz32 = load i32, ptr %esz_p, align 4, !invariant.load !0, !tbaa !15
-  %esz64 = zext i32 %esz32 to i64
-  %byte_off = mul nuw i64 %idx64, %esz64
-  %slot_p = getelementptr inbounds i8, ptr %vals, i64 %byte_off
-  %wp = getelementptr inbounds i64, ptr %slot_p, i64 %word
-  %res = load i64, ptr %wp, align 8, !tbaa !17
+  %p = inttoptr i64 %slot to ptr
+  %wp = getelementptr inbounds i64, ptr %p, i64 %word
+  ret ptr %wp
+}
+
+define internal i64 @rt_arena_get(i64 %a, i64 %h, i64 %word) alwaysinline {
+entry:
+  %slot = call i64 @rt_arena_get_ptr(i64 %a, i64 %h)
+  %wp = call ptr @arvel.checked.word(i64 %a, i64 %slot, i64 %word)
+  %res = load i64, ptr %wp, align 1, !tbaa !17
   ret i64 %res
 }
 
 define internal i64 @rt_arena_set(i64 %a, i64 %h, i64 %word, i64 %val) alwaysinline {
 entry:
-  %ap = inttoptr i64 %a to ptr
-  %idx64 = and i64 %h, 4294967295
-  %idx32 = trunc i64 %idx64 to i32
-  %hm64 = lshr i64 %h, 32
-  %hm32 = trunc i64 %hm64 to i32
-  %len_p = getelementptr inbounds i8, ptr %ap, i64 24
-  %len32 = load i32, ptr %len_p, align 4, !tbaa !15
-  %oob = icmp uge i32 %idx32, %len32
-  br i1 %oob, label %trap, label %chk_gen, !prof !8
-chk_gen:
-  %meta_p = getelementptr inbounds i8, ptr %ap, i64 8
-  %meta = load ptr, ptr %meta_p, align 8, !tbaa !15
-  %mp = getelementptr inbounds i32, ptr %meta, i64 %idx64
-  %cur_m = load i32, ptr %mp, align 4, !tbaa !16
-  %bad = icmp ne i32 %cur_m, %hm32
-  br i1 %bad, label %trap, label %ok, !prof !8
-trap:
-  call void @arvel_trap_arena_stale()
-  unreachable
-ok:
-  %vals = load ptr, ptr %ap, align 8, !tbaa !15
-  %esz_p = getelementptr inbounds i8, ptr %ap, i64 32
-  %esz32 = load i32, ptr %esz_p, align 4, !invariant.load !0, !tbaa !15
-  %esz64 = zext i32 %esz32 to i64
-  %byte_off = mul nuw i64 %idx64, %esz64
-  %slot_p = getelementptr inbounds i8, ptr %vals, i64 %byte_off
-  %wp = getelementptr inbounds i64, ptr %slot_p, i64 %word
-  store i64 %val, ptr %wp, align 8, !tbaa !17
+  %slot = call i64 @rt_arena_get_ptr(i64 %a, i64 %h)
+  %wp = call ptr @arvel.checked.word(i64 %a, i64 %slot, i64 %word)
+  store i64 %val, ptr %wp, align 1, !tbaa !17
   ret i64 0
 }
 
 define internal i64 @rt_arena_pin(i64 %a, i64 %h) alwaysinline {
 entry:
-  %is_zero = icmp eq i64 %h, 0
-  br i1 %is_zero, label %invalid, label %chk_len, !prof !8
-chk_len:
-  %ap = inttoptr i64 %a to ptr
-  %idx64 = and i64 %h, 4294967295
-  %idx32 = trunc i64 %idx64 to i32
-  %hm64 = lshr i64 %h, 32
-  %hm32 = trunc i64 %hm64 to i32
-  %len_p = getelementptr inbounds i8, ptr %ap, i64 24
-  %len32 = load i32, ptr %len_p, align 4, !invariant.load !0, !tbaa !15
-  %oob = icmp uge i32 %idx32, %len32
-  br i1 %oob, label %invalid, label %chk_gen, !prof !8
-chk_gen:
-  %meta_p = getelementptr inbounds i8, ptr %ap, i64 8
-  %meta = load ptr, ptr %meta_p, align 8, !invariant.load !0, !tbaa !15
-  %mp = getelementptr inbounds i32, ptr %meta, i64 %idx64
-  %cur_m = load i32, ptr %mp, align 4, !invariant.load !0, !tbaa !16
-  %ok = icmp eq i32 %cur_m, %hm32
-  br i1 %ok, label %valid, label %invalid, !prof !9
-valid:
-  ret i64 %idx64
-invalid:
-  ret i64 -1
+  %live = call i64 @rt_arena_contains(i64 %a, i64 %h)
+  %ok = icmp ne i64 %live, 0
+  %idx = and i64 %h, 4294967295
+  %result = select i1 %ok, i64 %idx, i64 -1
+  ret i64 %result
 }
 
 define internal i64 @rt_arena_get_pinned(i64 %a, i64 %ph, i64 %word) alwaysinline {
 entry:
-  %ap = inttoptr i64 %a to ptr
-  %vals = load ptr, ptr %ap, align 8, !invariant.load !0, !tbaa !15
-  %esz_p = getelementptr inbounds i8, ptr %ap, i64 32
-  %esz32 = load i32, ptr %esz_p, align 4, !invariant.load !0, !tbaa !15
-  %esz64 = zext i32 %esz32 to i64
-  %byte_off = mul nuw i64 %ph, %esz64
-  %slot_p = getelementptr inbounds i8, ptr %vals, i64 %byte_off
-  %wp = getelementptr inbounds i64, ptr %slot_p, i64 %word
-  %res = load i64, ptr %wp, align 8, !invariant.load !0, !tbaa !17
+  %slot = call i64 @rt_arena_get_pinned_ptr(i64 %a, i64 %ph)
+  %wp = call ptr @arvel.checked.word(i64 %a, i64 %slot, i64 %word)
+  %res = load i64, ptr %wp, align 1, !tbaa !17
   ret i64 %res
 }
 
@@ -736,29 +680,18 @@ slow:
 
 define internal i64 @rt_arena_get_ptr(i64 %a, i64 %h) alwaysinline {
 entry:
-  %ap = inttoptr i64 %a to ptr
-  %idx64 = and i64 %h, 4294967295
-  %idx32 = trunc i64 %idx64 to i32
-  %hm64 = lshr i64 %h, 32
-  %hm32 = trunc i64 %hm64 to i32
-  %len_p = getelementptr inbounds i8, ptr %ap, i64 24
-  %len32 = load i32, ptr %len_p, align 4, !tbaa !15
-  %oob = icmp uge i32 %idx32, %len32
-  br i1 %oob, label %trap, label %chk_gen, !prof !8
-chk_gen:
-  %meta_p = getelementptr inbounds i8, ptr %ap, i64 8
-  %meta = load ptr, ptr %meta_p, align 8, !tbaa !15
-  %mp = getelementptr inbounds i32, ptr %meta, i64 %idx64
-  %cur_m = load i32, ptr %mp, align 4, !tbaa !16
-  %bad = icmp ne i32 %cur_m, %hm32
-  br i1 %bad, label %trap, label %ok, !prof !8
+  %live = call i64 @rt_arena_contains(i64 %a, i64 %h)
+  %ok = icmp ne i64 %live, 0
+  br i1 %ok, label %read, label %trap, !prof !9
 trap:
   call void @arvel_trap_arena_stale()
   unreachable
-ok:
+read:
+  %ap = inttoptr i64 %a to ptr
+  %idx64 = and i64 %h, 4294967295
   %vals = load ptr, ptr %ap, align 8, !tbaa !15
   %esz_p = getelementptr inbounds i8, ptr %ap, i64 32
-  %esz32 = load i32, ptr %esz_p, align 4, !invariant.load !0, !tbaa !15
+  %esz32 = load i32, ptr %esz_p, align 4, !tbaa !15
   %esz64 = zext i32 %esz32 to i64
   %byte_off = mul nuw i64 %idx64, %esz64
   %slot_p = getelementptr inbounds i8, ptr %vals, i64 %byte_off
@@ -768,32 +701,12 @@ ok:
 
 define internal i64 @rt_arena_set_ptr(i64 %a, i64 %h, i64 %elem) alwaysinline {
 entry:
+  %slot = call i64 @rt_arena_get_ptr(i64 %a, i64 %h)
+  %slot_p = inttoptr i64 %slot to ptr
   %ap = inttoptr i64 %a to ptr
-  %idx64 = and i64 %h, 4294967295
-  %idx32 = trunc i64 %idx64 to i32
-  %hm64 = lshr i64 %h, 32
-  %hm32 = trunc i64 %hm64 to i32
-  %len_p = getelementptr inbounds i8, ptr %ap, i64 24
-  %len32 = load i32, ptr %len_p, align 4, !tbaa !15
-  %oob = icmp uge i32 %idx32, %len32
-  br i1 %oob, label %trap, label %chk_gen, !prof !8
-chk_gen:
-  %meta_p = getelementptr inbounds i8, ptr %ap, i64 8
-  %meta = load ptr, ptr %meta_p, align 8, !tbaa !15
-  %mp = getelementptr inbounds i32, ptr %meta, i64 %idx64
-  %cur_m = load i32, ptr %mp, align 4, !tbaa !16
-  %bad = icmp ne i32 %cur_m, %hm32
-  br i1 %bad, label %trap, label %ok, !prof !8
-trap:
-  call void @arvel_trap_arena_stale()
-  unreachable
-ok:
-  %vals = load ptr, ptr %ap, align 8, !tbaa !15
   %esz_p = getelementptr inbounds i8, ptr %ap, i64 32
-  %esz32 = load i32, ptr %esz_p, align 4, !invariant.load !0, !tbaa !15
+  %esz32 = load i32, ptr %esz_p, align 4, !tbaa !15
   %esz64 = zext i32 %esz32 to i64
-  %byte_off = mul nuw i64 %idx64, %esz64
-  %slot_p = getelementptr inbounds i8, ptr %vals, i64 %byte_off
   %src_p = inttoptr i64 %elem to ptr
   call void @llvm.memcpy.p0.p0.i64(ptr %slot_p, ptr %src_p, i64 %esz64, i1 false)
   ret i64 0
@@ -801,14 +714,33 @@ ok:
 
 define internal i64 @rt_arena_get_pinned_ptr(i64 %a, i64 %ph) alwaysinline {
 entry:
+  %null = icmp eq i64 %a, 0
+  br i1 %null, label %trap, label %bounds, !prof !8
+bounds:
   %ap = inttoptr i64 %a to ptr
-  %vals = load ptr, ptr %ap, align 8, !invariant.load !0, !tbaa !15
-  %esz_p = getelementptr inbounds i8, ptr %ap, i64 32
-  %esz32 = load i32, ptr %esz_p, align 4, !invariant.load !0, !tbaa !15
-  %esz64 = zext i32 %esz32 to i64
-  %byte_off = mul nuw i64 %ph, %esz64
-  %slot_p = getelementptr inbounds i8, ptr %vals, i64 %byte_off
-  %res = ptrtoint ptr %slot_p to i64
+  %lp = getelementptr inbounds i8, ptr %ap, i64 24
+  %len = load i32, ptr %lp, align 4, !tbaa !15
+  %n = zext i32 %len to i64
+  %valid = icmp ult i64 %ph, %n
+  br i1 %valid, label %check, label %trap, !prof !9
+check:
+  %mp = getelementptr inbounds i8, ptr %ap, i64 8
+  %meta = load ptr, ptr %mp, align 8, !tbaa !15
+  %slot = getelementptr inbounds i32, ptr %meta, i64 %ph
+  %generation = load i32, ptr %slot, align 4, !tbaa !16
+  %live = trunc i32 %generation to i1
+  br i1 %live, label %read, label %trap, !prof !9
+trap:
+  call void @arvel_trap_arena_stale()
+  unreachable
+read:
+  %vals = load ptr, ptr %ap, align 8, !tbaa !15
+  %ep = getelementptr inbounds i8, ptr %ap, i64 32
+  %size = load i32, ptr %ep, align 4, !tbaa !15
+  %stride = zext i32 %size to i64
+  %off = mul nuw i64 %ph, %stride
+  %p = getelementptr inbounds i8, ptr %vals, i64 %off
+  %res = ptrtoint ptr %p to i64
   ret i64 %res
 }
 

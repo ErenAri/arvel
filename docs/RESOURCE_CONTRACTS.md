@@ -1,0 +1,110 @@
+# Resource contracts on the development branch
+
+Run a full `arvel build` to enforce these attributes. Editor diagnostics,
+`check`, the edit benchmark and the separate bootstrap compiler do not
+establish these guarantees. Put attributes on top-level API declarations
+or implementations. Requirements accumulate and the smallest byte limit wins.
+
+```arvel
+api module demo::math;
+@no_alloc @no_block @no_hidden_copy @max_stack(256)
+pub fn increment(let n: i64) -> i64;
+```
+
+```arvel
+impl module demo::math;
+fn increment(let n: i64) -> i64 { return n +% 1; }
+```
+
+## Lowered code
+
+The [checker](../crates/arvel-cli/src/contracts.rs) follows direct calls
+through private helpers, recursive cycles and exported definitions in
+other packages. Failures include a path from a checked function. Unknown
+foreign calls fail even if their names suggest that they are pure. The
+trusted intrinsic list covers selected memory, scalar, slice and SIMD
+operations. Changes to their runtime implementations require a fresh audit.
+
+* `@no_alloc` rejects arena creation and insertion, explicit allocation calls
+  and calls outside the trusted set without a checked body.
+* `@no_block` additionally rejects unclassified synchronization and arena
+  operations. This gives no latency bound or scheduling guarantee.
+* `@no_hidden_copy` rejects implicit aggregate returns through `__sret` and
+  arena element insertion. Explicit `pal_memcpy` remains visible and allowed.
+  This limited check cannot rule out moves, spills or backend helper calls.
+
+The library flags `--no-alloc` and `--no-block` still select all lowered
+bodies unless narrowed by [effect roots](../examples/byte-scans/README.md).
+An effect root never disables a source annotation.
+
+## Linux x86-64 object checks
+
+Use Clang and GNU objdump. The [object checker](../crates/arvel-cli/src/contracts/machine.rs)
+examines compiler output before linking. It cannot account for later link
+transformations, signal handlers or other threads. Missing required evidence
+fails the build, including a required symbol removed by inlining.
+
+| Attribute | Required evidence |
+| --- | --- |
+| `@max_frame(N)` | Clang reports static stack usage of at most N bytes for this function. Excludes callees and may exclude red-zone storage. |
+| `@max_stack(N)` | A straight-line leaf with static usage plus 128 bytes for the entire SysV red zone and eight bytes for the incoming return address fits N. Calls, recursion, branches and dynamic frames are unsupported. |
+| `@require_vectorization` | Arvel recognized a vector scan or LLVM reported a vectorized loop, and the same symbol contains at least one supported packed instruction. This tests function-level evidence. It cannot identify which loop produced the instruction or guarantee a speedup. |
+
+Use plain unsigned decimal byte counts. For a vector failure, inspect
+`--explain-scans` and the optimization records from a build without that
+requirement. The opcode list covers a subset of AVX operations.
+
+## Reproduce a report
+
+From the repository root with a fresh output directory name, run
+
+```sh
+cargo build --locked --release -p arvel-cli
+target/release/arvel build examples/byte-scans --lib --release \
+  --target-cpu=x86-64-v3 --no-alloc --no-block \
+  --resource-report target/scan-resources --out target/scans.so
+cargo test --locked --release -p arvel-cli --test v5_perf_breakthrough_suite contracts
+```
+
+`functions.tsv` schema 1 has one row per lowered function. Use the header
+to locate fields. `NA` means unavailable. The accompanying `.asm` and
+`.opt.yaml` files preserve the disassembly and compiler remarks.
+
+* `frame_bytes` comes from Clang. Instruction, RSP reference and packed
+  operation counts are static disassembly counts, including possible padding.
+  Stack references alone cannot identify spills.
+* Spills, reloads, folded operations and virtual copies come from LLVM
+  register allocation remarks. These counts do not measure runtime traffic.
+* The scan and loop flags describe compiler decisions. The aggregate return
+  flag, memcpy calls, arena allocation sites and direct callees describe
+  lowered code, before backend optimization. Inspect callees for runtime
+  allocation calls. Counts are local to each function.
+
+In one WSL x86-64 run with Clang 18 and the flags above, `count_separators`
+had a 40-byte static frame. Replacing the input with
+`bench/oss-suite/engine-kernels/arvel` gave eight bytes for `engine_dot`.
+With `bench/oss-suite/engine-kernels/dfast/arvel`, `arvel_double_fast`
+had a 184-byte frame, 21 spills and one folded spill. These observations
+are compiler-specific and provide no comparative timing evidence.
+
+## Memory boundaries
+
+For raw loads, stores, scans and copies, the caller must keep each address
+live for the entire access, supply readable or writable storage of the
+full byte length, avoid address and length overflow, prevent conflicting
+concurrent accesses and keep memcpy ranges disjoint. Resource annotations
+cannot validate these conditions or transfer ownership across a C call.
+
+Typed frozen pins rely on the semantic checker for arena identity,
+exclusivity and non-escape. The native runtime checks the generation when
+pinning. Native word reads check index, liveness and width and permit
+unaligned storage. Raw pins carry only a slot index. C callers must use
+the original live arena and keep it frozen until the last read. A recycled
+slot at the same index can otherwise designate another object.
+
+```sh
+cargo test --locked --release -p arvel-sema --test sema_suite
+cargo test --locked --release -p arvel-llvm-bridge c_arena_validates_slots
+cargo test --locked --release -p arvel-cli --test v5_perf_breakthrough_suite arena_word_and_pin
+cargo run --locked --release -p arvel-fuzz -- --count 1000 --traps 30 --seed 91730641
+```

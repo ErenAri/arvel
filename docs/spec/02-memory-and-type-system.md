@@ -161,8 +161,8 @@ freeze (self.nodes as ro_nodes, self.edges as ro_edges) {
 4. **Generation-Check Soundness & Zero-Cost Concurrent Reads:**
    - **0% Synchronization Overhead:** Because no `insert` or `remove` can occur on `p_i` during `B`, `bump`, `meta`, and `values` are immutable for all of `B`. `FrozenArena[T]` implements `SyncRead` (0 mutexes, 0 atomics, 0 refcounts across concurrent readers in V1 `task.scope`).
    - **Pre-Freeze `Handle[T]` Validation Preserved (Soundness Guarantee):** Indexing `ro_arena[h]` with an **unvalidated pre-freeze `Handle[T]`** STILL performs generation validation (`meta[idx] == (h >> 32)`), preventing silent use-after-free on handles invalidated *prior* to `freeze` (`INV-02`). The `meta[idx]` load is tagged LLVM `!invariant.load` so Tier-2 LLVM hoists repeated checks out of inner loops.
-   - **0% Check Overhead via Branded Frozen-Epoch Validation or Live-Slot Iteration:**
-     - `ro_arena.pin(let h: Handle[T]) -> Option[PinnedHandle[T]]` validates `h` once and produces a region- and arena-branded `PinnedHandle[T]@Skolem(ℓ_r, brand_id)`. Indexing `ro_arena[pinned_h]` requires identical `(ℓ_r, brand_id)` and compiles to a direct unchecked load `values[pinned_h.idx]` (**0% check overhead**).
+   - **Branded Frozen-Epoch Validation or Live-Slot Iteration:**
+     - `ro_arena.pin(let h: Handle[T]) -> Option[PinnedHandle[T]]` validates `h` once and produces a region- and arena-branded `PinnedHandle[T]@Skolem(ℓ_r, brand_id)`. Indexing `ro_arena[pinned_h]` requires identical `(ℓ_r, brand_id)` and retains native slot bounds, liveness and access-width checks. A raw pin stores only the index. It cannot detect use with the wrong arena or reuse after a slot is recycled.
      - Direct live-slot iteration (`for elem in ro_arena.values()`) skips vacant slots via dense `meta` scanning and yields live elements with **0% per-handle validation overhead**.
 
 ---
@@ -347,7 +347,7 @@ pub fn sum_edge_weights(let self: Graph, let root: Handle[Node]) -> Option[i64] 
     }
 }
 ```
-- **Checker Trace:** `self.nodes` and `self.edges` enter `Borrowed(R_2, Frozen)` (`Field(nodes) != Field(edges)`). `ro_nodes` is `FrozenArena[Node]@Skolem(2, #0)` and `ro_edges` is `FrozenArena[Edge]@Skolem(2, #1)` (`SyncRead`, compatible with V1 `task.scope` parallel reads). `pinned_root` is `PinnedHandle[Node]@Skolem(2, #0)` (0% check overhead on `ro_nodes[pinned_root]`). Pre-freeze `edge_h` still undergoes generation validation on `ro_edges[edge_h]` (`INV-02`). Return value `Option[i64]` is `Copy` (no `Skolem(2, #k)` escapes). **PASS.**
+- **Checker Trace:** `self.nodes` and `self.edges` enter `Borrowed(R_2, Frozen)` (`Field(nodes) != Field(edges)`). `ro_nodes` is `FrozenArena[Node]@Skolem(2, #0)` and `ro_edges` is `FrozenArena[Edge]@Skolem(2, #1)` (`SyncRead`, compatible with V1 `task.scope` parallel reads). `pinned_root` is `PinnedHandle[Node]@Skolem(2, #0)` (no repeated generation comparison on `ro_nodes[pinned_root]`). Pre-freeze `edge_h` still undergoes generation validation on `ro_edges[edge_h]` (`INV-02`). Return value `Option[i64]` is `Copy` (no `Skolem(2, #k)` escapes). **PASS.**
 
 ---
 

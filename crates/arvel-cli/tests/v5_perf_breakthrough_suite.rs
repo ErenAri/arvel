@@ -891,6 +891,112 @@ fn checked_kernel_explains_fusion_and_rejects_unclassified_blocking_calls() {
 }
 
 #[test]
+fn source_effect_contracts_follow_private_calls_in_both_tiers() {
+    let dir = uniq_dir("source_effects");
+    let build = |tier: &str, api: &str, body: &str| {
+        write_arvel_pkg(&dir, &format!("api module t::effects;\n{api}"),
+            &format!("impl module t::effects;\n{body}"));
+        let result = Command::new(arvel_bin()).current_dir(repo_root())
+            .env("ARVEL_BUILD_DIR", dir.join("obj"))
+            .arg("build").arg(&dir).args([tier, "--lib", "--out"])
+            .arg(dir.join("mixed.so")).output().unwrap();
+        (result.status.success(), String::from_utf8_lossy(&result.stderr).into_owned())
+    };
+    let api = "@no_alloc pub fn hot(let n: i64) -> i64;\npub fn setup(let n: i64) -> i64;";
+    let body = "priv fn helper(let n: i64) -> i64 { return n +% 1; }
+fn hot(let n: i64) -> i64 { return helper(let n); }
+fn setup(let n: i64) -> i64 { return pal_alloc(let n); }";
+    for tier in ["--tier1", "--release"] {
+        let (ok, err) = build(tier, api, body);
+        assert!(ok, "{err}");
+        let (ok, err) = build(tier, api, &body.replace("n +% 1", "pal_alloc(let n)"));
+        assert!(!ok && err.contains("@no_alloc") && err.contains("hot -> ")
+            && err.contains("helper cannot certify pal_alloc"), "{err}");
+        let (ok, err) = build(tier, &api.replace("@no_alloc ", ""),
+            &body.replace("priv fn", "@no_block priv fn").replace("n +% 1", "pal_sleep(let n)"));
+        assert!(!ok && err.contains("@no_block") && err.contains("pal_sleep"), "{err}");
+        let (ok, err) = build(tier, &api.replace("@no_alloc", "@no_alloc(7)"), body);
+        assert!(!ok && err.contains("takes no arguments"), "{err}");
+        let (ok, err) = build(tier, "@no_hidden_copy pub fn hot(let n: i64) -> i64;",
+            "struct Pair { lo: i64, hi: i64 }
+priv fn pair(let n: i64) -> Pair { Pair.{ lo: n, hi: n } }
+fn hot(let n: i64) -> i64 { let p: Pair = pair(let n); return p.lo; }");
+        assert!(!ok && err.contains("@no_hidden_copy") && err.contains("aggregate return copy"), "{err}");
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn machine_contracts_verify_emitted_symbols_and_stack_limits() {
+    let dir = uniq_dir("machine_contracts");
+    let build = |attr: &str, expr: &str, report: &str| {
+        write_arvel_pkg(&dir, &format!("api module t::frame;\n{attr} pub fn leaf(let n: i64) -> i64;"),
+            &format!("impl module t::frame;\nfn leaf(let n: i64) -> i64 {{ return {expr}; }}"));
+        let result = Command::new(arvel_bin()).current_dir(repo_root())
+            .env("ARVEL_BUILD_DIR", dir.join("obj"))
+            .arg("build").arg(&dir).args(["--release", "--lib", "--resource-report"])
+            .arg(dir.join(report)).arg("--out").arg(dir.join("leaf.so")).output().unwrap();
+        (result.status.success(), String::from_utf8_lossy(&result.stderr).into_owned())
+    };
+    let (ok, err) = build("@max_stack(256) @max_frame(32) @no_hidden_copy", "n +% 1", "good");
+    assert!(ok, "{err}");
+    let rows = std::fs::read_to_string(dir.join("good/functions.tsv")).unwrap();
+    assert!(rows.contains("\tleaf\t") && rows.contains("folded_reloads"), "{rows}");
+    assert_eq!(rows.lines().next().unwrap().split('\t').count(), rows.lines().nth(1).unwrap().split('\t').count());
+    for (attr, expr, why) in [
+        ("@max_stack(1)", "n +% 1", "conservative bound"),
+        ("@max_stack(1024)", "pal_alloc(let n)", "straight-line leaf"),
+        ("@max_frame(0)", "n + 1", "@max_frame"),
+        ("@max_frame(8 + 1)", "n +% 1", "decimal byte count"),
+        ("@require_vectorization", "n +% 1", "packed instructions"),
+    ] {
+        let (ok, err) = build(attr, expr, "failed");
+        assert!(!ok && err.contains(why), "{attr} {err}");
+        assert!(!dir.join("failed").exists());
+    }
+    let scan = repo_root().join("examples/byte-scans");
+    let api = std::fs::read_to_string(scan.join("scans.arvel.api")).unwrap();
+    let body = std::fs::read_to_string(scan.join("scans.arvel.impl")).unwrap();
+    write_arvel_pkg(&dir, &api.replace("pub fn count_separate(", "@require_vectorization pub fn count_separate("), &body);
+    let out = Command::new(arvel_bin()).current_dir(repo_root())
+        .env("ARVEL_BUILD_DIR", dir.join("obj"))
+        .arg("build").arg(&dir).args(["--release", "--lib", "--target-cpu=x86-64-v3", "--out"])
+        .arg(dir.join("vector.so")).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn arena_word_and_pin_guards_both_tiers() {
+    let dir = uniq_dir("arena_guards");
+    for (index, (body, code)) in [
+        ("return rt_arena_get_pinned(let a, let p, let 0);", 0),
+        ("return rt_arena_get_pinned(let a, let -1, let 0);", 103),
+        ("return rt_arena_get_pinned_ptr(let a, let 4294967296);", 103),
+        ("rt_arena_remove(let a, let h); return rt_arena_get_pinned(let a, let p, let 0);", 103),
+        ("return rt_arena_get_pinned(let a, let p, let 1);", 103),
+        ("return rt_arena_get(let a, let h, let -1);", 103),
+        ("return rt_arena_set(let a, let h, let 4294967296, let 0);", 103),
+    ].iter().enumerate() {
+        write_arvel_pkg(&dir, "api module t::pins;\npub fn main() -> i64;\n",
+            &format!("impl module t::pins;
+fn main() -> i64 {{
+    let a = rt_arena_new(let 9, let 2, let 1);
+    rt_arena_insert4(let a, let 1, let 0, let 0, let 0);
+    let h = rt_arena_insert4(let a, let 42, let 0, let 0, let 0);
+    let p = rt_arena_pin(let a, let h);
+    {body}
+}}"));
+        for release in [false, true] {
+            let path = dir.join(format!("case-{index}-{release}"));
+            let (exe, _) = build_and_get_ir(&dir, &path, "pins", release, None);
+            let (_, status, out) = run_exe(&exe);
+            assert_eq!(status, *code, "{body} release={release}");
+            if *code == 0 { assert!(out.contains("0x000000000000002a"), "{out}"); }
+        }
+    }
+}
+
+#[test]
 fn effect_roots_follow_private_calls_and_isolate_setup() {
     let dir = uniq_dir("effect_roots");
     write_arvel_pkg(&dir, "api module t::effects;

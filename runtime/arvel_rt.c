@@ -192,28 +192,41 @@ ArvelPinnedHandle arvel_arena_pin(const ArvelArena* arena, ArvelHandle h) {
 }
 
 const void* arvel_arena_get_pinned(const ArvelArena* arena, ArvelPinnedHandle ph) {
-    /* Zero generation check overhead: branded Skolem(level, brand_id) proved validity statically! */
+    if (!arena || ph >= arena->len || !(arena->meta[ph] & ARVEL_GEN_LIVE_BIT)) {
+        arvel_trap_arena_stale();
+    }
     return arena->values + (size_t)ph * (size_t)arena->elem_size;
 }
 
 ArvelHandle arvel_arena_insert_words(ArvelArena* arena, int64_t w0, int64_t w1, int64_t w2, int64_t w3) {
     int64_t tmp[4] = { w0, w1, w2, w3 };
+    if (!arena || arena->elem_size > sizeof(tmp)) arvel_trap_arena_stale();
     return arvel_arena_insert(arena, tmp);
 }
 
+/* Slots may have a non-word stride. Use memcpy for unaligned addresses. */
+static size_t arena_word_offset(const ArvelArena* arena, uint32_t word) {
+    if (!arena || word >= arena->elem_size / sizeof(int64_t)) arvel_trap_arena_stale();
+    return (size_t)word * sizeof(int64_t);
+}
+
 int64_t arvel_arena_get_word(ArvelArena* arena, ArvelHandle h, uint32_t word_idx) {
-    const int64_t* p = (const int64_t*)arvel_arena_get_checked(arena, h);
-    return p[word_idx];
+    const uint8_t* p = arvel_arena_get_checked(arena, h);
+    int64_t value;
+    memcpy(&value, p + arena_word_offset(arena, word_idx), sizeof(value));
+    return value;
 }
 
 void arvel_arena_set_word(ArvelArena* arena, ArvelHandle h, uint32_t word_idx, int64_t val) {
-    int64_t* p = (int64_t*)arvel_arena_get_checked(arena, h);
-    p[word_idx] = val;
+    uint8_t* p = arvel_arena_get_checked(arena, h);
+    memcpy(p + arena_word_offset(arena, word_idx), &val, sizeof(val));
 }
 
 int64_t arvel_arena_get_pinned_word(const ArvelArena* arena, ArvelPinnedHandle ph, uint32_t word_idx) {
-    const int64_t* p = (const int64_t*)arvel_arena_get_pinned(arena, ph);
-    return p[word_idx];
+    const uint8_t* p = arvel_arena_get_pinned(arena, ph);
+    int64_t value;
+    memcpy(&value, p + arena_word_offset(arena, word_idx), sizeof(value));
+    return value;
 }
 
 bool arvel_arena_swap_words_2(ArvelArena* arena, ArvelHandle h1, ArvelHandle h2,
@@ -224,8 +237,9 @@ bool arvel_arena_swap_words_2(ArvelArena* arena, ArvelHandle h1, ArvelHandle h2,
     if (!arvel_arena_try_get2(arena, h1, h2, &p1, &p2)) {
         return false;
     }
-    ((int64_t*)p1)[w1_idx] = new_w1;
-    ((int64_t*)p2)[w2_idx] = new_w2;
+    if (w1_idx >= arena->elem_size / 8 || w2_idx >= arena->elem_size / 8) return false;
+    memcpy((uint8_t*)p1 + 8u * w1_idx, &new_w1, sizeof(new_w1));
+    memcpy((uint8_t*)p2 + 8u * w2_idx, &new_w2, sizeof(new_w2));
     return true;
 }
 
@@ -334,9 +348,11 @@ int64_t rt_arena_contains(int64_t a, int64_t h) {
     return arvel_arena_contains((const ArvelArena*)(uintptr_t)a, (ArvelHandle)h) ? 1 : 0;
 }
 int64_t rt_arena_get(int64_t a, int64_t h, int64_t word) {
+    if ((uint64_t)word > UINT32_MAX) arvel_trap_arena_stale();
     return arvel_arena_get_word((ArvelArena*)(uintptr_t)a, (ArvelHandle)h, (uint32_t)word);
 }
 int64_t rt_arena_set(int64_t a, int64_t h, int64_t word, int64_t val) {
+    if ((uint64_t)word > UINT32_MAX) arvel_trap_arena_stale();
     arvel_arena_set_word((ArvelArena*)(uintptr_t)a, (ArvelHandle)h, (uint32_t)word, val);
     return 0;
 }
@@ -345,10 +361,12 @@ int64_t rt_arena_pin(int64_t a, int64_t h) {
     return (ph == ARVEL_PINNED_INVALID) ? -1 : (int64_t)ph;
 }
 int64_t rt_arena_get_pinned(int64_t a, int64_t ph, int64_t word) {
+    if ((uint64_t)ph > UINT32_MAX || (uint64_t)word > UINT32_MAX) arvel_trap_arena_stale();
     return arvel_arena_get_pinned_word((const ArvelArena*)(uintptr_t)a, (ArvelPinnedHandle)ph, (uint32_t)word);
 }
 int64_t rt_arena_with2_swap(int64_t a, int64_t h1, int64_t h2,
                             int64_t w1, int64_t v1, int64_t w2, int64_t v2) {
+    if ((uint64_t)w1 > UINT32_MAX || (uint64_t)w2 > UINT32_MAX) return 0;
     return arvel_arena_swap_words_2((ArvelArena*)(uintptr_t)a, (ArvelHandle)h1, (ArvelHandle)h2,
                                     (uint32_t)w1, v1, (uint32_t)w2, v2) ? 1 : 0;
 }
