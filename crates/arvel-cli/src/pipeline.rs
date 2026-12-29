@@ -19,6 +19,7 @@ use std::time::Instant;
 pub struct BuildOptions {
     pub pgo: Option<arvel_llvm_bridge::Pgo>,
     pub no_block: bool,
+    pub effect_roots: Vec<String>,
     pub explain_scans: bool,
     pub no_loop_scans: bool,
     pub emit_llvm_dir: Option<PathBuf>,
@@ -38,38 +39,84 @@ pub struct BuildSummary {
     pub exe_path: PathBuf,
 }
 
-// Check every lowered body, including private helpers and specializations.
-// Only explicit, audited leaves are trusted. A namespace prefix is not proof.
-fn check_kernel_effects(modules: &[(String, CanonModule)], no_block: bool) -> Result<(), String> {
+// By default check every lowered body. Scoped checks use the library's export
+// list and follow direct calls, including private helpers and specializations.
+fn check_kernel_effects(
+    modules: &[(String, CanonModule)],
+    exports: &[String],
+    roots: &[String],
+    no_block: bool,
+) -> Result<(), String> {
     let flag = if no_block { "--no-block" } else { "--no-alloc" };
-    let definitions: FxHashSet<_> = modules.iter()
-        .flat_map(|(_, m)| &m.functions)
-        .map(|f| f.name.as_str())
-        .collect();
-    for (pkg, module) in modules {
-        for f in &module.functions {
-            for inst in f.blocks.iter().flat_map(|b| &b.insts) {
-                let reason = match &inst.op {
-                    CanonOp::ArenaNew { .. } | CanonOp::ArenaInsert { .. } => "arena allocation or growth",
-                    CanonOp::ArenaDrop { .. } | CanonOp::ArenaPin { .. }
-                    | CanonOp::ArenaRemove { .. } | CanonOp::ArenaGetChecked { .. }
-                    | CanonOp::ArenaGetPinned { .. } | CanonOp::ArenaContains { .. }
-                    | CanonOp::AtomicLoad { .. } | CanonOp::AtomicStore { .. }
-                    | CanonOp::Fence { .. } if no_block => "unclassified arena or synchronization operation",
-                    CanonOp::Call { callee, .. } => match callee.as_str() {
-                        "rt_popcount64" | "rt_ctz64" | "rt_load_u64_le" | "rt_load_u32"
-                        | "rt_store_u32" | "rt_store_u64_le" | "rt_lshr64" | "pal_memcpy"
-                        | "pal_load_u8" | "rt_f32_mul" | "rt_f32_add" | "rt_store_i64"
-                        | "simd_popcount512_blocks" | "simd_u8x32_match"
-                        | "simd_u8x32_eq_mask" | "simd_f32_dot32_blocks" => continue,
-                        name if arvel_abi::canon_ir::slice_intrinsic(name).is_some() => continue,
-                        name if definitions.contains(name) => continue,
-                        name => name,
-                    },
-                    _ => continue,
-                };
-                return Err(format!("{flag}: {pkg}::{} cannot certify {reason}", f.name));
+    let mut local = FxHashMap::default();
+    let mut public = FxHashMap::default();
+    let mut queue = std::collections::VecDeque::new();
+    let mut parents = FxHashMap::default();
+    for (m, (_, module)) in modules.iter().enumerate() {
+        for (i, f) in module.functions.iter().enumerate() {
+            let id = (m, i);
+            if local.insert((m, f.name.as_str()), id).is_some() {
+                return Err(format!("{flag}: ambiguous function {}", f.name));
             }
+            if f.is_exported && exports.binary_search(&f.name).is_ok()
+                && public.insert(f.name.as_str(), id).is_some()
+            {
+                return Err(format!("{flag}: ambiguous export {}", f.name));
+            }
+            if roots.is_empty() {
+                queue.push_back(id);
+                parents.insert(id, None);
+            }
+        }
+    }
+    for name in roots {
+        let Some(&id) = public.get(name.as_str()) else {
+            return Err(format!("{flag}: --effect-root {name} is not a defined library export"));
+        };
+        if parents.insert(id, None).is_none() {
+            queue.push_back(id);
+        }
+    }
+    // Mark on enqueue to terminate on cycles and retain a shortest diagnostic path.
+    while let Some(id @ (m, i)) = queue.pop_front() {
+        let f = &modules[m].1.functions[i];
+        for inst in f.blocks.iter().flat_map(|b| &b.insts) {
+            if let CanonOp::Call { callee, .. } = &inst.op {
+                let name = callee.as_str();
+                if let Some(&target) = local.get(&(m, name)).or_else(|| public.get(name)) {
+                    if let std::collections::hash_map::Entry::Vacant(entry) = parents.entry(target) {
+                        entry.insert(Some(id));
+                        queue.push_back(target);
+                    }
+                    continue;
+                }
+            }
+            let reason = match &inst.op {
+                CanonOp::ArenaNew { .. } | CanonOp::ArenaInsert { .. } => "arena allocation or growth",
+                CanonOp::ArenaDrop { .. } | CanonOp::ArenaPin { .. }
+                | CanonOp::ArenaRemove { .. } | CanonOp::ArenaGetChecked { .. }
+                | CanonOp::ArenaGetPinned { .. } | CanonOp::ArenaContains { .. }
+                | CanonOp::AtomicLoad { .. } | CanonOp::AtomicStore { .. }
+                | CanonOp::Fence { .. } if no_block => "unclassified arena or synchronization operation",
+                CanonOp::Call { callee, .. } => match callee.as_str() {
+                    "rt_popcount64" | "rt_ctz64" | "rt_load_u64_le" | "rt_load_u32"
+                    | "rt_store_u32" | "rt_store_u64_le" | "rt_lshr64" | "pal_memcpy"
+                    | "pal_load_u8" | "rt_f32_mul" | "rt_f32_add" | "rt_store_i64"
+                    | "simd_popcount512_blocks" | "simd_u8x32_match"
+                    | "simd_u8x32_eq_mask" | "simd_f32_dot32_blocks" => continue,
+                    name if arvel_abi::canon_ir::slice_intrinsic(name).is_some() => continue,
+                    name => name,
+                },
+                _ => continue,
+            };
+            let mut path = Vec::new();
+            let mut cursor = Some(id);
+            while let Some(node @ (pkg, index)) = cursor {
+                path.push(format!("{}::{}", modules[pkg].0, modules[pkg].1.functions[index].name));
+                cursor = parents[&node];
+            }
+            path.reverse();
+            return Err(format!("{flag}: {} cannot certify {reason}", path.join(" -> ")));
         }
     }
     Ok(())
@@ -494,7 +541,7 @@ pub fn run_build_pipeline(
         }
     }
     if opts.no_alloc || opts.no_block {
-        check_kernel_effects(&cmods, opts.no_block)?;
+        check_kernel_effects(&cmods, &exported_symbols, &opts.effect_roots, opts.no_block)?;
     }
     if let Some(dir) = &opts.emit_llvm_dir {
         std::fs::create_dir_all(dir)
@@ -649,4 +696,44 @@ pub fn run_build_pipeline(
     }
 
     Ok(BuildSummary { exe_path })
+}
+
+#[cfg(test)]
+mod effect_tests {
+    use super::*;
+
+    fn function(name: &str, callees: &[&str]) -> CanonFn {
+        let insts = callees.iter().enumerate().map(|(i, name)| CanonInst {
+            id: i as u32,
+            ty: CanonTy::Void,
+            op: CanonOp::Call { callee: (*name).into(), args: vec![] },
+        }).collect();
+        CanonFn {
+            name: name.into(), params: vec![], ret_ty: CanonTy::Void,
+            blocks: vec![CanonBlock { id: 0, insts }], is_exported: true,
+        }
+    }
+
+    #[test]
+    fn recursive_cross_package_effects_check_all_reachable_edges() {
+        let mut modules = vec![
+            ("entry".into(), CanonModule {
+                functions: vec![function("run", &["work"]), function("other", &["pal_alloc"])],
+                ..Default::default()
+            }),
+            ("helpers".into(), CanonModule {
+                functions: vec![function("work", &["run"])],
+                ..Default::default()
+            }),
+        ];
+        let exports = ["other".into(), "run".into(), "work".into()];
+        let roots = ["run".into()];
+        check_kernel_effects(&modules, &exports, &roots, true).unwrap();
+        modules[1].1.functions[0] = function("work", &["run", "pal_unknown_effect"]);
+        let err = check_kernel_effects(&modules, &exports, &roots, false).unwrap_err();
+        assert!(err.contains("entry::run -> helpers::work cannot certify pal_unknown_effect"), "{err}");
+        modules[1].1.functions[0].is_exported = false;
+        let err = check_kernel_effects(&modules, &exports, &roots, false).unwrap_err();
+        assert!(err.contains("entry::run cannot certify work"), "{err}");
+    }
 }

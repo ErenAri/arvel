@@ -71,13 +71,16 @@ absolute path of the newly built compiler if using a custom Cargo target.
 ## Checking kernel allocation
 
 The benchmark builds with `arvel build --lib --no-alloc --no-block`. This opt-in
-check scans every lowered function in the library before object generation,
+check by default scans every lowered function in the library before object generation,
 including private functions, other packages and release specializations.
 It rejects arena creation and growth and calls outside the build unless
 they are on the explicit list in [pipeline.rs](../../../crates/arvel-cli/src/pipeline.rs).
 The list covers the loads, arithmetic and SIMD helpers used here. Calls
 to other library functions pass because their bodies are checked too.
 An unclassified external call fails even if it happens to allocate nothing.
+The suite keeps this whole-library default. Mixed libraries can use
+[`--effect-root`](../../../examples/byte-scans/README.md#checking-selected-entry-points)
+to check the call graph of specific exports instead.
 
 The check concerns explicit heap operations and calls in canonical IR.
 Stack storage, generated machine code, linker interposition, loader activity,

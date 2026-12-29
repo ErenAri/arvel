@@ -99,8 +99,30 @@ passes the same data for both pointers and checks the result against Python.
 
 `--no-alloc` and `--no-block` apply to library builds. The latter uses the
 same conservative set of reviewed leaf calls and also rejects unclassified
-arena and atomic operations. Both inspect all lowered library bodies and
+arena and atomic operations. By default both inspect all lowered library bodies and
 reject unknown external calls. They do not bound execution time, prove
 progress, or cover loader activity, page faults, runtime traps, foreign
 symbol replacement or the caller. A rejected operation may be harmless
 but has no reviewed effect classification yet.
+
+## Checking selected entry points
+
+When a library also has setup code that allocates, use one `--effect-root`
+per exported function that needs a check. For example, from the repository
+root with a current release compiler on Linux, run
+
+```sh
+target/release/arvel build examples/byte-scans --release --lib --no-alloc --no-block \
+    --effect-root count_separators --effect-root sum_i32 --out target/selected.so
+```
+
+The compiler follows direct calls from those two exports, including private
+helpers, cross-package calls and cycles. An unclassified call fails with
+a path from a selected export. The check visits every branch in each
+reachable lowered body. It cannot determine whether a particular caller
+will take a branch. Unrelated exports such as `count_separate` are still
+built and remain unchecked unless reachable from a selected root.
+
+Use exact exported symbol names. Private and missing roots are errors.
+The option requires `--no-alloc` or `--no-block` and narrows both checks
+when combined. Omit it to retain whole-library coverage.

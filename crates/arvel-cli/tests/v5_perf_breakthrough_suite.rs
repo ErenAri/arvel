@@ -891,6 +891,44 @@ fn checked_kernel_explains_fusion_and_rejects_unclassified_blocking_calls() {
 }
 
 #[test]
+fn effect_roots_follow_private_calls_and_isolate_setup() {
+    let dir = uniq_dir("effect_roots");
+    write_arvel_pkg(&dir, "api module t::effects;
+pub fn hot(let n: i64) -> i64;
+pub fn setup(let n: i64) -> i64;",
+        "impl module t::effects;
+priv fn allocate(let n: i64) -> i64 { return pal_alloc(let n); }
+priv fn prepare(let n: i64) -> i64 { return allocate(let n); }
+fn setup(let n: i64) -> i64 { return prepare(let n); }
+fn hot(let n: i64) -> i64 { return n +% 1; }");
+    let build = |args: &[&str]| {
+        let out = Command::new(arvel_bin())
+            .current_dir(repo_root())
+            .env("ARVEL_BUILD_DIR", dir.join("obj"))
+            .arg("build").arg(&dir).arg("--lib").args(args)
+            .arg("--out").arg(dir.join("mixed.so")).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    for tier in ["--tier1", "--release"] {
+        let (ok, err) = build(&[tier, "--no-alloc", "--no-block", "--effect-root", "hot"]);
+        assert!(ok, "{err}");
+        let (ok, err) = build(&[tier, "--no-alloc", "--effect-root", "hot", "--effect-root", "setup"]);
+        assert!(!ok && err.contains("setup -> ") && err.contains("prepare -> ")
+            && err.contains("allocate cannot certify pal_alloc"), "{err}");
+        for root in ["missing", "allocate"] {
+            let (ok, err) = build(&[tier, "--no-block", "--effect-root", root]);
+            assert!(!ok && err.contains("not a defined library export"), "{err}");
+        }
+    }
+    let (ok, err) = build(&["--no-alloc"]);
+    assert!(!ok && err.contains("pal_alloc"), "{err}");
+    let (ok, err) = build(&["--effect-root", "hot"]);
+    assert!(!ok && err.contains("--effect-root requires"), "{err}");
+    let (ok, err) = build(&["--effect-root"]);
+    assert!(!ok && err.contains("--effect-root needs"), "{err}");
+}
+
+#[test]
 fn no_alloc_checks_private_helpers_and_unknown_calls() {
     let dir = uniq_dir("effects");
     let build = |path: &Path| {

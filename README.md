@@ -4,6 +4,12 @@
 
 ---
 
+## Development roadmap
+
+The [roadmap](https://github.com/ErenAri/arvel/issues/2) tracks proposed
+milestones and acceptance criteria. The [capability audit](docs/CAPABILITIES.md)
+distinguishes tested behavior from open questions on this branch.
+
 ## Open-source integration
 
 The [register and FP32 scheduling results](bench/oss-suite/engine-kernels/scheduling/README.md)

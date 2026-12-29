@@ -128,7 +128,7 @@ fn print_usage() {
     eprintln!("  arvel daemon <start|stop|status> [dir]");
     eprintln!("  arvel parse  [dir-or-file] [--timings] [--threads N]");
     eprintln!("  arvel check  [dir-or-file] [--daemon] [--locked] [--timings] [--incremental-stats] [--bench-edit] [--threads N]");
-    eprintln!("  arvel build  [dir-or-file] [--release] [--lib [--no-alloc] [--no-block]] [--explain-scans] [--no-loop-scans] [--crate-type=cdylib|staticlib] [--emit-c-header <path.h>] [--emit-llvm-dir <dir>] [--locked] [--tier1|--tier2] [-g] [--timings] [--out <exe>] [--threads N]");
+    eprintln!("  arvel build  [dir-or-file] [--release] [--lib [--no-alloc] [--no-block] [--effect-root <export>...]] [--explain-scans] [--no-loop-scans] [--crate-type=cdylib|staticlib] [--emit-c-header <path.h>] [--emit-llvm-dir <dir>] [--locked] [--tier1|--tier2] [-g] [--timings] [--out <exe>] [--threads N]");
     eprintln!("  arvel run    [dir-or-file] [--release] [--locked] [--tier1|--tier2] [--timings]");
     eprintln!("  Linux release builds: --profile-generate or --profile-use <merged.profdata>");
     eprintln!("  arvel test   [dir-or-file] [--release] [--locked]");
@@ -259,6 +259,7 @@ fn run_cli() -> ExitCode {
     let mut pgo = None;
     let mut no_alloc = false;
     let mut no_block = false;
+    let mut effect_roots = Vec::new();
     let mut explain_scans = false;
     let mut no_loop_scans = false;
     let mut release = false;
@@ -295,6 +296,14 @@ fn run_cli() -> ExitCode {
                 });
             }
             "--no-block" => no_block = true,
+            "--effect-root" => {
+                i += 1;
+                let Some(name) = args.get(i).filter(|s| !s.is_empty() && !s.starts_with('-')) else {
+                    eprintln!("--effect-root needs an exported function name");
+                    return ExitCode::FAILURE;
+                };
+                effect_roots.push(name.clone());
+            }
             "--explain-scans" => explain_scans = true,
             "--no-loop-scans" => no_loop_scans = true,
             "--emit-llvm-dir" => {
@@ -410,6 +419,10 @@ fn run_cli() -> ExitCode {
     }
     if (emit_llvm_dir.is_some() || explain_scans || no_loop_scans) && (cmd != "build" || bench_edit) {
         eprintln!("--emit-llvm-dir, --explain-scans and --no-loop-scans require build without --bench-edit");
+        return ExitCode::FAILURE;
+    }
+    if !effect_roots.is_empty() && !(no_alloc || no_block) {
+        eprintln!("--effect-root requires --no-alloc or --no-block");
         return ExitCode::FAILURE;
     }
     if (no_alloc || no_block) && (cmd != "build" || !is_lib_build || bench_edit) {
@@ -763,6 +776,7 @@ fn run_cli() -> ExitCode {
                 bench_edit,
                 no_alloc,
                 no_block,
+                effect_roots,
                 explain_scans,
                 no_loop_scans,
                 emit_llvm_dir,
