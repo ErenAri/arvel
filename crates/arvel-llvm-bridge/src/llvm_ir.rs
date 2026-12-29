@@ -121,6 +121,8 @@ pub(crate) fn emit_with_loop_scans(
     writeln!(ir, "target triple = \"x86_64-pc-windows-msvc\"").unwrap();
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     writeln!(ir, "target triple = \"x86_64-unknown-linux-gnu\"").unwrap();
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    writeln!(ir, "target triple = \"aarch64-unknown-linux-gnu\"").unwrap();
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     writeln!(ir, "target triple = \"arm64-apple-darwin\"").unwrap();
     writeln!(ir).unwrap();
