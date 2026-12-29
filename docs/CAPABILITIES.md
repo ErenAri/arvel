@@ -8,6 +8,11 @@ Use a compiler built from this checkout to reproduce them.
 The [native probe](../bench/native-probe/README.md) also exercises a small
 library on Linux ARM64. Machine-code contracts still target Linux x86-64.
 
+The [RV64 freestanding object build](../examples/rv64-kernel/README.md)
+is a development feature. The automated boot test covers QEMU virt,
+single-hart startup, volatile I/O and a fixed heap. Physical hardware
+and the separate bootstrap compiler are outside this test.
+
 ### Published binary comparison
 
 On Windows x86-64 and Ubuntu WSL x86-64, the published archives matched

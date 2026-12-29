@@ -7,6 +7,7 @@ on:
       - 'crates/**'
       - 'runtime/**'
       - 'examples/byte-scans/**'
+      - 'examples/rv64-kernel/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,6 +27,19 @@ jobs:
           python3 -m pip install ziglang==0.14.1
           cargo build --locked --release -p arvel-cli
           bash bench/native-probe/run.sh "$RUNNER_TEMP/probe"
+      - name: Boot the Arvel kernel on QEMU virt
+        if: runner.arch == 'X64'
+        run: |
+          sudo apt-get install -y lld qemu-system-misc
+          bash examples/rv64-kernel/boot.sh "$RUNNER_TEMP/rv64"
+      - uses: actions/upload-artifact@v4
+        if: runner.arch == 'X64'
+        with:
+          name: arvel-rv64-kernel
+          path: |
+            ${{ runner.temp }}/rv64/kernel.elf
+            ${{ runner.temp }}/rv64/*.log
+            ${{ runner.temp }}/rv64/*.txt
       - uses: actions/upload-artifact@v4
         with:
           name: probe-${{ runner.arch }}

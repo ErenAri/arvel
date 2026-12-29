@@ -107,6 +107,20 @@ pub(crate) fn emit_with_loop_scans(
     target_cpu: &str,
     loop_scans: bool,
 ) -> Result<String, String> {
+    emit_target(module, debug_source_file, target_cpu, loop_scans, false)
+}
+
+pub fn emit_rv64(module: &CanonModule) -> Result<String, String> {
+    emit_target(module, None, "baseline", false, true)
+}
+
+fn emit_target(
+    module: &CanonModule,
+    debug_source_file: Option<&str>,
+    target_cpu: &str,
+    loop_scans: bool,
+    rv64: bool,
+) -> Result<String, String> {
     if let Err(errs) = verify_canon_module(module) {
         return Err(format!("CanonIr verification failed: {errs:?}"));
     }
@@ -117,14 +131,19 @@ pub(crate) fn emit_with_loop_scans(
     // when profile generation and use have different build directories.
     let source = module.name.replace('\\', "\\5C").replace('"', "\\22");
     writeln!(ir, "source_filename = \"{source}\"").unwrap();
-    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-    writeln!(ir, "target triple = \"x86_64-pc-windows-msvc\"").unwrap();
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    writeln!(ir, "target triple = \"x86_64-unknown-linux-gnu\"").unwrap();
-    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-    writeln!(ir, "target triple = \"aarch64-unknown-linux-gnu\"").unwrap();
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    writeln!(ir, "target triple = \"arm64-apple-darwin\"").unwrap();
+    if rv64 {
+        writeln!(ir, "target triple = \"riscv64-unknown-elf\"").unwrap();
+        ir.push_str(include_str!("rv64_mmio.ll"));
+    } else {
+        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+        writeln!(ir, "target triple = \"x86_64-pc-windows-msvc\"").unwrap();
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        writeln!(ir, "target triple = \"x86_64-unknown-linux-gnu\"").unwrap();
+        #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+        writeln!(ir, "target triple = \"aarch64-unknown-linux-gnu\"").unwrap();
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        writeln!(ir, "target triple = \"arm64-apple-darwin\"").unwrap();
+    }
     writeln!(ir).unwrap();
 
     // Standard V0 runtime & LLVM intrinsic declarations

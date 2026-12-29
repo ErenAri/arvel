@@ -6,6 +6,9 @@
 
 ## Development roadmap
 
+The [RV64 kernel example](examples/rv64-kernel/README.md) boots Arvel
+on QEMU without a guest OS and checks both success and failure paths.
+
 The [roadmap](https://github.com/ErenAri/arvel/issues/2) tracks proposed
 milestones and acceptance criteria. The [capability audit](docs/CAPABILITIES.md)
 distinguishes tested behavior from open questions on this branch. See [resource contracts](docs/RESOURCE_CONTRACTS.md) for build checks and machine-code reports.

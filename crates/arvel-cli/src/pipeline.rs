@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 pub struct BuildOptions {
+    pub freestanding: bool,
     pub pgo: Option<arvel_llvm_bridge::Pgo>,
     pub no_block: bool,
     pub resource_report: Option<PathBuf>,
@@ -346,10 +347,13 @@ pub fn run_build_pipeline(
     };
     std::fs::create_dir_all(&build_dir).map_err(|e| format!("mkdir failed: {e}"))?;
 
-    let rt_c = find_runtime_c().ok_or_else(|| "could not locate runtime/arvel_rt.c".to_owned())?;
+
     let rt_ext = if cfg!(target_os = "windows") { "obj" } else { "o" };
     let rt_obj = build_dir.join(format!("arvel_rt.{rt_ext}"));
-    compile_runtime_obj_for_cpu(&rt_c, &rt_obj, opts.tier, opts.target_cpu.as_deref())?;
+    if !opts.freestanding {
+        let rt_c = find_runtime_c().ok_or_else(|| "could not locate runtime/arvel_rt.c".to_owned())?;
+        compile_runtime_obj_for_cpu(&rt_c, &rt_obj, opts.tier, opts.target_cpu.as_deref())?;
+    }
 
     let mut cg_cfg = if opts.debug_info {
         // INV-11: `-g` routes through parallel LLVM `-O0` FastISel + DWARF5 / Split-DWARF
@@ -465,6 +469,33 @@ pub fn run_build_pipeline(
             crate::contracts::Scope::Library(opts.no_block))?;
     }
     contracts.check(&cmods, &exported_symbols)?;
+    if opts.freestanding {
+        if contracts.needs_machine_data() {
+            return Err("machine contracts require native Linux x86-64 objects".into());
+        }
+        let [(_, module)] = cmods.as_slice() else {
+            return Err("freestanding builds require exactly one implementation module".into());
+        };
+        let exe_path = opts.out_exe.clone().ok_or("missing freestanding object path")?;
+        let ir = arvel_llvm_bridge::llvm_ir::emit_rv64(module)?;
+        let ll = build_dir.join("freestanding.rv64.ll");
+        std::fs::write(&ll, &ir).map_err(|e| e.to_string())?;
+        if let Some(dir) = &opts.emit_llvm_dir {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            std::fs::write(dir.join("freestanding.rv64.ll"), ir).map_err(|e| e.to_string())?;
+        }
+        let clang = arvel_llvm_bridge::detect_clang().ok_or("freestanding builds require Clang")?;
+        let result = std::process::Command::new(clang)
+            .args(["--target=riscv64-unknown-elf", "-march=rv64imac", "-mabi=lp64",
+                "-mcmodel=medany", "-ffreestanding", "-fno-stack-protector",
+                "-ffunction-sections", "-fdata-sections", "-O3", "-ffp-contract=off",
+                "-c", "-x", "ir"]).arg(&ll).arg("-o").arg(&exe_path)
+            .output().map_err(|e| e.to_string())?;
+        if !result.status.success() {
+            return Err(format!("RV64 object compilation failed: {}", String::from_utf8_lossy(&result.stderr)));
+        }
+        return Ok(BuildSummary { exe_path });
+    }
     cg_cfg.stack_usage = contracts.needs_machine_data() || opts.resource_report.is_some();
     if cg_cfg.stack_usage && !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err("machine contracts and --resource-report require Linux x86-64".into());
