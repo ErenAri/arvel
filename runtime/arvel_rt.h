@@ -64,6 +64,11 @@ void arvel_trap_arena_stale(void);
 void arvel_trap_unreachable(void);
 
 /* Generational Arena API */
+/* Single owner. Exclude writers and drop until all concurrent readers finish.
+ * Slot pointers expire on removal, growth or drop. insert copies elem_size
+ * readable bytes (including from a live slot in the same arena) before
+ * returning. NULL requests zero fill. No ownership of the source is taken.
+ * try_get2 needs distinct writable output cells outside the arena. */
 ArvelArena* arvel_arena_new(uint32_t elem_size, uint32_t initial_cap, uint8_t tag);
 void        arvel_arena_drop(ArvelArena* arena);
 ArvelHandle arvel_arena_insert(ArvelArena* arena, const void* elem_ptr);

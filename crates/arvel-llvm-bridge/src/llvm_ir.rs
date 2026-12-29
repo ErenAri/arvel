@@ -624,23 +624,23 @@ fast_copy:
     i32 32, label %copy32
   ]
 copy8:
-  %w8_0 = load i64, ptr %ep, align 8
+  %w8_0 = load i64, ptr %ep, align 1
   store i64 %w8_0, ptr %dst, align 8, !tbaa !17
   br label %copy_done
 copy16:
-  %w16_0 = load i64, ptr %ep, align 8
+  %w16_0 = load i64, ptr %ep, align 1
   %ep16_1 = getelementptr inbounds i8, ptr %ep, i64 8
-  %w16_1 = load i64, ptr %ep16_1, align 8
+  %w16_1 = load i64, ptr %ep16_1, align 1
   store i64 %w16_0, ptr %dst, align 8, !tbaa !17
   %d16_1 = getelementptr inbounds i8, ptr %dst, i64 8
   store i64 %w16_1, ptr %d16_1, align 8, !tbaa !17
   br label %copy_done
 copy24:
-  %w24_0 = load i64, ptr %ep, align 8
+  %w24_0 = load i64, ptr %ep, align 1
   %ep24_1 = getelementptr inbounds i8, ptr %ep, i64 8
-  %w24_1 = load i64, ptr %ep24_1, align 8
+  %w24_1 = load i64, ptr %ep24_1, align 1
   %ep24_2 = getelementptr inbounds i8, ptr %ep, i64 16
-  %w24_2 = load i64, ptr %ep24_2, align 8
+  %w24_2 = load i64, ptr %ep24_2, align 1
   store i64 %w24_0, ptr %dst, align 8, !tbaa !17
   %d24_1 = getelementptr inbounds i8, ptr %dst, i64 8
   store i64 %w24_1, ptr %d24_1, align 8, !tbaa !17
@@ -648,13 +648,13 @@ copy24:
   store i64 %w24_2, ptr %d24_2, align 8, !tbaa !17
   br label %copy_done
 copy32:
-  %w32_0 = load i64, ptr %ep, align 8
+  %w32_0 = load i64, ptr %ep, align 1
   %ep32_1 = getelementptr inbounds i8, ptr %ep, i64 8
-  %w32_1 = load i64, ptr %ep32_1, align 8
+  %w32_1 = load i64, ptr %ep32_1, align 1
   %ep32_2 = getelementptr inbounds i8, ptr %ep, i64 16
-  %w32_2 = load i64, ptr %ep32_2, align 8
+  %w32_2 = load i64, ptr %ep32_2, align 1
   %ep32_3 = getelementptr inbounds i8, ptr %ep, i64 24
-  %w32_3 = load i64, ptr %ep32_3, align 8
+  %w32_3 = load i64, ptr %ep32_3, align 1
   store i64 %w32_0, ptr %dst, align 8, !tbaa !17
   %d32_1 = getelementptr inbounds i8, ptr %dst, i64 8
   store i64 %w32_1, ptr %d32_1, align 8, !tbaa !17
@@ -664,7 +664,7 @@ copy32:
   store i64 %w32_3, ptr %d32_3, align 8, !tbaa !17
   br label %copy_done
 copy_generic:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %dst, ptr align 8 %ep, i64 %esz64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %dst, ptr align 1 %ep, i64 %esz64, i1 false)
   br label %copy_done
 copy_done:
   %lc_p = getelementptr inbounds i8, ptr %ap, i64 40

@@ -47,7 +47,17 @@ fails the build, including a required symbol removed by inlining.
 | Attribute | Required evidence |
 | --- | --- |
 | `@max_frame(N)` | Clang reports static stack usage of at most N bytes for this function. Excludes callees and may exclude red-zone storage. |
-| `@max_stack(N)` | A straight-line leaf with static usage plus 128 bytes for the entire SysV red zone and eight bytes for the incoming return address fits N. Calls, recursion, branches and dynamic frames are unsupported. |
+| `@max_stack(N)` | For each reachable function add its static usage, 128 bytes for the SysV red zone, eight bytes for the incoming return address and the maximum bound of its callees. The entry bound must fit N. |
+
+The stack checker accepts direct branches within a function and resolved
+direct calls in the same object. It reads GNU objdump relocations so a
+placeholder address cannot count as a known target. It rejects indirect
+transfers, cross-symbol jumps, relocation-dependent calls, recursive call
+cycles, dynamic or missing frames and unresolved targets. The checker
+limits uncached descent to 256 functions. LLVM can inline a call or turn
+tail recursion into a local loop before inspection. Only the resulting
+machine code contributes to the bound. Stack usage remains specific to
+the pre-link SysV object.
 | `@require_vectorization` | Arvel recognized a vector scan or LLVM reported a vectorized loop, and the same symbol contains at least one supported packed instruction. This tests function-level evidence. It cannot identify which loop produced the instruction or guarantee a speedup. |
 
 Use plain unsigned decimal byte counts. A vector failure distinguishes
@@ -112,6 +122,16 @@ pinning. Native word reads check index, liveness and width and permit
 unaligned storage. Raw pins carry only a slot index. C callers must use
 the original live arena and keep it frozen until the last read. A recycled
 slot at the same index can otherwise designate another object.
+
+A native arena has one owner. Finish all writers before publishing it
+to readers. Join the readers before inserting, removing, writing or
+dropping. An element pointer expires at removal, growth or drop. The
+insertion API can copy from a live slot in the same arena even during
+growth. Reacquire the pointer after insertion. Two mutable output cells
+must be distinct, writable and outside the arena. Native calls cannot
+prove the lifetime of arbitrary input pointers or enforce synchronization.
+The [sanitizer fixture](../runtime/arena_ownership_test.c) covers growth,
+reader handoff and reuse. It does not prove freedom from races in clients.
 
 ```sh
 cargo test --locked --release -p arvel-sema --test sema_suite

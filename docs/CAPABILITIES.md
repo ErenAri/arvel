@@ -5,6 +5,9 @@ It describes the source on this branch. The [v1.0.0 release](https://github.com/
 predates the engine scheduling experiments and the scoped effect checks.
 Use a compiler built from this checkout to reproduce them.
 
+The [native probe](../bench/native-probe/README.md) also exercises a small
+library on Linux ARM64. Machine-code contracts still target Linux x86-64.
+
 ### Published binary comparison
 
 On Windows x86-64 and Ubuntu WSL x86-64, the published archives matched
@@ -34,7 +37,7 @@ general memory safety, application reliability or a performance lead.
 | Native toolchain · tested | The [Rust CLI](../crates/arvel-cli/Cargo.toml) lowers programs through [canonical IR](../crates/arvel-abi/src/canon_ir.rs). [CI](../.github/workflows/ci.yml) exercises Linux and Windows x86-64. | Publish a target and feature matrix with per-tier differences, including ARM64 and freestanding gaps. |
 | Bootstrap · partial | The [bootstrap script](../bootstrap/build_bootstrap.sh) builds a [separate Arvel compiler](../bootstrap/stage3/arvel_self.arvel.impl) for x86-64 ELF. | Compare feature coverage and diagnostics against the Rust toolchain. Reproducing the bootstrap compiler does not establish full CLI parity. |
 | Memory safety · partial | [CLI tests](../crates/arvel-cli/tests/v5_perf_breakthrough_suite.rs) cover borrowed slice bounds, invalid spans and attempted escapes. [Runtime arenas](../runtime/arvel_rt.c) check handles. | Review generation reuse, pin lifetimes, raw address operations, concurrency and FFI ownership against the [memory specification](spec/02-memory-and-type-system.md). A range check cannot establish that a foreign pointer is live. |
-| Allocation and blocking · tested in canonical IR | [Effect checks](../crates/arvel-cli/src/contracts.rs) scan the library or selected exports and their direct call graph. See the [example](../examples/byte-scans/README.md). | Audit trusted leaves and code added after lowering. [Function annotations and object reports](RESOURCE_CONTRACTS.md) cover selected copies, leaf stack bounds and vector evidence. General stack bounds and complete movement accounting remain open. |
+| Allocation and blocking · tested in canonical IR | [Effect checks](../crates/arvel-cli/src/contracts.rs) scan the library or selected exports and their direct call graph. See the [example](../examples/byte-scans/README.md). | Audit trusted leaves and code added after lowering. [Function annotations and object reports](RESOURCE_CONTRACTS.md) cover selected copies, same-object stack bounds and vector evidence. General stack bounds and complete movement accounting remain open. |
 | Differential tests · partial | [Program generator](../crates/arvel-fuzz/src/main.rs), [guard pages](../bench/oss-suite/engine-kernels/guard_pages.c) and [DoubleFast comparisons](../bench/oss-suite/engine-kernels/dfast/verify.py) exercise specific cases. | Record seed coverage, minimized failures, sanitizer results and independent runs per target. |
 | Interoperability · partial | [C](../examples/arvel-db/demo_embed.c) and [Python](../examples/arvel-db/demo_embed.py) embedding examples and [engine adapters](../bench/oss-suite/engine-kernels/README.md) exercise selected interfaces. | Verify cross-version ABI stability, ownership rules and migration workflows. |
 | Performance · partial | The [paired experiments](../bench/oss-suite/engine-kernels/scheduling/README.md) report timings, compiler output and regressions on one WSL host. The strict comparison failed. | Repeat across hardware with matched optimization opportunities and independent reproduction. Kernel results cannot be extrapolated to whole applications. |

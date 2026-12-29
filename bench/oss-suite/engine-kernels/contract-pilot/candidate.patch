@@ -1,0 +1,35 @@
+--- a/bench/oss-suite/engine-kernels/arvel/kernels.arvel.impl
++++ b/bench/oss-suite/engine-kernels/arvel/kernels.arvel.impl
+@@ -182,6 +182,18 @@
+     let off = (n & -32) << 2;
+     // GGML supplies complete groups of four. Expose that fact to the
+     // ordered dot pass so this path needs no scalar cleanup loop.
++    if (n & 31) == 4 {
++        return dot_tail(let x +% off, let y +% off, let 4, let total);
++    }
++    if (n & 31) == 8 {
++        return dot_tail(let x +% off, let y +% off, let 8, let total);
++    }
++    if (n & 31) == 12 {
++        return dot_tail(let x +% off, let y +% off, let 12, let total);
++    }
++    if (n & 31) == 16 {
++        return dot_tail(let x +% off, let y +% off, let 16, let total);
++    }
+     if (n & 3) == 0 {
+         return dot_tail(let x +% off, let y +% off, let n & 28, let total);
+     }
+--- a/bench/oss-suite/engine-kernels/dfast/arvel/block.arvel.impl
++++ b/bench/oss-suite/engine-kernels/dfast/arvel/block.arvel.impl
+@@ -78,9 +78,10 @@
+             let short_slot = slot(let small, let word, let prime, let ss);
+             let long_idx = rt_load_u32(let long_slot);
+             let short_idx = rt_load_u32(let short_slot);
++            let repeat = rep1 > 0 && rt_load_u32(let ptr +% 1 -% rep1) == ((word >> 8) & 4294967295);
+             rt_store_u32(let short_slot, let ip);
+             rt_store_u32(let long_slot, let ip);
+-            if rep1 > 0 && rt_load_u32(let ptr +% 1 -% rep1) == rt_load_u32(let ptr +% 1) {
++            if repeat {
+                 ip = ip +% 1;
+                 length = 4 +% extend(let ptr +% 5, let ptr +% 5 -% rep1, let end -% ip -% 4);
+                 code = 1;

@@ -103,6 +103,12 @@ jobs:
           name: arvel-fuzz-failures
           path: ${{ runner.temp }}/arvel-fuzz-failures
           if-no-files-found: warn
+      - name: Check arena growth, concurrent readers and slot reuse
+        run: |
+          for sanitizer in address,undefined thread; do
+            clang-22 -std=c11 -O2 -fsanitize="$sanitizer" -fno-sanitize-recover=all runtime/arena_ownership_test.c runtime/arvel_rt.c -pthread -lm -o "$RUNNER_TEMP/arena_test"
+            "$RUNNER_TEMP/arena_test"
+          done
       - name: V1 ThreadSanitizer (TSan) Stress Gate — BRC + task.scope + Oxide RFD 400 + DataFusion + freeze
         run: |
           clang-22 -std=c11 -O2 -fsanitize=thread -g -I runtime runtime/arvel_v1_tsan_stress.c runtime/arvel_rt.c -pthread -lm -o /tmp/arvel_v1_tsan

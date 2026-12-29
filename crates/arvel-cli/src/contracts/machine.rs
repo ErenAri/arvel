@@ -9,20 +9,22 @@ struct Code {
     instructions: usize,
     packed: usize,
     stack_refs: usize,
-    straight_leaf: bool,
+    unresolved: bool,
+    calls: Vec<String>,
 }
 
 fn disassemble(text: &str) -> BTreeMap<&str, Code> {
     let mut functions = BTreeMap::new();
     let mut current = None;
+    let mut owner = "";
+    let mut transfer = false;
     for line in text.lines() {
         if let Some((_, name)) = line.split_once(" <")
             && let Some(symbol) = name.strip_suffix(">:")
         {
-            current = Some(functions.entry(symbol).or_insert(Code {
-                straight_leaf: true,
-                ..Default::default()
-            }));
+            owner = symbol;
+            transfer = false;
+            current = Some(functions.entry(symbol).or_insert_with(Code::default));
             continue;
         }
         let Some(code) = current.as_deref_mut() else {
@@ -34,6 +36,12 @@ fn disassemble(text: &str) -> BTreeMap<&str, Code> {
         let Some(op) = instruction.split_whitespace().next() else {
             continue;
         };
+        // A relocation means the numeric target in the object is a placeholder.
+        if op.starts_with("R_") {
+            code.unresolved |= transfer;
+            continue;
+        }
+        transfer = op.starts_with('j') || op.starts_with("call") || op.starts_with("loop");
         code.instructions += 1;
         if instruction.contains("(%rsp") {
             code.stack_refs += 1;
@@ -55,19 +63,76 @@ fn disassemble(text: &str) -> BTreeMap<&str, Code> {
         ) {
             code.packed += 1;
         }
-        // Only straight-line leaves qualify for a stack bound in this version.
-        if op.starts_with('j')
-            || op.starts_with("call")
-            || op.starts_with("loop")
-            || matches!(
-                op,
-                "syscall" | "int" | "notrack" | "bnd" | "data16" | "addr32"
-            )
+        if transfer {
+            let Some((operand, label)) = instruction.trim_end().split_once('<') else {
+                code.unresolved = true;
+                continue;
+            };
+            let target = label.trim_end_matches('>');
+            if operand.contains('*') {
+                code.unresolved = true;
+            } else if op.starts_with("call") && !target.contains(['+', '-']) {
+                code.calls.push(target.to_owned());
+            } else if op.starts_with("call")
+                || !target
+                    .strip_prefix(owner)
+                    .is_some_and(|s| s.starts_with("+0x"))
+            {
+                // Includes tail calls and cross-symbol branches.
+                code.unresolved = true;
+            }
+        } else if matches!(
+            op,
+            "syscall" | "int" | "notrack" | "bnd" | "addr32" | "lcall" | "ljmp" | "(bad)" | ".byte"
+        ) || (matches!(op, "data16" | "cs" | "rep" | "repz")
+            && !instruction.contains("nop"))
         {
-            code.straight_leaf = false;
+            code.unresolved = true;
         }
     }
     functions
+}
+
+// Clang accounts for local stack adjustments. Add a return address and the
+// entire red zone at every level, then charge only the deepest live callee.
+fn stack_bound(
+    name: &str,
+    code: &BTreeMap<&str, Code>,
+    frames: &BTreeMap<&str, u64>,
+    path: &mut Vec<String>,
+    cache: &mut BTreeMap<String, u64>,
+) -> Result<u64, String> {
+    if let Some(&bound) = cache.get(name) {
+        return Ok(bound);
+    }
+    if path.len() >= 256 || path.iter().any(|s| s == name) {
+        return Err(format!(
+            "{} -> {name}: recursive or too deep",
+            path.join(" -> ")
+        ));
+    }
+    path.push(name.to_owned());
+    let body = code
+        .get(name)
+        .filter(|c| c.instructions > 0 && !c.unresolved)
+        .ok_or_else(|| {
+            format!(
+                "{}: missing symbol or unresolved control flow",
+                path.join(" -> ")
+            )
+        })?;
+    let own = frames
+        .get(name)
+        .and_then(|n| n.checked_add(136))
+        .ok_or_else(|| format!("{}: missing or dynamic frame", path.join(" -> ")))?;
+    let mut deepest = 0;
+    for child in &body.calls {
+        deepest = deepest.max(stack_bound(child, code, frames, path, cache)?);
+    }
+    let total = own.checked_add(deepest).ok_or("stack size overflow")?;
+    path.pop();
+    cache.insert(name.to_owned(), total);
+    Ok(total)
 }
 
 fn usage(text: &str) -> BTreeMap<&str, u64> {
@@ -193,7 +258,7 @@ impl Contracts {
                 return Err("object package order mismatch".into());
             }
             let output = std::process::Command::new("objdump")
-                .args(["-d", "--no-show-raw-insn"])
+                .args(["-dr", "--no-show-raw-insn"])
                 .arg(path)
                 .output()
                 .map_err(|e| format!("resource inspection requires GNU objdump: {e}"))?;
@@ -202,6 +267,7 @@ impl Contracts {
             }
             let listing = String::from_utf8(output.stdout).map_err(|e| e.to_string())?;
             let code = disassemble(&listing);
+            let mut bounds = BTreeMap::new();
             let stack = std::fs::read_to_string(path.with_extension("su"))
                 .map_err(|e| format!("missing Clang stack usage for {pkg}: {e}"))?;
             let frames = usage(&stack);
@@ -235,15 +301,8 @@ impl Contracts {
                     }
                 }
                 if let Some(&limit) = self.stacks.get(name) {
-                    if !body.is_some_and(|c| c.straight_leaf) {
-                        return Err(format!(
-                            "@max_stack: {name} requires a straight-line leaf without calls or branches"
-                        ));
-                    }
-                    // Include a full SysV red zone and the incoming return address.
-                    let n = frame
-                        .and_then(|v| v.checked_add(136))
-                        .ok_or_else(|| format!("@max_stack: {name} has no static bound"))?;
+                    let n = stack_bound(name, &code, &frames, &mut Vec::new(), &mut bounds)
+                        .map_err(|why| format!("@max_stack: {why}"))?;
                     if n > limit {
                         return Err(format!(
                             "@max_stack: {name} conservative bound {n} bytes, limit {limit}"
@@ -265,7 +324,11 @@ impl Contracts {
                 let mut calls = Vec::new();
                 let mut allocations = 0;
                 if has_sret(f) {
-                    writeln!(sites, "1\t{module_id}\t{name}\tNA\tNA\timplicit_return\t__sret").unwrap();
+                    writeln!(
+                        sites,
+                        "1\t{module_id}\t{name}\tNA\tNA\timplicit_return\t__sret"
+                    )
+                    .unwrap();
                 }
                 for (block, index, inst) in f.blocks.iter().flat_map(|b| {
                     b.insts
@@ -274,8 +337,11 @@ impl Contracts {
                         .map(move |(i, inst)| (b.id, i, inst))
                 }) {
                     if let Some((kind, op)) = movement(&inst.op) {
-                        writeln!(sites, "1\t{module_id}\t{name}\t{block}\t{index}\t{kind}\t{op}")
-                            .unwrap();
+                        writeln!(
+                            sites,
+                            "1\t{module_id}\t{name}\t{block}\t{index}\t{kind}\t{op}"
+                        )
+                        .unwrap();
                     }
                     match &inst.op {
                         CanonOp::Call { callee, .. } => calls.push(callee.as_str()),
@@ -316,5 +382,90 @@ impl Contracts {
             std::fs::write(dir.join("sites.tsv"), sites).map_err(|e| e.to_string())?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn stack_path_from_native_object() {
+        use std::{fs, process::Command};
+        let dir = std::env::temp_dir().join(format!("arvel-stack-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        fs::write(
+            dir.join("nested.c"),
+            r#"
+static __attribute__((noinline)) long helper(long x) {
+    volatile long t[3];
+    t[0] = x + 2;
+    return t[0];
+}
+long outer(long x) { return 3 + helper(x); }
+"#,
+        )
+        .unwrap();
+        assert!(
+            Command::new("clang")
+                .current_dir(&dir)
+                .args(["-c", "-O2", "-fstack-usage", "nested.c", "-o", "nested.o"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let output = Command::new("objdump")
+            .current_dir(&dir)
+            .args(["-dr", "--no-show-raw-insn", "nested.o"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let asm = String::from_utf8(output.stdout).unwrap();
+        let data = fs::read_to_string(dir.join("nested.su")).unwrap();
+        let frames = usage(&data);
+        let code = disassemble(&asm);
+        assert_eq!(code["outer"].calls, ["helper"]);
+        let bound =
+            stack_bound("outer", &code, &frames, &mut vec![], &mut BTreeMap::new()).unwrap();
+        assert_eq!(bound, frames["outer"] + frames["helper"] + 272);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn stack_paths_include_nested_calls_and_reject_unresolved_edges() {
+        let listing = "0 <root>:
+ 0: jne 8 <root+0x8>
+ 2: call 10 <left>
+ 8: call 20 <right>
+ d: ret
+10 <left>:
+ 10: ret
+20 <right>:
+ 20: call 10 <left>
+ 25: ret";
+        let frames = BTreeMap::from([("root", 8), ("left", 16), ("right", 32)]);
+        let check = |text: &str| {
+            stack_bound(
+                "root",
+                &disassemble(text),
+                &frames,
+                &mut vec![],
+                &mut BTreeMap::new(),
+            )
+        };
+        assert_eq!(check(listing).unwrap(), 3 * 136 + 56);
+        for bad in [
+            "call 0 <root>",
+            "call *%rax",
+            "jmp 10 <left>",
+            "call 10 <left>\n 21: R_X86_64_PLT32 foreign-4",
+            "call 30 <unknown>",
+        ] {
+            assert!(
+                check(&listing.replace("20: call 10 <left>", &format!("20: {bad}"))).is_err(),
+                "{bad}"
+            );
+        }
     }
 }
