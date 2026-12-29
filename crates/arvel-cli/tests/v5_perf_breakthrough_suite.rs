@@ -942,13 +942,17 @@ fn machine_contracts_verify_emitted_symbols_and_stack_limits() {
     assert!(ok, "{err}");
     let rows = std::fs::read_to_string(dir.join("good/functions.tsv")).unwrap();
     assert!(rows.contains("\tleaf\t") && rows.contains("folded_reloads"), "{rows}");
+    let (ok, err) = build("", "pal_alloc(let n)", "allocated");
+    assert!(ok, "{err}");
+    let sites = std::fs::read_to_string(dir.join("allocated/sites.tsv")).unwrap();
+    assert!(sites.contains("\tleaf\t") && sites.contains("\tallocation\tpal_alloc"), "{sites}");
     assert_eq!(rows.lines().next().unwrap().split('\t').count(), rows.lines().nth(1).unwrap().split('\t').count());
     for (attr, expr, why) in [
         ("@max_stack(1)", "n +% 1", "conservative bound"),
         ("@max_stack(1024)", "pal_alloc(let n)", "straight-line leaf"),
         ("@max_frame(0)", "n + 1", "@max_frame"),
         ("@max_frame(8 + 1)", "n +% 1", "decimal byte count"),
-        ("@require_vectorization", "n +% 1", "packed instructions"),
+        ("@require_vectorization", "n +% 1", "no recognized vector scan or LLVM vectorized loop"),
     ] {
         let (ok, err) = build(attr, expr, "failed");
         assert!(!ok && err.contains(why), "{attr} {err}");

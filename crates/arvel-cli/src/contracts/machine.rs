@@ -131,6 +131,47 @@ fn remarks(text: &str) -> (FxHashSet<&str>, BTreeMap<&str, String>) {
     (loops, spills)
 }
 
+fn vector_reason(records: &str, name: &str, emitted: bool, recognized: bool) -> String {
+    if !emitted {
+        return "object symbol missing, possibly inlined".into();
+    }
+    if recognized {
+        return "vectorization reported but no supported packed opcode found".into();
+    }
+    let mut reasons = Vec::new();
+    for record in records.split("--- !") {
+        if !record.starts_with("Passed")
+            && field(record, "Function") == Some(name)
+            && field(record, "Pass") == Some("loop-vectorize")
+            && let Some(reason) = field(record, "Name")
+            && !reasons.contains(&reason)
+        {
+            reasons.push(reason);
+        }
+    }
+    if reasons.is_empty() {
+        "no recognized vector scan or LLVM vectorized loop".into()
+    } else {
+        format!("LLVM loop-vectorize remarks [{}]", reasons.join(", "))
+    }
+}
+
+fn movement(op: &CanonOp) -> Option<(&'static str, &str)> {
+    match op {
+        CanonOp::ArenaNew { .. } => Some(("allocation", "ArenaNew")),
+        CanonOp::ArenaInsert { .. } => Some(("copy_and_possible_growth", "ArenaInsert")),
+        CanonOp::Call { callee, .. } => match callee.as_str() {
+            "pal_alloc" | "rt_alloc" | "rt_arena_new" | "rt_soa_arena_new" | "rt_buf_new"
+            | "rt_u8buf_new" | "rt_f32buf_new" | "rt_f64buf_new" | "rt_i32buf_new" => {
+                Some(("allocation", callee))
+            }
+            "pal_memcpy" => Some(("explicit_copy", callee)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 impl Contracts {
     pub(crate) fn inspect(
         &self,
@@ -141,7 +182,12 @@ impl Contracts {
         let mut rows = String::from(
             "schema\tmodule\tfunction\tframe_bytes\tinstructions\trsp_refs\tpacked_ops\tvector_scan\tllvm_vectorized\tspills\tfolded_spills\treloads\tfolded_reloads\tvirtual_copies\tsret_copy\tmemcpy_calls\tarena_alloc_sites\tcallees\n",
         );
+        let mut sites =
+            String::from("schema\tmodule\tfunction\tblock\tinstruction_index\tkind\toperation\n");
         let mut listings = Vec::new();
+        if modules.len() != objects.len() {
+            return Err("missing or extra compiler objects".into());
+        }
         for ((pkg, module), (object_pkg, path)) in modules.iter().zip(objects) {
             if pkg != object_pkg {
                 return Err("object package order mismatch".into());
@@ -207,8 +253,9 @@ impl Contracts {
                 if self.vector.iter().any(|s| s == name)
                     && !((vector || llvm_vector) && body.is_some_and(|c| c.packed > 0))
                 {
+                    let why = vector_reason(&records, name, body.is_some(), vector || llvm_vector);
                     return Err(format!(
-                        "@require_vectorization: {name} needs a recognized vector scan and packed instructions in its object symbol. Try --release --target-cpu=x86-64-v3 --explain-scans"
+                        "@require_vectorization: {name} needs vectorization evidence and packed instructions in its object symbol. {why}. Try --release --target-cpu=x86-64-v3 --explain-scans"
                     ));
                 }
                 if report.is_none() {
@@ -216,7 +263,19 @@ impl Contracts {
                 }
                 let mut calls = Vec::new();
                 let mut allocations = 0;
-                for inst in f.blocks.iter().flat_map(|b| &b.insts) {
+                if has_sret(f) {
+                    writeln!(sites, "1\t{pkg}\t{name}\tNA\tNA\timplicit_return\t__sret").unwrap();
+                }
+                for (block, index, inst) in f.blocks.iter().flat_map(|b| {
+                    b.insts
+                        .iter()
+                        .enumerate()
+                        .map(move |(i, inst)| (b.id, i, inst))
+                }) {
+                    if let Some((kind, op)) = movement(&inst.op) {
+                        writeln!(sites, "1\t{pkg}\t{name}\t{block}\t{index}\t{kind}\t{op}")
+                            .unwrap();
+                    }
                     match &inst.op {
                         CanonOp::Call { callee, .. } => calls.push(callee.as_str()),
                         CanonOp::ArenaNew { .. } | CanonOp::ArenaInsert { .. } => allocations += 1,
@@ -253,6 +312,7 @@ impl Contracts {
                     .map_err(|e| e.to_string())?;
             }
             std::fs::write(dir.join("functions.tsv"), rows).map_err(|e| e.to_string())?;
+            std::fs::write(dir.join("sites.tsv"), sites).map_err(|e| e.to_string())?;
         }
         Ok(())
     }

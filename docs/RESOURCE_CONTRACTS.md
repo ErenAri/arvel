@@ -50,7 +50,10 @@ fails the build, including a required symbol removed by inlining.
 | `@max_stack(N)` | A straight-line leaf with static usage plus 128 bytes for the entire SysV red zone and eight bytes for the incoming return address fits N. Calls, recursion, branches and dynamic frames are unsupported. |
 | `@require_vectorization` | Arvel recognized a vector scan or LLVM reported a vectorized loop, and the same symbol contains at least one supported packed instruction. This tests function-level evidence. It cannot identify which loop produced the instruction or guarantee a speedup. |
 
-Use plain unsigned decimal byte counts. For a vector failure, inspect
+Use plain unsigned decimal byte counts. A vector failure distinguishes
+a missing symbol, missing packed instructions and missing compiler evidence.
+When available, the diagnostic lists LLVM loop-vectorizer remark names
+for that function. For more detail, inspect
 `--explain-scans` and the optimization records from a build without that
 requirement. The opcode list covers a subset of AVX operations.
 
@@ -79,6 +82,14 @@ to locate fields. `NA` means unavailable. The accompanying `.asm` and
   flag, memcpy calls, arena allocation sites and direct callees describe
   lowered code, before backend optimization. Inspect callees for runtime
   allocation calls. Counts are local to each function.
+
+`sites.tsv` schema 1 lists individual canonical IR operations by module,
+function, block ID and zero-based instruction index within the block.
+It identifies arena creation, insertion, selected runtime allocation calls,
+explicit `pal_memcpy` and the implicit aggregate return parameter. The
+parameter has no instruction index. These are potential sites, including
+operations that later optimization can remove. This list does not estimate
+bytes moved or classify arbitrary foreign allocators.
 
 In one WSL x86-64 run with Clang 18 and the flags above, `count_separators`
 had a 40-byte static frame. Replacing the input with
