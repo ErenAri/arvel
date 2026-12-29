@@ -119,3 +119,11 @@ cargo test --locked --release -p arvel-llvm-bridge c_arena_validates_slots
 cargo test --locked --release -p arvel-cli --test v5_perf_breakthrough_suite arena_word_and_pin
 cargo run --locked --release -p arvel-fuzz -- --count 1000 --traps 30 --seed 91730641
 ```
+
+The differential runner cycles through ten trap patterns, varying slot
+widths for the arena cases. It saves failing API and implementation pairs
+in `ARVEL_FUZZ_FAILURES` or the system temporary directory under
+`arvel_fuzz_failures`. The directory name includes the decimal seed, batch
+or trap index and process ID. Rerun with the original seed and counts
+to reconstruct the batch driver. CI uploads the inputs on a reported
+failure. Batch inputs still require reduction to isolate a minimal case.

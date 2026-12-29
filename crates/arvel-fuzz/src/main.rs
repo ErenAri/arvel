@@ -157,10 +157,32 @@ fn gen_program(id: usize, rng: &mut Rng) -> (String, String) {
     (api, imp)
 }
 
-/// Generate a deterministic runtime-trapping ARVEL program (kind 0=overflow 101, 1=div0 102, 2=stale arena 103).
+/// Cycle through arithmetic, stale generation, pin and access-width traps.
 fn gen_trap_program(id: usize, kind: usize) -> (String, String, i32) {
     let api = format!("api module fuzz_trap::t_{id};\npub fn main() -> i64;\n");
-    let (body, expected_exit) = match kind % 3 {
+    if kind % 10 >= 3 {
+        let width = [8, 9, 15, 16, 23, 31, 32][(id / 10 + kind) % 7];
+        let end = width / 8;
+        let op = match kind % 10 {
+            3 => "rt_arena_get_pinned(let ar, let -1, let 0)".to_owned(),
+            4 => "rt_arena_get_pinned_ptr(let ar, let 4294967296)".to_owned(),
+            5 => "rt_arena_remove(let ar, let h); rt_arena_get_pinned(let ar, let pin, let 0)".to_owned(),
+            6 => format!("rt_arena_get_pinned(let ar, let pin, let {end})"),
+            7 => format!("rt_arena_get(let ar, let h, let {end})"),
+            8 => "rt_arena_set(let ar, let h, let 4294967296, let 0)".to_owned(),
+            _ => "rt_arena_get(let ar, let h, let -1)".to_owned(),
+        };
+        let imp = format!("impl module fuzz_trap::t_{id};
+fn main() -> i64 {{
+    let ar = rt_arena_new(let {width}, let 2, let 1);
+    rt_arena_insert4(let ar, let 1, let 0, let 0, let 0);
+    let h = rt_arena_insert4(let ar, let 42, let 0, let 0, let 0);
+    let pin = rt_arena_pin(let ar, let h);
+    {op}
+}}\n");
+        return (api, imp, 103);
+    }
+    let (body, expected_exit) = match kind % 10 {
         0 => (
             "    var x: i64 = 9223372036854775807;\n    var y: i64 = 1;\n    x + y\n",
             101,
@@ -335,6 +357,37 @@ fn compile_and_run(
     ))
 }
 
+fn save_inputs(dir: &std::path::Path, pairs: &[(String, String)]) -> std::io::Result<()> {
+    std::fs::create_dir(dir)?;
+    for (index, (api, imp)) in pairs.iter().enumerate() {
+        std::fs::write(dir.join(format!("case{index}.arvel.api")), api)?;
+        std::fs::write(dir.join(format!("case{index}.arvel.impl")), imp)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn failing_sources_round_trip_without_overwriting() {
+    let dir = env::temp_dir().join(format!("arvel-fuzz-input-test-{}", std::process::id()));
+    let (api, imp, _) = gen_trap_program(6, 6);
+    let inputs = [(api, imp)];
+    save_inputs(&dir, &inputs).unwrap();
+    assert!(save_inputs(&dir, &[]).is_err());
+    assert_eq!(std::fs::read_to_string(dir.join("case0.arvel.api")).unwrap(), inputs[0].0);
+    assert_eq!(std::fs::read_to_string(dir.join("case0.arvel.impl")).unwrap(), inputs[0].1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn preserve_failure(name: &str, seed: u64, pairs: &[(String, String)]) {
+    let root = env::var_os("ARVEL_FUZZ_FAILURES").map(PathBuf::from)
+        .unwrap_or_else(|| env::temp_dir().join("arvel_fuzz_failures"));
+    let dir = root.join(format!("{seed}-{name}-{}", std::process::id()));
+    match std::fs::create_dir_all(root).and_then(|_| save_inputs(&dir, pairs)) {
+        Ok(()) => eprintln!("saved failing inputs in {}", dir.display()),
+        Err(e) => eprintln!("cannot save failing inputs in {}: {e}", dir.display()),
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let mut count: usize = 1000;
@@ -367,9 +420,8 @@ fn main() -> ExitCode {
     }
 
     let t0 = Instant::now();
-    let work_dir = std::env::temp_dir().join("arvel_diff_fuzz");
-    let _ = std::fs::remove_dir_all(&work_dir);
-    std::fs::create_dir_all(&work_dir).unwrap();
+    let work_dir = env::temp_dir().join(format!("arvel_diff_fuzz_{}_{}", std::process::id(), seed));
+    std::fs::create_dir(&work_dir).expect("create isolated differential workspace");
 
     let rt_c = find_runtime_c();
     let rt_ext = if cfg!(target_os = "windows") { "obj" } else { "o" };
@@ -400,6 +452,7 @@ fn main() -> ExitCode {
             Ok(m) => m,
             Err(e) => {
                 eprintln!("DIVERGENCE/FRONT_ERR in {bname}: {e}");
+                preserve_failure(&bname, seed, &pairs);
                 divergences.fetch_add(1, Ordering::Relaxed);
                 return;
             }
@@ -412,6 +465,7 @@ fn main() -> ExitCode {
             (Ok((c1, o1, e1)), Ok((c2, o2, e2))) => {
                 if c1 != 0 || c2 != 0 || o1 != o2 {
                     eprintln!("DIVERGENCE in {bname}: T1=({c1},{e1}) T2=({c2},{e2})");
+                    preserve_failure(&bname, seed, &pairs);
                     divergences.fetch_add(1, Ordering::Relaxed);
                 } else {
                     verified.fetch_add(chunk.len(), Ordering::Relaxed);
@@ -419,6 +473,7 @@ fn main() -> ExitCode {
             }
             (Err(e), _) | (_, Err(e)) => {
                 eprintln!("COMPILE/RUN ERROR in {bname}: {e}");
+                preserve_failure(&bname, seed, &pairs);
                 divergences.fetch_add(1, Ordering::Relaxed);
             }
         }
@@ -428,10 +483,12 @@ fn main() -> ExitCode {
     (0..trap_count).into_par_iter().for_each(|tid| {
         let (a, im, exp_code) = gen_trap_program(tid, tid);
         let tname = format!("fuzz_trap_{tid}");
-        let cmod = match lower_sources_to_canon(&tname, &[(a, im)], &[]) {
+        let pairs = [(a, im)];
+        let cmod = match lower_sources_to_canon(&tname, &pairs, &[]) {
             Ok(m) => m,
             Err(e) => {
                 eprintln!("TRAP FRONT_ERR {tname}: {e}");
+                preserve_failure(&tname, seed, &pairs);
                 divergences.fetch_add(1, Ordering::Relaxed);
                 return;
             }
@@ -444,6 +501,7 @@ fn main() -> ExitCode {
             (Ok((c1, _, e1)), Ok((c2, _, e2))) => {
                 if c1 != exp_code || c2 != exp_code || e1 != e2 {
                     eprintln!("TRAP DIVERGENCE {tname}: exp={exp_code} T1=({c1},{e1}) T2=({c2},{e2})");
+                    preserve_failure(&tname, seed, &pairs);
                     divergences.fetch_add(1, Ordering::Relaxed);
                 } else {
                     verified.fetch_add(1, Ordering::Relaxed);
@@ -451,6 +509,7 @@ fn main() -> ExitCode {
             }
             (Err(e), _) | (_, Err(e)) => {
                 eprintln!("TRAP BUILD ERR {tname}: {e}");
+                preserve_failure(&tname, seed, &pairs);
                 divergences.fetch_add(1, Ordering::Relaxed);
             }
         }
@@ -463,6 +522,9 @@ fn main() -> ExitCode {
         "arvel-fuzz: seed=0x{seed:016x} programs_generated={} traps_generated={} total_verified={} divergences={} elapsed_s={:.2}",
         count, trap_count, total_verified, total_div, elapsed_s
     );
+    if let Err(e) = std::fs::remove_dir_all(&work_dir) {
+        eprintln!("could not clean {}: {e}", work_dir.display());
+    }
     if total_div > 0 || total_verified != count + trap_count {
         ExitCode::FAILURE
     } else {

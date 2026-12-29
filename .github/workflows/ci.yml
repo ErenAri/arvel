@@ -91,8 +91,18 @@ jobs:
             test "$C1" = "$C2"
           done
       - name: Run 1,030-Program Differential Fuzzer on Linux ELF
+        id: differential
+        env:
+          ARVEL_FUZZ_FAILURES: ${{ runner.temp }}/arvel-fuzz-failures
         run: |
           target/release/arvel-fuzz --count 1000 --traps 30 --seed 12163682952494120961
+      - name: Preserve generated sources on differential failure
+        if: failure() && steps.differential.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: arvel-fuzz-failures
+          path: ${{ runner.temp }}/arvel-fuzz-failures
+          if-no-files-found: warn
       - name: V1 ThreadSanitizer (TSan) Stress Gate — BRC + task.scope + Oxide RFD 400 + DataFusion + freeze
         run: |
           clang-22 -std=c11 -O2 -fsanitize=thread -g -I runtime runtime/arvel_v1_tsan_stress.c runtime/arvel_rt.c -pthread -lm -o /tmp/arvel_v1_tsan

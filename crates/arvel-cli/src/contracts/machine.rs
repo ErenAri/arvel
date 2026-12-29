@@ -261,10 +261,11 @@ impl Contracts {
                 if report.is_none() {
                     continue;
                 }
+                let module_id = &module.name;
                 let mut calls = Vec::new();
                 let mut allocations = 0;
                 if has_sret(f) {
-                    writeln!(sites, "1\t{pkg}\t{name}\tNA\tNA\timplicit_return\t__sret").unwrap();
+                    writeln!(sites, "1\t{module_id}\t{name}\tNA\tNA\timplicit_return\t__sret").unwrap();
                 }
                 for (block, index, inst) in f.blocks.iter().flat_map(|b| {
                     b.insts
@@ -273,7 +274,7 @@ impl Contracts {
                         .map(move |(i, inst)| (b.id, i, inst))
                 }) {
                     if let Some((kind, op)) = movement(&inst.op) {
-                        writeln!(sites, "1\t{pkg}\t{name}\t{block}\t{index}\t{kind}\t{op}")
+                        writeln!(sites, "1\t{module_id}\t{name}\t{block}\t{index}\t{kind}\t{op}")
                             .unwrap();
                     }
                     match &inst.op {
