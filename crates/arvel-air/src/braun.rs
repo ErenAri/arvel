@@ -106,6 +106,29 @@ fn parse_container_ty(ast: &Ast, src: &str, ty_node: NodeId) -> Option<Container
     }
 }
 
+fn packed_kind<'a>(env: &'a LowerTypeEnv, name: Option<&str>, field: &str) -> Option<&'a str> {
+    let record = env.structs.get(name?)?;
+    if record.align_bytes != 1 { return None; }
+    record.field_types.iter().find(|(f, _)| f == field).map(|(_, ty)| ty.as_str())
+}
+
+fn load_field(b: &mut BraunBuilder, ptr: InstId, packed: Option<&str>) -> InstId {
+    if let Some(kind) = packed {
+        let addr = b.body.push_inst(AirOp::PtrToInt, 0, prim::I64, ptr.0, 0, b.cur_block);
+        return emit_call_sym(b, &format!("arvel.packed.load.{kind}"), &[addr], prim::I64);
+    }
+    b.body.push_inst(AirOp::Load, 0, prim::I64, ptr.0, 0, b.cur_block)
+}
+
+fn store_field(b: &mut BraunBuilder, ptr: InstId, value: InstId, packed: Option<&str>) {
+    if let Some(kind) = packed {
+        let addr = b.body.push_inst(AirOp::PtrToInt, 0, prim::I64, ptr.0, 0, b.cur_block);
+        emit_call_sym(b, &format!("arvel.packed.store.{kind}"), &[addr, value], prim::I64);
+    } else {
+        b.body.push_inst(AirOp::Store, 0, prim::UNIT, ptr.0, value.0, b.cur_block);
+    }
+}
+
 fn emit_call_sym(b: &mut BraunBuilder, sym: &str, args: &[InstId], ret_ty: arvel_base::TypeId) -> InstId {
     let sym_id = b.body.push_symbol(sym);
     let extra_start = b.body.extra_u32.len() as u32;
@@ -871,23 +894,23 @@ fn lower_stmt(
                 let fp = b
                     .body
                     .push_inst(AirOp::FieldPtr, 0, prim::I64, base_ptr.0, off, b.cur_block);
+                let packed = packed_kind(env, st_name.as_deref(), field_name);
                 let final_val = match op_tok {
                     TokenTag::PlusEq => {
-                        let old = b.body.push_inst(AirOp::Load, 0, prim::I64, fp.0, 0, b.cur_block);
+                        let old = load_field(b, fp, packed);
                         b.emit_binop(AirOp::Add, air_flags::ARITH_TRAP, old, rval)
                     }
                     TokenTag::MinusEq => {
-                        let old = b.body.push_inst(AirOp::Load, 0, prim::I64, fp.0, 0, b.cur_block);
+                        let old = load_field(b, fp, packed);
                         b.emit_binop(AirOp::Sub, air_flags::ARITH_TRAP, old, rval)
                     }
                     TokenTag::StarEq => {
-                        let old = b.body.push_inst(AirOp::Load, 0, prim::I64, fp.0, 0, b.cur_block);
+                        let old = load_field(b, fp, packed);
                         b.emit_binop(AirOp::Mul, air_flags::ARITH_TRAP, old, rval)
                     }
                     _ => rval,
                 };
-                b.body
-                    .push_inst(AirOp::Store, 0, prim::UNIT, fp.0, final_val.0, b.cur_block);
+                store_field(b, fp, final_val, packed);
             }
             rval
         }
@@ -1094,8 +1117,7 @@ fn lower_expr(
                 let fp = b
                     .body
                     .push_inst(AirOp::FieldPtr, 0, prim::I64, slot.0, off, b.cur_block);
-                b.body
-                    .push_inst(AirOp::Store, 0, prim::UNIT, fp.0, fval.0, b.cur_block);
+                store_field(b, fp, fval, packed_kind(env, Some(&sname), fname));
             }
             let res = b
                 .body
@@ -1126,7 +1148,7 @@ fn lower_expr(
             let fp = b
                 .body
                 .push_inst(AirOp::FieldPtr, 0, prim::I64, base_ptr.0, off, b.cur_block);
-            let raw = b.body.push_inst(AirOp::Load, 0, prim::I64, fp.0, 0, b.cur_block);
+            let raw = load_field(b, fp, packed_kind(env, st_name.as_deref(), field_name));
             if f_air_ty == prim::F64 || f_air_ty == prim::F32 {
                 b.body.push_inst(AirOp::BitcastFromI64, 0, f_air_ty, raw.0, 0, b.cur_block)
             } else {

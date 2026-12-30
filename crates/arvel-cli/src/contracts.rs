@@ -237,6 +237,8 @@ pub(crate) fn check_kernel_effects(
                     "unclassified arena or synchronization operation"
                 }
                 CanonOp::Call { callee, .. } => match callee.as_str() {
+                    // Generated field operations use a single unaligned access.
+                    name if name.starts_with("arvel.packed.load.") || name.starts_with("arvel.packed.store.") => continue,
                     "rt_shared_add64" | "rt_shared_read64" if !no_block => continue,
                     "rt_popcount64"
                     | "rt_ctz64"

@@ -8,7 +8,8 @@
 
 The [system kernel](examples/system-kernel/README.md) boots on QEMU
 ARM64 and RV64 with one, two or four CPUs. Both check timers and
-page permissions. ARM64 preempts two tasks. The [MPS2 driver](examples/mps2/README.md)
+page permissions. ARM64 preempts two tasks. The [RV64 task kernel](examples/rv64-tasks/README.md)
+preempts two user tasks per hart and tests access to a peer's page. The [MPS2 driver](examples/mps2/README.md)
 also runs on three emulated Cortex-M boards.
 
 The [RV64 kernel example](examples/rv64-kernel/README.md) boots Arvel

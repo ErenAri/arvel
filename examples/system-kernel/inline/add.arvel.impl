@@ -1,0 +1,5 @@
+impl module bare::arithmetic;
+
+fn add_registers(let x: i64, let y: i64) -> i64 {
+    return rt_asm_i64(let "add $0, $1, $2", let "=&r,r,r,~{memory}", let x, let y);
+}

@@ -12,6 +12,8 @@ pub(super) struct Plan {
 
 pub(super) enum Reduction {
     SignedSum(ValId, ValId),
+    Mixed { x: ValId, y: ValId, n: ValId, idx: ValId },
+    Ordered { x: ValId, n: ValId, idx: ValId, start: ValId },
     Bits(ValId, ValId, ValId),
     Prefix(ValId, ValId, ValId),
     Dot {
@@ -178,7 +180,7 @@ pub(super) fn analyze(f: &CanonFn) -> Plan {
 
 // Replacing iterations requires a stronger proof than removing bounds
 // checks. Match all edges and reject any extra operation with effects.
-fn reduction(f: &CanonFn) -> Option<Reduction> {
+pub(super) fn reduction(f: &CanonFn) -> Option<Reduction> {
     let [entry, header, body, exit, rest @ ..] = f.blocks.as_slice() else {
         return None;
     };
@@ -227,6 +229,31 @@ fn reduction(f: &CanonFn) -> Option<Reduction> {
         // the body with an unchecked index.
         if !matches!(exit.insts.last()?.op, Ret { .. }) {
             return None;
+        }
+        if let [a, b, pair, add, inc, _] = work.as_slice()
+            && phis.len() == 2 && inc.id == next
+            && let Some(sum) = phis.iter().find(|v| v.id != idx)
+            && recurrence(sum, entry, latch) == Some(add.id)
+            && call(a, "rt_i32_get").is_some() && call(b, "rt_i64_get").is_some()
+            && let Some(x) = read(a, entry, idx, n)
+            && let Some(y) = read(b, entry, idx, n)
+            && matches!(pair.op, Add {mode: ArithMode::Wrap, lhs, rhs} if lhs == a.id && rhs == b.id)
+            && matches!(add.op, Add {mode: ArithMode::Wrap, lhs, rhs} if lhs == sum.id && rhs == pair.id)
+        {
+            return Some(Reduction::Mixed { x, y, n, idx });
+        }
+        if let [a, add, inc, _] = work.as_slice()
+            && phis.len() == 2 && inc.id == next
+            && let Some(sum) = phis.iter().find(|v| v.id != idx)
+            && let Phi { incoming } = &sum.op
+            && incoming.len() == 2
+            && let Some(&(_, start)) = incoming.iter().find(|&&(block, _)| block == entry.id)
+            && incoming.contains(&(body.id, add.id))
+            && call(a, "rt_f32_get").is_some()
+            && let Some(x) = read(a, entry, idx, n)
+            && matches!(add.op, FAdd {lhs, rhs, ..} if lhs == sum.id && rhs == a.id)
+        {
+            return Some(Reduction::Ordered { x, n, idx, start });
         }
         if let [get, count, add, inc, _] = work.as_slice()
             && phis.len() == 2

@@ -266,3 +266,43 @@ fn schedule(let state: i64) -> i64 {
     }
     return (n +% 1) & 1;
 }
+
+// Private Sv39 root, middle table, leaves and data page per task.
+// The other task's data is supervisor-only. Code is shared user RX.
+fn rv_space(let root: i64, let code: i64, let peer: i64) -> i64 {
+    if ((root | code | peer) & 4095) != 0 {
+        return 0;
+    }
+    let mid = root +% 4096;
+    let leaves = mid +% 4096;
+    rt_volatile_write64(let root, let(mid >> 2) | 1);
+    rt_volatile_write64(let mid, let(leaves >> 2) | 1);
+    rt_volatile_write64(let leaves +% 8, let(code >> 2) | 91);
+    rt_volatile_write64(let leaves +% 16, let((leaves +% 4096) >> 2) | 215);
+    rt_volatile_write64(let leaves +% 24, let(peer >> 2) | 67);
+    return 1;
+}
+
+fn rv_dispatch(let arena: i64) -> i64 {
+    let state = arena +% 32768;
+    rt_volatile_write64(let state, let rt_volatile_read64(let arena +% 12288));
+    rt_volatile_write64(let state +% 8, let rt_volatile_read64(let arena +% 28672));
+    return schedule(let state);
+}
+
+fn rv_alarm(let cpu: i64) -> i64 {
+    let now = rt_volatile_read64(let 33603576);
+    rt_volatile_write64(let 33570816 +% (cpu << 3), let now +% 50000);
+    rt_io_fence();
+    return 0;
+}
+
+fn rv_result(let cpus: i64) -> i64 {
+    line(let 35511952888385, let 0);
+    line(let 138314929746, let 0);
+    line(let 1029001283, let 0);
+    put(let cpus +% 48, let 0);
+    line(let 353350407456, let 0);
+    line(let 172707616, let 0);
+    return 1;
+}

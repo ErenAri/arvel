@@ -13,6 +13,8 @@ use std::fmt::Write;
 use arvel_abi::canon_ir::{SliceOp, slice_intrinsic};
 #[path = "loop_scan.rs"]
 mod loop_scan;
+#[path = "bare_asm.rs"]
+mod bare_asm;
 use loop_scan::Reduction;
 
 // Harley–Seal (https://arxiv.org/abs/1611.07612). Each carry-save adder
@@ -2777,6 +2779,7 @@ entry:
 !17 = !{!18, !18, i64 0}
 "#);
     let wide_scan = matches!(target_cpu, "x86-64-v3" | "x86-64-v4");
+    let mut auto_pair = false;
     let mut auto_sum = false;
     let mut auto_bits = false;
     let mut auto_prefix = false;
@@ -2785,13 +2788,16 @@ entry:
         if wide_scan && loop_scans && debug_source_file.is_none() {
             loop_scan::analyze(f)
         } else if cfg!(target_arch = "x86_64") && target_cpu == "baseline" && loop_scans && debug_source_file.is_none() {
-            loop_scan::Plan { reduction: loop_scan::signed_sum(f), ..Default::default() }
+            let reduction = loop_scan::signed_sum(f).or_else(|| loop_scan::reduction(f).filter(|r|
+                matches!(r, Reduction::Ordered { .. } | Reduction::Mixed { .. })));
+            loop_scan::Plan { reduction, ..Default::default() }
         } else {
             loop_scan::Plan::default()
         }
     }).collect();
     for plan in &plans {
         match plan.reduction {
+            Some(Reduction::Ordered { .. } | Reduction::Mixed { .. }) => auto_pair = true,
             Some(Reduction::SignedSum(..)) => auto_sum = true,
             Some(Reduction::Bits(..)) => auto_bits = true,
             Some(Reduction::Prefix(..)) => auto_prefix = true,
@@ -2799,6 +2805,7 @@ entry:
             None => {}
         }
     }
+    if auto_pair { ir.push_str(include_str!("sum_pair.ll")); }
     if auto_sum { ir.push_str(include_str!("sum_i32.ll")); }
     if auto_prefix { ir.push_str(include_str!("prefix_simd.ll")); }
     if auto_dot { ir.push_str(include_str!("ordered_dot.ll")); }
@@ -2910,7 +2917,7 @@ entry:
         } else {
             None
         };
-        emit_fn(&mut ir, f, sp_id, &mut dbg_nodes, &mut next_md, FnTarget { wide_scan, freestanding: arch.is_some() }, &plans[fi]);
+        emit_fn(&mut ir, f, sp_id, &mut dbg_nodes, &mut next_md, FnTarget { wide_scan, arch }, &plans[fi])?;
         writeln!(ir).unwrap();
     }
 
@@ -2951,7 +2958,7 @@ fn llvm_ordering(o: AtomicOrdering) -> &'static str {
 
 struct FnTarget {
     wide_scan: bool,
-    freestanding: bool,
+    arch: Option<BareTarget>,
 }
 
 fn emit_fn(
@@ -2962,8 +2969,9 @@ fn emit_fn(
     next_md: &mut u32,
     target: FnTarget,
     plan: &loop_scan::Plan,
-) {
-    let FnTarget { wide_scan, freestanding } = target;
+) -> Result<(), String> {
+    let FnTarget { wide_scan, arch } = target;
+    let freestanding = arch.is_some();
     let unwind = if freestanding { " nounwind" } else { "" };
     let params_str: Vec<String> = f
         .params
@@ -3415,6 +3423,36 @@ fn emit_fn(
                         writeln!(body_buf, "  %v{v} = extractvalue {{i64, i64}} %scan{v}, 1").unwrap();
                     }
                 }
+                CanonOp::Call { callee, args } if callee == "rt_asm_i64" => {
+                    let expr = bare_asm::expression(arch, f, args)?;
+                    writeln!(body_buf, "  %v{v} = call i64 {expr}").unwrap();
+                }
+                CanonOp::Call { callee, args } if callee.starts_with("arvel.packed.") => {
+                    let kind = callee.rsplit('.').next().unwrap();
+                    let bits = match kind {
+                        "i8" | "u8" => 8,
+                        "i16" | "u16" => 16,
+                        "i32" | "u32" => 32,
+                        "i64" | "u64" => 64,
+                        _ => return Err(format!("unsupported packed type {kind}")),
+                    };
+                    writeln!(body_buf, "  %field{v} = inttoptr i64 %v{} to ptr", args[0]).unwrap();
+                    if let [_, value] = args.as_slice() {
+                        if bits < 64 {
+                            writeln!(body_buf, "  %n{v} = trunc i64 %v{value} to i{bits}").unwrap();
+                            writeln!(body_buf, "  store i{bits} %n{v}, ptr %field{v}, align 1").unwrap();
+                        } else {
+                            writeln!(body_buf, "  store i64 %v{value}, ptr %field{v}, align 1").unwrap();
+                        }
+                        writeln!(body_buf, "  %v{v} = add i64 0, 0").unwrap();
+                    } else if bits < 64 {
+                        let extend = if kind.starts_with('i') { "sext" } else { "zext" };
+                        writeln!(body_buf, "  %n{v} = load i{bits}, ptr %field{v}, align 1").unwrap();
+                        writeln!(body_buf, "  %v{v} = {extend} i{bits} %n{v} to i64").unwrap();
+                    } else {
+                        writeln!(body_buf, "  %v{v} = load i64, ptr %field{v}, align 1").unwrap();
+                    }
+                }
                 CanonOp::Call { callee, args } => {
                     let astr: Vec<String> = args
                         .iter()
@@ -3433,7 +3471,7 @@ fn emit_fn(
                     let inc: Vec<String> = incoming
                         .iter()
                         .map(|(pb, vi)| {
-                            if let Some(Reduction::Bits(_, _, idx) | Reduction::Dot { idx, .. }) = plan.reduction
+                            if let Some(Reduction::Bits(_, _, idx) | Reduction::Dot { idx, .. } | Reduction::Ordered { idx, .. } | Reduction::Mixed { idx, .. }) = plan.reduction
                                 && *pb == f.blocks[0].id {
                                 let seed = if idx == v { "start" } else { "sum" };
                                 return format!("[ %vector_{seed}, %__PRED_BB{pb}__ ]");
@@ -3446,6 +3484,16 @@ fn emit_fn(
                 CanonOp::Br { target } => {
                     if bi == 0 {
                         match plan.reduction {
+                            Some(Reduction::Mixed { x, y, n, .. }) => {
+                                writeln!(body_buf, "  ; arvel-scan {}: vectorized mixed i32/i64 sum", f.name).unwrap();
+                                writeln!(body_buf, "  %vector_start = and i64 %v{n}, -4").unwrap();
+                                writeln!(body_buf, "  %vector_sum = call i64 @arvel.mixed.sum(i64 %v{x}, i64 %v{y}, i64 %vector_start)").unwrap();
+                            }
+                            Some(Reduction::Ordered { x, n, start, .. }) => {
+                                writeln!(body_buf, "  ; arvel-scan {}: vector loads with ordered f32 sum", f.name).unwrap();
+                                writeln!(body_buf, "  %vector_start = and i64 %v{n}, -4").unwrap();
+                                writeln!(body_buf, "  %vector_sum = call float @arvel.ordered.sum(i64 %v{x}, i64 %vector_start, float %v{start})").unwrap();
+                            }
                             Some(Reduction::Dot { x, y, n, start, .. }) => {
                                 writeln!(body_buf, "  ; arvel-scan {}: vectorized f32 products with ordered additions", f.name).unwrap();
                                 writeln!(body_buf, "  %vector_start = and i64 %v{n}, -4").unwrap();
@@ -3512,6 +3560,7 @@ fn emit_fn(
     }
     ir.push_str(&body_buf);
     writeln!(ir, "}}").unwrap();
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]

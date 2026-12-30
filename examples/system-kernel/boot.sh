@@ -20,7 +20,7 @@ image() {
     local name=$1 heap=$2 tag=$3
     "$ld" -T "$here/memory.ld" --no-relax --gc-sections --no-undefined \
         --defsym=RAM_BASE="$base" --defsym=POOL_BYTES="$heap" --defsym=CPUS="$n" \
-        "$out/$name.reset.o" "$out/$arch-$tag.o" -o "$out/$name.elf"
+        "$out/$name.reset.o" "$out/$arch-$tag.o" "$out/$arch-asm.o" -o "$out/$name.elf"
     nm -u "$out/$name.elf" >"$out/$name.undefined"
     test ! -s "$out/$name.undefined"
     readelf -hld "$out/$name.elf" >"$out/$name.txt"
@@ -50,6 +50,22 @@ for arch in riscv64 aarch64; do
         emulator=("$arm" -cpu cortex-a72)
         suffix=' SLC=4 MMU RO-FAULT SWITCH'
     fi
+    # Assembly is a separate trust boundary. Resource contracts must reject it.
+    ARVEL_BUILD_DIR="$out/inline-$arch" "$arvel" build "$here/inline" --release \
+        --freestanding="$arch" --out "$out/$arch-asm.o"
+    if ARVEL_BUILD_DIR="$out/negative" "$arvel" build "$here/inline" --release --no-alloc \
+        --freestanding="$arch" --out "$out/bad.o" 2>"$out/asm-contract.txt"; then exit 1; fi
+    grep -q 'cannot certify rt_asm_i64' "$out/asm-contract.txt"
+    mkdir -p "$out/bad-asm"
+    cp "$here/inline/add.arvel.api" "$out/bad-asm/"
+    sed 's/~{memory}/~{bad}/' "$here/inline/add.arvel.impl" >"$out/bad-asm/add.arvel.impl"
+    if ARVEL_BUILD_DIR="$out/negative" "$arvel" build "$out/bad-asm" --release \
+        --freestanding="$arch" --out "$out/bad.o" 2>"$out/asm-constraint.txt"; then exit 1; fi
+    grep -q 'unsupported assembly clobber' "$out/asm-constraint.txt"
+    sed 's/\$2"/\$3"/' "$here/inline/add.arvel.impl" >"$out/bad-asm/add.arvel.impl"
+    if ARVEL_BUILD_DIR="$out/negative" "$arvel" build "$out/bad-asm" --release \
+        --freestanding="$arch" --out "$out/bad.o" 2>"$out/asm-operand.txt"; then exit 1; fi
+    grep -q 'assembly operand out of range' "$out/asm-operand.txt"
     compile "$arch" initial
     compile "$arch" second
     cmp "$out/$arch-initial.o" "$out/$arch-second.o"

@@ -34,6 +34,11 @@ _start:
     wfi
     b .Lpark
 .Lprimary:
+    mov x0, #40
+    mov x1, #2
+    bl add_registers
+    cmp x0, #42
+    b.ne .Lfail
     ldr x0, =__shared
     mov x1, #0
     bl worker

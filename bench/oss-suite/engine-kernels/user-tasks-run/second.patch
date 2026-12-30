@@ -1,0 +1,16 @@
+--- a/bench/oss-suite/engine-kernels/dfast/arvel/block.arvel.impl
++++ b/bench/oss-suite/engine-kernels/dfast/arvel/block.arvel.impl
+@@ -76,11 +76,12 @@
+             let word = rt_load_u64_le(let ptr);
+             let long_slot = slot(let large, let word, let multi, let ls);
+             let short_slot = slot(let small, let word, let prime, let ss);
++            let rep_hit = rep1 > 0 && rt_load_u32(let ptr +% 1 -% rep1) == rt_load_u32(let ptr +% 1);
+             let long_idx = rt_load_u32(let long_slot);
+             let short_idx = rt_load_u32(let short_slot);
+             rt_store_u32(let short_slot, let ip);
+             rt_store_u32(let long_slot, let ip);
+-            if rep1 > 0 && rt_load_u32(let ptr +% 1 -% rep1) == rt_load_u32(let ptr +% 1) {
++            if rep_hit {
+                 ip = ip +% 1;
+                 length = 4 +% extend(let ptr +% 5, let ptr +% 5 -% rep1, let end -% ip -% 4);
+                 code = 1;

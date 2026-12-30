@@ -51,3 +51,15 @@ loop shape and retains the original borrow check. The runner checks
 three data patterns for lengths 0 through 1024 next to a guard page in
 both tiers and plain mode. It also verifies stable ABI header assertions.
 See [new timings](../oss-suite/engine-kernels/arm-timer-run/README.md).
+
+## Packed fields and reductions
+
+Run `bash bench/native-probe/operators.sh /tmp/arvel-ops` with a release
+CLI. This checks packed integer mutation and generated C++ layout,
+including rejection of unsupported field types and conflicting attributes.
+It also compares three lowering modes at every length from 0 through
+1024 with one-byte-offset inputs. The mixed i32 and i64 loop sign-extends
+the narrower lanes before wrapping addition. The binary32 loop groups
+loads by four but keeps each addition in source order, including the
+initial negative zero. These checks establish correctness for the tested
+patterns. The final instruction selection and speed depend on the backend.

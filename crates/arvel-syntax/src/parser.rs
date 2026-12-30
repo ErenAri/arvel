@@ -344,6 +344,12 @@ impl<'a> Parser<'a> {
                 "specialize" => attr_flags |= flags::HAS_SPECIALIZE,
                 "stable_abi" => attr_flags |= flags::HAS_STABLE_ABI,
                 "no_rc" => attr_flags |= flags::HAS_NO_RC,
+                "packed" => {
+                    if self.at(TokenTag::LParen) || attr_flags & flags::HAS_PACKED != 0 {
+                        self.diags.push(DiagCode::ESyn003, self.cur_span(), "@packed takes no arguments and cannot be repeated");
+                    }
+                    attr_flags |= flags::HAS_PACKED | flags::HAS_STABLE_ABI;
+                }
                 "soa" => attr_flags |= flags::HAS_SOA,
                 _ => {}
             }
@@ -420,6 +426,10 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_decl(&mut self, kind: FileKind, attrs: Vec<u32>, item_flags: u32) -> NodeId {
+        if item_flags & flags::HAS_PACKED != 0 && (self.peek() != TokenTag::KwStruct
+            || item_flags & flags::HAS_SOA != 0 || kind != FileKind::Api) {
+            self.diags.push(DiagCode::ESyn003, self.cur_span(), "@packed requires an API record without @soa");
+        }
         match self.peek() {
             TokenTag::KwStruct => self.parse_struct_decl(attrs, item_flags),
             TokenTag::KwEnum => self.parse_enum_decl(attrs, item_flags),

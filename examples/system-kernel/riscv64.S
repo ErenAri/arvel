@@ -34,6 +34,11 @@ _start:
     li a1, HARTS
     call check_workers
     beqz a0, .Lfail
+    li a0, 40
+    li a1, 2
+    call add_registers
+    li t0, 42
+    bne a0, t0, .Lfail
     la a0, __pool
     la a1, __pool_end
     li a2, 1

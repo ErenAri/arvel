@@ -1,0 +1,33 @@
+--- a/crates/arvel-llvm-bridge/src/llvm_ir.rs
++++ b/crates/arvel-llvm-bridge/src/llvm_ir.rs
+@@ -1814,8 +1814,14 @@
+   %v3 = load <8 x float>, ptr %q3, align 1
+   %f3 = call <8 x float> @llvm.fma.v8f32(<8 x float> %u3, <8 x float> %v3, <8 x float> %s3)
+   %next = add i64 %i, 1
+-  br label %loop
+-reduce:
++"#);
++    let compact_fma = matches!(target_cpu, "x86-64-v3" | "x86-64-v4") && debug_source_file.is_none();
++    if compact_fma {
++        ir.push_str("  br label %loop, !llvm.loop !19\n");
++    } else {
++        ir.push_str("  br label %loop\n");
++    }
++    ir.push_str(r#"reduce:
+   %even = fadd <8 x float> %s0, %s2
+   %odd = fadd <8 x float> %s1, %s3
+   %sum = fadd <8 x float> %even, %odd
+@@ -1833,6 +1839,13 @@
+   ret i64 %out
+ }
+
++"#);
++    if compact_fma {
++        ir.push_str(r#"!19 = distinct !{!19, !20}
++!20 = !{!"llvm.loop.unroll.disable"}
++"#);
++    }
++    ir.push_str(r#"
+ declare i64 @llvm.ctpop.i64(i64)
+ define internal i64 @rt_popcount64(i64 %x) alwaysinline {
+ entry:

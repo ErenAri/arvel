@@ -1,0 +1,45 @@
+# Preempted RV64 user tasks
+
+Build the Rust CLI with `cargo build --locked --release -p arvel-cli`.
+On Ubuntu 24.04 with Clang, LLD, binutils and qemu-system-misc, run
+`bash examples/rv64-tasks/boot.sh`. This builds one-, two- and four-hart
+images and negative controls under target/rv64-tasks. To replay a boot:
+
+```sh
+qemu-system-riscv64 -M virt -bios none -cpu rv64 -smp 4 -m 64M -display none -monitor none -serial stdio -nic none -no-reboot -kernel target/rv64-tasks/kernel-4.elf
+```
+
+Expected UART output is `ARVEL RV64 CPU=4 USER OK`. The QEMU harness
+requires two user load faults and at least four machine timer interrupts
+**per hart**. Each negative build sets the user bit on the peer mapping,
+so the load succeeds and reaches a failure ecall at 0x1008. A timeout or
+unexpected fault fails the test.
+
+## Task and privilege boundaries
+
+Each hart owns a 64 KiB arena and runs two tasks without migration.
+[Arvel](../system-kernel/src/system.arvel.impl) builds a separate Sv39 root
+for each task, programs that hart's CLINT compare register, samples the two
+counters and selects the next task. Four productive slices must alternate.
+A shared atomic barrier checks that all harts finished.
+
+| Virtual address | Page use | Access |
+| --- | --- | --- |
+| 0x1000 | Shared entry stub and spin_task | User read and execute |
+| 0x2000 | Private counter and stack | User read and write |
+| 0x3000 | Peer counter | Supervisor read only |
+
+The ELF loader zeroes NOLOAD state. The linker isolates the code page and
+asserts exact fault and resume offsets. The [assembly](entry.S) exchanges
+the user stack pointer with mscratch on trap entry. A machine-only 256-byte
+frame stores the PC then x1 through x31, including the interrupted stack
+pointer. All tasks resume with a fixed user privilege and interrupt policy.
+The switch flushes translations after changing satp, reusing ASID zero.
+The test uses RV64IMAC without floating-point or vector state.
+
+This is a fixed demonstration of access checks between tasks that share
+trusted code. The machine handler and firmware memory layout are trusted.
+There is no generic process loader, syscall ABI, or physical board test.
+
+See the RISC-V [machine control registers and timer](https://docs.riscv.org/reference/isa/v20260120/priv/machine.html)
+and [Sv39 and translation fencing](https://docs.riscv.org/reference/isa/v20260120/priv/supervisor.html).

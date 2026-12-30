@@ -16,3 +16,11 @@ pub fn report(let success: i64, let arm: i64, let count: i64) -> i64;
 pub fn spin_task(let slot: i64) -> i64;
 @no_alloc @no_block
 pub fn schedule(let state: i64) -> i64;
+@no_alloc @no_block
+pub fn rv_space(let root: i64, let code: i64, let peer: i64) -> i64;
+@no_alloc @no_block
+pub fn rv_dispatch(let arena: i64) -> i64;
+@no_alloc @no_block
+pub fn rv_alarm(let cpu: i64) -> i64;
+@no_alloc @no_block
+pub fn rv_result(let cpus: i64) -> i64;

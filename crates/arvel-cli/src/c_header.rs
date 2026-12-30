@@ -96,6 +96,8 @@ pub fn generate_c_header_from_api_only(root: &Path, out_path: &Path) -> Result<C
     header.push_str("#include <stddef.h>\n\n");
     header.push_str("#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n");
 
+    let mut packed_records = std::collections::HashSet::new();
+    let mut signature_types = std::collections::HashSet::new();
     let mut structs_emitted = 0usize;
     let mut fns_emitted = 0usize;
 
@@ -118,6 +120,12 @@ pub fn generate_c_header_from_api_only(root: &Path, out_path: &Path) -> Result<C
                     let fields_start = ast.extra_data[ms + 5];
                     let fields_len = ast.extra_data[ms + 6];
                     let fields = ast.extra_slice(fields_start, fields_len);
+                    let packed = item_flags & flags::HAS_PACKED != 0;
+                    if packed {
+                        if fields.is_empty() { return Err(format!("empty packed record {sname}")); }
+                        packed_records.insert(sname.to_owned());
+                        header.push_str("#pragma pack(push, 1)\n");
+                    }
                     let abi_note = if (item_flags & flags::HAS_STABLE_ABI) != 0 {
                         " /* @stable_abi */"
                     } else if (item_flags & flags::HAS_SOA) != 0 {
@@ -138,12 +146,16 @@ pub fn generate_c_header_from_api_only(root: &Path, out_path: &Path) -> Result<C
                             "uint64_t" | "int64_t" | "double" => 8,
                             _ => 0,
                         };
+                        if packed && (width == 0 || matches!(fty.as_str(), "bool" | "float" | "double")) {
+                            return Err(format!("unsupported packed field {sname}.{fname}"));
+                        }
                         if width != 0 {
-                            scalar_fields.push((fname.to_owned(), width, width, matches!(fty.as_str(), "float" | "double")));
+                            scalar_fields.push((fname.to_owned(), width, if packed { 1 } else { width }, matches!(fty.as_str(), "float" | "double")));
                         }
                         header.push_str(&format!("    {fty} {fname};\n"));
                     }
                     header.push_str(&format!("}} {sname};\n\n"));
+                    if packed { header.push_str("#pragma pack(pop)\n"); }
                     if item_flags & flags::HAS_STABLE_ABI != 0
                         && !fields.is_empty() && scalar_fields.len() == fields.len()
                     {
@@ -181,11 +193,13 @@ pub fn generate_c_header_from_api_only(root: &Path, out_path: &Path) -> Result<C
                     } else {
                         "int64_t".to_owned()
                     };
+                    signature_types.insert(ret_c.clone());
                     let mut c_params = Vec::with_capacity(pslice.len());
                     for &praw in pslice {
                         let pn = NodeId::new(praw);
                         let pname = ast.token_slice(&src, ast.main_tokens[pn.index()]);
                         let pty = map_arvel_type_to_c(ast, &src, NodeId::new(ast.rhs[pn.index()]));
+                        signature_types.insert(pty.clone());
                         c_params.push(format!("{pty} {pname}"));
                     }
                     let params_str = if c_params.is_empty() {
@@ -203,6 +217,9 @@ pub fn generate_c_header_from_api_only(root: &Path, out_path: &Path) -> Result<C
 
     header.push_str("\n#ifdef __cplusplus\n}\n#endif\n");
 
+    if let Some(name) = packed_records.intersection(&signature_types).min() {
+        return Err(format!("packed record {name} cannot cross the C ABI by value"));
+    }
     if let Some(parent) = out_path.parent()
         && !parent.as_os_str().is_empty()
     {

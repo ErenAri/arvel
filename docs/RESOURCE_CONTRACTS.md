@@ -163,12 +163,47 @@ generated C11 and C++11 headers assert size, alignment and every offset
 against the ABI legalizer. The native probe checks a mixed-width record
 and requires forced one-byte packing to fail. Earlier C dialects, nested
 records and pointer-sized fields do not receive these assertions.
-This does not implement source-level packed fields.
+
+Use `@packed` on an API integer record to specify byte alignment and
+declaration order. Fields must be i8, u8, i16, u16, i32, u32, i64 or u64.
+Field writes take the low bits, signed reads sign-extend and unsigned
+reads zero-extend. The target determines byte order. The compiler uses
+unaligned loads and stores. Private stack temporaries round up to whole
+words for internal copies. Their padding is outside the wire layout.
+Do not serialize the stack allocation or assume a C calling convention
+for aggregate arguments or returns. The header generator rejects direct
+packed parameters and returns. The [native fixture](../bench/native-probe/operators)
+checks a 15-byte record with offsets 0, 1, 5 and 7.
+
 
 Freestanding code has two fixed inline assembly operations. Both take no
 operands and return zero. `rt_io_fence()` issues a side-effecting ARM
 DSB SY or RV64 FENCE IORW, IORW with a memory clobber. `rt_cpu_relax()`
 issues ARM YIELD or RV64 NOP with no clobbers or ordering guarantee.
-Neither enables arbitrary assembly strings. Shared reads use acquire
+Shared reads use acquire
 ordering and fetch-add uses acquire-release ordering on aligned
 64-bit coherent memory on RV64 and ARM64.
+
+### Inline assembly in freestanding modules
+
+The full CLI supports one integer output and up to six i64 inputs on
+RV64 and ARM64. The [boot probe](../examples/system-kernel/inline/add.arvel.impl)
+uses the same instruction on both targets.
+
+```arvel
+return rt_asm_i64(let "add $0, $1, $2", let "=&r,r,r,~{memory}", let x, let y);
+```
+
+The first two arguments must be printable ASCII literals without quotes or
+backslashes in their values. Use $0 for the output and $1 through $6 for
+inputs. The output constraint is =r or early-clobber =&r. Every input
+requires r. All operands must appear in the template. Optional trailing
+clobbers are ~{memory}, ARM64 ~{cc}, ~{x9} through ~{x11}, or RV64
+~{t0} through ~{t2}. See [LLVM assembler constraints](https://llvm.org/docs/LangRef.html#inline-assembler-expressions).
+
+Assembly is trusted code. The author must preserve the stack, control flow,
+ABI and undeclared registers, assign the output on every path, and declare
+all side effects. The compiler checks the operand list and emits LLVM
+sideeffect assembly. The assembler checks instruction syntax. Neither
+proves the body obeys its declarations. Keep this code outside certified
+resource roots. Opaque assembly fails the --no-alloc probe in CI.

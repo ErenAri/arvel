@@ -297,6 +297,7 @@ impl LowerTypeEnv {
                     let sname = ast.token_slice(src, ast.main_tokens[idx]).to_owned();
                     let ms = ast.lhs[idx] as usize;
                     let item_flags = ast.extra_data[ms];
+                    let packed = item_flags & arvel_syntax::flags::HAS_PACKED != 0;
                     let is_soa = (item_flags & arvel_syntax::flags::HAS_SOA) != 0;
                     let fslice = ast.extra_slice(ast.extra_data[ms + 5], ast.extra_data[ms + 6]);
                     let mut fields = Vec::with_capacity(fslice.len());
@@ -315,9 +316,17 @@ impl LowerTypeEnv {
                         };
                         fields.push((fname.clone(), offset));
                         field_types.push((fname, fty_name));
-                        offset += 8;
+                        offset += if packed {
+                            match field_types.last().unwrap().1.as_str() {
+                                "u8" | "i8" => 1,
+                                "u16" | "i16" => 2,
+                                "u32" | "i32" => 4,
+                                _ => 8,
+                            }
+                        } else { 8 };
                     }
-                    let size_bytes = offset.max(8);
+                    // Round up private temporaries for the word-based sret copy.
+                    let size_bytes = offset.max(8).next_multiple_of(8);
                     self.structs.insert(
                         sname.clone(),
                         StructLayoutInfo {
@@ -326,7 +335,7 @@ impl LowerTypeEnv {
                             field_types,
                             is_soa,
                             size_bytes,
-                            align_bytes: 8,
+                            align_bytes: if packed { 1 } else { 8 },
                         },
                     );
                 }
