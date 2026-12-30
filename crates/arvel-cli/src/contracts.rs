@@ -253,6 +253,7 @@ pub(crate) fn check_kernel_effects(
                     | "rt_mmio_write8"
                     | "rt_mmio_write32"
                     | "rt_io_fence"
+                    | "rt_cpu_relax"
                     | "pal_load_u8"
                     | "rt_f32_mul"
                     | "rt_f32_add"

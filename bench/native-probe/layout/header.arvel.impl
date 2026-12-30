@@ -1,0 +1,2 @@
+impl module tests::layout;
+fn alive() -> i64 { return 1; }

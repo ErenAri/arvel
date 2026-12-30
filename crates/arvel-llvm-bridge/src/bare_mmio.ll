@@ -50,3 +50,9 @@ define internal i64 @rt_shared_read64(i64 %address) alwaysinline {
   %v = load atomic i64, ptr %p acquire, align 8
   ret i64 %v
 }
+
+; No operands, no clobbers, no memory ordering. A scheduling hint only.
+define internal i64 @rt_cpu_relax() alwaysinline {
+  call void asm sideeffect "CPU_RELAX", ""()
+  ret i64 0
+}

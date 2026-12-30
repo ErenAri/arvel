@@ -130,7 +130,7 @@ fn print_usage() {
     eprintln!("  arvel daemon <start|stop|status> [dir]");
     eprintln!("  arvel parse  [dir-or-file] [--timings] [--threads N]");
     eprintln!("  arvel check  [dir-or-file] [--daemon] [--locked] [--timings] [--incremental-stats] [--bench-edit] [--threads N]");
-    eprintln!("  arvel build <dir> --release --freestanding=<riscv64|aarch64> --out <file.o>");
+    eprintln!("  arvel build <dir> --release --freestanding=<riscv64|aarch64|thumbv7m> --out <file.o>");
     eprintln!("  arvel build  [dir-or-file] [--release] [--lib [--no-alloc] [--no-block] [--effect-root <export>...]] [--resource-report <dir>] [--explain-scans] [--no-loop-scans] [--crate-type=cdylib|staticlib] [--emit-c-header <path.h>] [--emit-llvm-dir <dir>] [--locked] [--tier1|--tier2] [-g] [--timings] [--out <exe>] [--threads N]");
     eprintln!("  arvel run    [dir-or-file] [--release] [--locked] [--tier1|--tier2] [--timings]");
     eprintln!("  Linux release builds: --profile-generate or --profile-use <merged.profdata>");
@@ -283,13 +283,15 @@ fn run_cli() -> ExitCode {
             "--timings" => timings = true,
             "--incremental-stats" => inc_stats = true,
             "--bench-edit" => bench_edit = true,
-            "--freestanding=riscv64" | "--freestanding=aarch64" => {
+            "--freestanding=riscv64" | "--freestanding=aarch64" | "--freestanding=thumbv7m" => {
                 if freestanding.is_some() {
                     eprintln!("choose only one freestanding target");
                     return ExitCode::FAILURE;
                 }
                 freestanding = Some(if args[i] == "--freestanding=riscv64" {
                     BareTarget::Riscv64
+                } else if args[i] == "--freestanding=thumbv7m" {
+                    BareTarget::Thumbv7m
                 } else {
                     BareTarget::Aarch64
                 });

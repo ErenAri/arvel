@@ -11,6 +11,7 @@ pub(super) struct Plan {
 }
 
 pub(super) enum Reduction {
+    SignedSum(ValId, ValId),
     Bits(ValId, ValId, ValId),
     Prefix(ValId, ValId, ValId),
     Dot {
@@ -286,6 +287,36 @@ fn reduction(f: &CanonFn) -> Option<Reduction> {
             read(b, entry, idx, n)?,
             n,
         ));
+    }
+    None
+}
+
+// A single borrowed i32 slice, two zero-based recurrences and no effects
+// in the loop other than the read. Preserve the entry borrow validation.
+pub(super) fn signed_sum(f: &CanonFn) -> Option<Reduction> {
+    let [entry, header, body, exit] = f.blocks.as_slice() else { return None };
+    let h = ops(header);
+    let work = ops(body);
+    let [a, b, len, cmp, branch] = h.as_slice() else { return None };
+    let [get, add, step, jump] = work.as_slice() else { return None };
+    let ICmp { pred: CmpPred::Slt, lhs: idx, rhs } = cmp.op else { return None };
+    let (index, sum) = if a.id == idx { (a,b) } else { (b,a) };
+    let [src] = call(len, "rt_i32_len")? else { return None };
+    let borrow = entry.insts.iter().find(|i| i.id == *src)?;
+    let [_, n] = call(borrow, "rt_borrow_i32")? else { return None };
+    if index.id == idx && rhs == len.id
+        && matches!(entry.insts.last()?.op, Br { target } if target == header.id)
+        && matches!(branch.op, CondBr { cond, then_blk, else_blk }
+            if cond == cmp.id && then_blk == body.id && else_blk == exit.id)
+        && matches!(jump.op, Br { target } if target == header.id)
+        && recurrence(index, entry, body) == Some(step.id)
+        && recurrence(sum, entry, body) == Some(add.id)
+        && call(get, "rt_i32_get")? == [*src, idx]
+        && matches!(add.op, Add { mode: ArithMode::Wrap, lhs, rhs } if lhs == sum.id && rhs == get.id)
+        && matches!(step.op, Add { lhs, rhs, .. } if lhs == idx && constant(body, rhs, 1))
+        && returns(exit, sum.id)
+    {
+        return Some(Reduction::SignedSum(*src, *n));
     }
     None
 }

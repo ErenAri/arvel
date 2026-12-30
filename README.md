@@ -7,8 +7,9 @@
 ## Development roadmap
 
 The [system kernel](examples/system-kernel/README.md) boots on QEMU
-ARM64 and RV64 with one, two or four CPUs. RV64 also checks timer
-interrupts and a deliberate Sv39 write fault.
+ARM64 and RV64 with one, two or four CPUs. Both check timers and
+page permissions. ARM64 preempts two tasks. The [MPS2 driver](examples/mps2/README.md)
+also runs on three emulated Cortex-M boards.
 
 The [RV64 kernel example](examples/rv64-kernel/README.md) boots Arvel
 on QEMU without a guest OS and checks both success and failure paths.

@@ -1,0 +1,35 @@
+impl module bare::uart;
+
+// CMSDK APB UART0. DATA, STATE, CTRL and BAUDDIV are 32-bit registers.
+fn transmit(let budget: i64) -> i64 {
+    let base = 1073758208;
+    rt_mmio_write32(let base +% 16, let 217);
+    rt_mmio_write32(let base +% 8, let 1);
+    rt_io_fence();
+    if (rt_mmio_read32(let base +% 8) & 1) == 0 {
+        return 0;
+    }
+    var text: i64 = 0;
+    var part: i64 = 0;
+    while part < 2 {
+        if part == 0 {
+            text = 35511952888385;
+        } else {
+            text = 11318566335309;
+        }
+        while text != 0 {
+            var left = budget;
+            while left > 0 && (rt_mmio_read32(let base +% 4) & 1) != 0 {
+                left = left -% 1;
+            }
+            if left <= 0 {
+                return 0;
+            }
+            rt_mmio_write32(let base, let text & 255);
+            text = text >> 8;
+        }
+        part = part +% 1;
+    }
+    rt_io_fence();
+    return 1;
+}

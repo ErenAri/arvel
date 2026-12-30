@@ -40,3 +40,14 @@ QEMU 8.2.2 passed 525,825 prefix comparisons and 1,025 dot lengths
 on the unmodified kernels. TCG warned that some requested CPU features
 were unavailable. This covers the exercised instructions and memory
 boundaries only. No AMD performance estimate follows from emulation.
+
+The current runner includes a seventh timed implementation, plain,
+compiled using --no-loop-scans. The x86-64 baseline backend recognizes
+a zero-based wrapping signed i32 sum over a borrowed slice. It loads
+16 elements at a time with alignment one, biases the sign bit, widens
+to 64 bits and subtracts the accumulated bias modulo 2^64. Remaining
+elements use signed scalar loads. This optimization requires the exact
+loop shape and retains the original borrow check. The runner checks
+three data patterns for lengths 0 through 1024 next to a guard page in
+both tiers and plain mode. It also verifies stable ABI header assertions.
+See [new timings](../oss-suite/engine-kernels/arm-timer-run/README.md).

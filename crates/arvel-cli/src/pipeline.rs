@@ -493,6 +493,7 @@ pub fn run_build_pipeline(
         let (filename, flags): (&str, &[&str]) = match target {
             BareTarget::Riscv64 => ("freestanding.rv64.ll", &["-march=rv64imac", "-mabi=lp64", "-mcmodel=medany"]),
             BareTarget::Aarch64 => ("freestanding.aarch64.ll", &["-march=armv8-a", "-mno-outline-atomics", "-mgeneral-regs-only"]),
+            BareTarget::Thumbv7m => ("freestanding.thumbv7m.ll", &["-mcpu=cortex-m3", "-mthumb", "-mfloat-abi=soft"]),
         };
         let ll = build_dir.join(filename);
         std::fs::write(&ll, &ir).map_err(|e| e.to_string())?;

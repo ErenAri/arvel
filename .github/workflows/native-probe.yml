@@ -9,6 +9,7 @@ on:
       - 'examples/byte-scans/**'
       - 'examples/rv64-kernel/**'
       - 'examples/system-kernel/**'
+      - 'examples/mps2/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,6 +35,15 @@ jobs:
           sudo apt-get install -y lld qemu-system-misc qemu-system-arm
           bash examples/rv64-kernel/boot.sh "$RUNNER_TEMP/rv64"
           bash examples/system-kernel/boot.sh "$RUNNER_TEMP/system"
+          bash examples/mps2/boot.sh "${{ runner.temp }}/mps2"
+      - uses: actions/upload-artifact@v4
+        if: runner.arch == 'X64'
+        with:
+          name: arvel-mps2
+          path: |
+            ${{ runner.temp }}/mps2/mps2.elf
+            ${{ runner.temp }}/mps2/mps2.txt
+            ${{ runner.temp }}/mps2/*.log
       - uses: actions/upload-artifact@v4
         if: runner.arch == 'X64'
         with:

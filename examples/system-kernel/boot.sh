@@ -31,7 +31,7 @@ image() {
 boot() {
     local name=$1 cpus=$2 expected=$3 want=$4 rc=0
     timeout 20 "${emulator[@]}" "${common[@]}" -smp "$cpus" \
-        -d int -D "$out/$name.trace" -kernel "$out/$name.elf" >"$out/$name.log" || rc=$?
+        -d int -D "$out/$name.trace" -kernel "$out/$name.elf" </dev/null >"$out/$name.log" || rc=$?
     echo "$name (exit $rc) $(cat "$out/$name.log")"
     if [[ "$rc" != "$want" ]] || ! printf '%s\n' "$expected" | cmp - "$out/$name.log"; then
         echo "unexpected $name result" >&2
@@ -48,7 +48,7 @@ for arch in riscv64 aarch64; do
         flags=(--target=aarch64-none-elf)
         base=0x40000000 machine=AArch64 label=ARM64 fail=0
         emulator=("$arm" -cpu cortex-a72)
-        suffix=''
+        suffix=' SLC=4 MMU RO-FAULT SWITCH'
     fi
     compile "$arch" initial
     compile "$arch" second
@@ -72,6 +72,10 @@ for arch in riscv64 aarch64; do
         if [[ $arch == riscv64 ]]; then
             test "$(grep -c 'desc=m_timer' "$out/$name.trace")" -ge 3
             test "$(grep -Ec 'cause:0*f,.*tval:0x0*40000000,' "$out/$name.trace")" -eq 1
+        else
+            test "$(grep -Fc '[IRQ] on CPU 0' "$out/$name.trace")" -ge 4
+            test "$(grep -Fc '[Data Abort]' "$out/$name.trace")" -eq 1
+            grep -Fq 'FAR 0x80000000' "$out/$name.trace"
         fi
     done
     cp "$out/$name.reset.o" "$out/$arch-small.reset.o"
@@ -89,5 +93,20 @@ for arch in riscv64 aarch64; do
         image writable 69632 writable
         boot writable "$n" 'ARVEL RV64 FAIL' 1
         if grep -Eq 'cause:0*f,' "$out/writable.trace"; then exit 1; fi
+    else
+        # Remove the RO permission, then separately stop task progress.
+        for variant in arm-write stalled; do
+            mkdir -p "$out/$variant"
+            cp "$here/src/system.arvel.api" "$out/$variant/"
+            pattern='s/data | 1927/data | 1799/'
+            if [[ $variant == stalled ]]; then pattern='/fn spin_task/,/^}/s/ticks = ticks +% 1/ticks = ticks +% 0/'; fi
+            sed "$pattern" "$here/src/system.arvel.impl" >"$out/$variant/system.arvel.impl"
+            compile "$arch" "$variant" "$out/$variant"
+            cp "$out/$name.reset.o" "$out/$variant.reset.o"
+            image "$variant" 69632 "$variant"
+            boot "$variant" "$n" 'ARVEL ARM64 FAIL' 0
+        done
+        if grep -Fq '[Data Abort]' "$out/arm-write.trace"; then exit 1; fi
+        test "$(grep -Fc '[IRQ] on CPU 0' "$out/stalled.trace")" -eq 8
     fi
 done

@@ -155,3 +155,20 @@ program at a time and replaying both tiers. It keeps a smaller batch
 under a separate `-reduced` name when the exit codes, output comparison
 and first differing ID still match. This leaves individual programs,
 compilation failures and trap cases intact.
+
+## Native boundaries
+
+For stable ABI records composed entirely of fixed-width scalar fields,
+generated C11 and C++11 headers assert size, alignment and every offset
+against the ABI legalizer. The native probe checks a mixed-width record
+and requires forced one-byte packing to fail. Earlier C dialects, nested
+records and pointer-sized fields do not receive these assertions.
+This does not implement source-level packed fields.
+
+Freestanding code has two fixed inline assembly operations. Both take no
+operands and return zero. `rt_io_fence()` issues a side-effecting ARM
+DSB SY or RV64 FENCE IORW, IORW with a memory clobber. `rt_cpu_relax()`
+issues ARM YIELD or RV64 NOP with no clobbers or ordering guarantee.
+Neither enables arbitrary assembly strings. Shared reads use acquire
+ordering and fetch-add uses acquire-release ordering on aligned
+64-bit coherent memory on RV64 and ARM64.

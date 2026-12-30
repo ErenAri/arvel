@@ -12,3 +12,7 @@ pub fn timer_tick(let state: i64) -> i64;
 pub fn check_alias(let physical: i64) -> i64;
 @no_alloc @no_block
 pub fn report(let success: i64, let arm: i64, let count: i64) -> i64;
+@no_alloc @no_block
+pub fn spin_task(let slot: i64) -> i64;
+@no_alloc @no_block
+pub fn schedule(let state: i64) -> i64;

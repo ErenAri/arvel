@@ -1,0 +1,8 @@
+api module tests::layout;
+@stable_abi
+pub struct RegisterBlock {
+    tag: u8,
+    counter: i64,
+    status: u32,
+}
+pub fn alive() -> i64;

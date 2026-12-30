@@ -111,6 +111,21 @@ fn prepare_memory(let pool: i64, let end: i64, let paging: i64) -> i64 {
     if ram == 0 || middle == 0 || leaves == 0 || data == 0 {
         return 0;
     }
+    if paging == 2 {
+        // ARM64 EL1, 39-bit VA. MAIR slot 0 device, slot 1 normal.
+        // L1 device window, L2 identity blocks and L3 test aliases.
+        rt_volatile_write64(let root, let 1025);
+        rt_volatile_write64(let root +% 8, let ram | 3);
+        rt_volatile_write64(let ram, let 1073741824 | 1925);
+        rt_volatile_write64(let ram +% 8, let 1075838976 | 1797);
+        rt_volatile_write64(let root +% 16, let middle | 3);
+        rt_volatile_write64(let middle, let leaves | 3);
+        rt_volatile_write64(let leaves, let data | 1927);
+        rt_volatile_write64(let leaves +% 8, let data | 1799);
+        rt_volatile_write64(let pool +% 8, let data);
+        rt_volatile_write64(let data, let 42);
+        return root;
+    }
     rt_volatile_write64(let root +% 16, let(ram >> 2) | 1);
     rt_volatile_write64(let ram, let(2147483648 >> 2) | 75);
     rt_volatile_write64(let ram +% 8, let(2149580800 >> 2) | 199);
@@ -204,7 +219,50 @@ fn report(let success: i64, let arm: i64, let count: i64) -> i64 {
         line(let 9063537705109792, let arm); // ' IRQ=3 '
         line(let 22326821512238675, let arm); // 'SV39 RO'
         line(let 92686824588845, let arm); // '-FAULT'
+    } else {
+        line(let 9064636981465888, let arm);
+        line(let 12753588100353357, let arm);
+        line(let 23397969496981830, let arm);
+        line(let 310367242583, let arm);
     }
     line(let 172707616, let arm); // ' OK\n'
     return 1;
+}
+
+// Neither task yields. A timer interrupt must switch stacks. The saved
+// counter must agree with memory on resumption, including caller-saved regs.
+fn spin_task(let slot: i64) -> i64 {
+    var ticks: i64 = 0;
+    while rt_volatile_read64(let slot) == ticks {
+        ticks = ticks +% 1;
+        rt_volatile_write64(let slot, let ticks);
+        rt_cpu_relax();
+    }
+    return 0;
+}
+
+// State contains two progress counters, their last samples and a slice
+// number. Return task 0/1, 2 for completion or 3 for invalid progress.
+fn schedule(let state: i64) -> i64 {
+    let n = rt_volatile_read64(let state +% 32);
+    let slot = state +% ((n & 1) << 3);
+    let value = rt_volatile_read64(let slot);
+    // A descheduled emulator can deliver an IRQ immediately on eret.
+    // Retry the same frame without crediting a slice. Bound the retries.
+    let attempts = state +% 56;
+    if value <= rt_volatile_read64(let slot +% 16) {
+        let retries = rt_volatile_read64(let attempts);
+        if retries < 7 {
+            rt_volatile_write64(let attempts, let retries +% 1);
+            return n & 1;
+        }
+        return 3;
+    }
+    rt_volatile_write64(let attempts, let 0);
+    rt_volatile_write64(let slot +% 16, let value);
+    rt_volatile_write64(let state +% 32, let n +% 1);
+    if n == 3 {
+        return 2;
+    }
+    return (n +% 1) & 1;
 }

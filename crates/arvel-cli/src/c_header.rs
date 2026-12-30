@@ -126,13 +126,42 @@ pub fn generate_c_header_from_api_only(root: &Path, out_path: &Path) -> Result<C
                         ""
                     };
                     header.push_str(&format!("typedef struct {sname}{abi_note} {{\n"));
+                    let mut scalar_fields = Vec::new();
                     for &fraw in fields {
                         let fnid = NodeId::new(fraw);
                         let fname = ast.token_slice(&src, ast.main_tokens[fnid.index()]);
                         let fty = map_arvel_type_to_c(ast, &src, NodeId::new(ast.rhs[fnid.index()]));
+                        let width = match fty.as_str() {
+                            "uint8_t" | "int8_t" | "bool" => 1,
+                            "uint16_t" | "int16_t" => 2,
+                            "uint32_t" | "int32_t" | "float" => 4,
+                            "uint64_t" | "int64_t" | "double" => 8,
+                            _ => 0,
+                        };
+                        if width != 0 {
+                            scalar_fields.push((fname.to_owned(), width, width, matches!(fty.as_str(), "float" | "double")));
+                        }
                         header.push_str(&format!("    {fty} {fname};\n"));
                     }
                     header.push_str(&format!("}} {sname};\n\n"));
+                    if item_flags & flags::HAS_STABLE_ABI != 0
+                        && !fields.is_empty() && scalar_fields.len() == fields.len()
+                    {
+                        let layout = arvel_abi::legalize::legalize_struct(sname, &scalar_fields, true);
+                        header.push_str("#if defined(__cplusplus) && __cplusplus >= 201103L\n");
+                        for (assertion, alignment, directive) in [
+                            ("static_assert", "alignof", "#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L"),
+                            ("_Static_assert", "_Alignof", "#endif"),
+                        ] {
+                            header.push_str(&format!("{assertion}(sizeof({sname}) == {}, \"{sname} size\");\n", layout.size));
+                            header.push_str(&format!("{assertion}({alignment}({sname}) == {}, \"{sname} alignment\");\n", layout.align));
+                            for field in &layout.fields {
+                                header.push_str(&format!("{assertion}(offsetof({sname}, {}) == {}, \"{sname}.{} offset\");\n", field.name, field.offset, field.name));
+                            }
+                            header.push_str(directive);
+                            header.push('\n');
+                        }
+                    }
                     structs_emitted += 1;
                 }
                 NodeTag::FnDecl => {

@@ -15,7 +15,9 @@ and the separate bootstrap compiler are outside this test.
 
 The [system kernel](../examples/system-kernel/README.md) adds ARM64,
 a fixed frame pool and shared atomic operations on 1, 2 and 4 virtual
-CPUs. RV64 also tests machine timer interrupts and Sv39 permissions.
+CPUs. Both targets test timer delivery and page permissions. ARM64
+preempts two integer tasks on CPU 0. The [MPS2 example](../examples/mps2/README.md)
+runs a single UART driver on Thumbv7-M.
 Assembly supplies startup and privileged transitions.
 
 ### Published binary comparison

@@ -114,6 +114,7 @@ pub(crate) fn emit_with_loop_scans(
 pub enum BareTarget {
     Riscv64,
     Aarch64,
+    Thumbv7m,
 }
 
 impl BareTarget {
@@ -121,6 +122,7 @@ impl BareTarget {
         match self {
             Self::Riscv64 => "riscv64-unknown-elf",
             Self::Aarch64 => "aarch64-none-elf",
+            Self::Thumbv7m => "thumbv7m-none-eabi",
         }
     }
 }
@@ -154,9 +156,13 @@ fn emit_target(
         writeln!(ir, "target triple = \"{}\"", target.triple()).unwrap();
         let fence = match target {
             BareTarget::Riscv64 => "fence iorw, iorw",
-            BareTarget::Aarch64 => "dsb sy",
+            BareTarget::Aarch64 | BareTarget::Thumbv7m => "dsb sy",
         };
-        ir.push_str(&include_str!("bare_mmio.ll").replace("IO_BARRIER", fence));
+        let hint = match target {
+            BareTarget::Riscv64 => "nop",
+            BareTarget::Aarch64 | BareTarget::Thumbv7m => "yield",
+        };
+        ir.push_str(&include_str!("bare_mmio.ll").replace("IO_BARRIER", fence).replace("CPU_RELAX", hint));
     } else {
         #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
         writeln!(ir, "target triple = \"x86_64-pc-windows-msvc\"").unwrap();
@@ -2771,24 +2777,29 @@ entry:
 !17 = !{!18, !18, i64 0}
 "#);
     let wide_scan = matches!(target_cpu, "x86-64-v3" | "x86-64-v4");
+    let mut auto_sum = false;
     let mut auto_bits = false;
     let mut auto_prefix = false;
     let mut auto_dot = false;
     let plans: Vec<_> = module.functions.iter().map(|f| {
         if wide_scan && loop_scans && debug_source_file.is_none() {
             loop_scan::analyze(f)
+        } else if cfg!(target_arch = "x86_64") && target_cpu == "baseline" && loop_scans && debug_source_file.is_none() {
+            loop_scan::Plan { reduction: loop_scan::signed_sum(f), ..Default::default() }
         } else {
             loop_scan::Plan::default()
         }
     }).collect();
     for plan in &plans {
         match plan.reduction {
+            Some(Reduction::SignedSum(..)) => auto_sum = true,
             Some(Reduction::Bits(..)) => auto_bits = true,
             Some(Reduction::Prefix(..)) => auto_prefix = true,
             Some(Reduction::Dot { .. }) => auto_dot = true,
             None => {}
         }
     }
+    if auto_sum { ir.push_str(include_str!("sum_i32.ll")); }
     if auto_prefix { ir.push_str(include_str!("prefix_simd.ll")); }
     if auto_dot { ir.push_str(include_str!("ordered_dot.ll")); }
     if auto_bits { ir.push_str(include_str!("popcount_tail.ll")); }
@@ -2899,7 +2910,7 @@ entry:
         } else {
             None
         };
-        emit_fn(&mut ir, f, sp_id, &mut dbg_nodes, &mut next_md, wide_scan, &plans[fi]);
+        emit_fn(&mut ir, f, sp_id, &mut dbg_nodes, &mut next_md, FnTarget { wide_scan, freestanding: arch.is_some() }, &plans[fi]);
         writeln!(ir).unwrap();
     }
 
@@ -2917,6 +2928,13 @@ entry:
         ir.push_str(&dbg_nodes);
     }
 
+    if arch == Some(BareTarget::Thumbv7m) && module.functions.iter()
+        .flat_map(|f| &f.blocks).flat_map(|b| &b.insts).any(|inst| {
+            matches!(&inst.op, CanonOp::Call { callee, .. }
+                if matches!(callee.as_str(), "rt_shared_add64" | "rt_shared_read64"))
+        }) {
+        return Err("thumbv7m lacks native 64-bit shared atomics".into());
+    }
     Ok(ir)
 }
 
@@ -2931,15 +2949,22 @@ fn llvm_ordering(o: AtomicOrdering) -> &'static str {
     }
 }
 
+struct FnTarget {
+    wide_scan: bool,
+    freestanding: bool,
+}
+
 fn emit_fn(
     ir: &mut String,
     f: &CanonFn,
     dbg_sp_loc: Option<(u32, u32)>,
     dbg_nodes: &mut String,
     next_md: &mut u32,
-    wide_scan: bool,
+    target: FnTarget,
     plan: &loop_scan::Plan,
 ) {
+    let FnTarget { wide_scan, freestanding } = target;
+    let unwind = if freestanding { " nounwind" } else { "" };
     let params_str: Vec<String> = f
         .params
         .iter()
@@ -2962,7 +2987,7 @@ fn emit_fn(
     };
     writeln!(
         ir,
-        "define {linkage}{} @{}({}){dbg_attr} {{",
+        "define {linkage}{} @{}({}){unwind}{dbg_attr} {{",
         f.ret_ty.llvm_name(),
         f.name,
         params_str.join(", ")
@@ -3000,7 +3025,7 @@ fn emit_fn(
     let mut final_labels: std::collections::HashMap<u32, String> = std::collections::HashMap::new();
 
     for (bi, b) in f.blocks.iter().enumerate() {
-        if bi > 0 && matches!(plan.reduction, Some(Reduction::Prefix(..))) { break; }
+        if bi > 0 && matches!(plan.reduction, Some(Reduction::Prefix(..) | Reduction::SignedSum(..))) { break; }
         let mut cur_label = format!("bb{}", b.id);
         writeln!(body_buf, "{cur_label}:").unwrap();
         if bi == 0 {
@@ -3433,6 +3458,13 @@ fn emit_fn(
                                 writeln!(body_buf, "  %vector_start = and i64 %v{n}, -8").unwrap();
                                 writeln!(body_buf, "  %block_sum = call i64 @simd_popcount512_blocks(i64 %v{src}, i64 %blocks)").unwrap();
                                 writeln!(body_buf, "  %vector_sum = call i64 @arvel.popcount.words(i64 %v{src}, i64 %block_end, i64 %vector_start, i64 %block_sum)").unwrap();
+                            }
+                            Some(Reduction::SignedSum(src, n)) => {
+                                writeln!(body_buf, "  ; arvel-scan {}: signed i32 wrapping reduction", f.name).unwrap();
+                                writeln!(body_buf, "  %src = inttoptr i64 %v{src} to ptr").unwrap();
+                                writeln!(body_buf, "  %total = call i64 @arvel.sum.i32(ptr %src, i64 %v{n})").unwrap();
+                                writeln!(body_buf, "  ret i64 %total").unwrap();
+                                continue;
                             }
                             Some(Reduction::Prefix(x, y, n)) => {
                                 writeln!(body_buf, "  ; arvel-scan {}: vectorized first mismatch", f.name).unwrap();

@@ -13,7 +13,7 @@ root = Path(sys.argv[1])
 os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
 rng = random.Random(81341)
 functions = {}
-for name in ("tier1", "release", "GCC", "Clang", "Cpp", "Rust", "Zig"):
+for name in ("tier1", "plain", "release", "GCC", "Clang", "Cpp", "Rust", "Zig"):
     fn = ct.CDLL(str(root / (name + ".so"))).sum_i32
     fn.argtypes = [ct.c_void_p, ct.c_int64]
     fn.restype = ct.c_int64

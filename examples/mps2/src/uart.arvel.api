@@ -1,0 +1,3 @@
+api module bare::uart;
+@no_alloc @no_hidden_copy
+pub fn transmit(let budget: i64) -> i64;

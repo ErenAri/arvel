@@ -30,7 +30,7 @@ Expected serial output in order:
 
 ```text
 ARVEL RV64 PAGES=16 CPU=4 IRQ=3 SV39 RO-FAULT OK
-ARVEL ARM64 PAGES=16 CPU=4 OK
+ARVEL ARM64 PAGES=16 CPU=4 SLC=4 MMU RO-FAULT SWITCH OK
 ```
 
 Match the CPU count to the image suffix. The harness checks serial output
@@ -46,20 +46,37 @@ object, checks ELF metadata and boots each target with 1, 2 and 4 CPUs.
   1024 times and publishes a completion marker. The shared intrinsics
   require aligned 64-bit words in coherent RAM. Device I/O uses volatile
   accesses. ARM starts secondary CPUs with PSCI and prints through PL011.
-* RV64 alone handles three machine timer events in an idle loop.
+* RV64 handles three machine timer events in an idle loop.
   Arvel programs the comparator and builds Sv39 tables. Supervisor code
   checks two aliases of one frame, writes through the writable address,
   then attempts to store through the read-only address at 0x40000000.
   The machine handler checks the fault and resumes execution. The harness
   checks the QEMU interrupt trace as well as the guest result.
-* Both targets must report failure with a 64 KiB pool. A third negative
-  boot makes the read-only leaf writable. It must fail without a store
-  page fault. The harness generates this variant in the output directory.
+* On ARM64, Arvel builds EL1 translation tables with 4 KiB aliases at
+  0x80000000 and 0x80001000. The exception handler checks the faulting PC,
+  address, exception class and level-3 write permission syndrome.
+  GICv2 delivers physical timer interrupt 30 to CPU 0. Two Arvel tasks
+  run on separate stacks with no voluntary context switches. The scheduler
+  requires progress in four alternating slices, resuming each task once.
+  A timer already pending on exception return can cause a zero-work IRQ.
+  Eight consecutive misses fail the boot. The trace must contain one data
+  abort and at least four IRQs.
+* Both targets reject undersized pools and writable substitutes for their
+  read-only aliases. The ARM stalled-task variant must fail on IRQ eight.
 
-These are fixed board tests. The allocator has a single owner, timer
-interrupts do not preempt Arvel frames and the identity mappings and PMP
-configuration provide no process isolation. ARM timer and MMU support,
-physical boards and general-purpose scheduling remain open.
+## ARM64 context layout
+
+Each 16-byte-aligned 272-byte frame stores x0 through x30 at offsets
+0 through 240 in eight-byte steps, ELR at 248 and SPSR at 256. The stack
+pointer is implicit in the frame address. The compiler uses integer
+registers only. The scheduler's eight words are two counters, two previous
+samples, the completed slice count, two saved stack pointers and a retry
+counter. The linker checks stack and scheduler alignment.
+
+The fixed mappings provide no process isolation. Only CPU 0 schedules,
+the allocator has one owner and RV64 still handles interrupts in idle.
+The ARM test assumes QEMU virt EL1, GICv2 and one cluster. Physical board
+validation and floating-point context switching remain open.
 
 ## Hardware references
 
