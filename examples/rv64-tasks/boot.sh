@@ -30,6 +30,7 @@ for n in 1 2 4; do
             for ((hart=0; hart<n; hart++)); do
                 test "$(grep -Ec "hart:$hart, .*tval:0x0*3000, desc=load_page_fault" "$file.trace")" -eq 2
                 test "$(grep -Ec "hart:$hart, .*desc=m_timer" "$file.trace")" -ge 4
+                test "$(grep -Ec "hart:$hart, .*cause:0*8," "$file.trace")" -eq 4
             done
         else
             test "$rc" = 1

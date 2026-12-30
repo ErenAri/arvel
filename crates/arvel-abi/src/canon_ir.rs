@@ -395,6 +395,9 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
         // Pass 2: validate instruction semantics & uses
         for blk in &f.blocks {
             let mut freed = FxHashSet::default();
+            // Preserve allocation identity through local pointer offsets.
+            // Only follow the left operand of address +/- offset.
+            let mut bases = FxHashMap::default();
             for inst in &blk.insts {
                 let mut used_vals: Vec<ValId> = Vec::new();
                 match &inst.op {
@@ -558,10 +561,15 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
                 let invalid = |detail| CanonVerifyError::InvalidByteBorrow {
                     fn_name: f.name.clone(), inst: inst.id, detail,
                 };
+                if let CanonOp::Add { lhs, .. } | CanonOp::Sub { lhs, .. } = inst.op {
+                    bases.insert(inst.id, bases.get(&lhs).copied().unwrap_or(lhs));
+                }
                 let mut accepts_borrow = false;
                 if let CanonOp::Call { callee, args } = &inst.op {
-                    if callee == "pal_free" && let Some(&addr) = args.first() {
-                        freed.insert(addr);
+                    if callee == "pal_free" && let Some(&addr) = args.first()
+                        && !freed.insert(addr)
+                    {
+                        errs.push(invalid("duplicate pal_free on the same address"));
                     }
                     if let Some((op, kind)) = slice_intrinsic(callee) {
                         let n = if op == SliceOp::Len { 1 } else { 2 };
@@ -577,13 +585,15 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
                         } else if accepts_borrow {
                             match borrows.get(&args[0]) {
                                 Some(&(actual, addr)) if actual == kind => {
-                                    if freed.contains(&addr) {
+                                    if freed.contains(&addr) || freed.contains(bases.get(&addr).unwrap_or(&addr)) {
                                         errs.push(invalid("slice used after pal_free"));
                                     }
                                 }
                                 _ => errs.push(invalid("expected a local borrow with matching element type")),
                             }
-                        } else if freed.contains(&args[0]) {
+                        } else if freed.contains(&args[0])
+                            || freed.contains(bases.get(&args[0]).unwrap_or(&args[0]))
+                        {
                             errs.push(invalid("cannot borrow storage after pal_free"));
                         }
                     }

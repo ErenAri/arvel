@@ -261,6 +261,7 @@ pub(crate) fn check_kernel_effects(
                     | "rt_f32_add"
                     | "rt_store_i64"
                     | "simd_popcount512_blocks"
+                    | "simd_q4_q8_dot_blocks"
                     | "simd_u8x32_match"
                     | "simd_u8x32_eq_mask"
                     | "simd_f32_dot32_blocks" => continue,

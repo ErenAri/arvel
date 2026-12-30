@@ -20,7 +20,7 @@ SECTIONS {
         __arenas = .;
         . += 4 * 65536;
         __shared = .;
-        . += 64;
+        . += 128;
     }
     /DISCARD/ : { *(.comment .eh_frame .eh_frame.*) }
 }

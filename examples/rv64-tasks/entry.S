@@ -1,4 +1,4 @@
-// Each hart owns 64 KiB. The first two 16 KiB ranges are private
+// Each hart starts with 64 KiB. The first two 16 KiB ranges are private
 // address spaces, followed by scheduler state and machine stacks.
 .section .reset,"ax",@progbits
 .globl _start
@@ -16,9 +16,26 @@ probe:
     // A successful load is a failure. The handler skips this ecall.
     ecall
 resume:
+    bnez a1, run
+    li a7, 99
+    jal ra, gate
+    bnez a0, bad
+    li a7, 1
+    jal ra, gate
+    li t0, 1
+    bne a0, t0, bad
+    jal ra, gate
+    bnez a0, bad
+    li a7, 2
+    jal ra, gate
+run:
     li a0, 0x2000
     call spin_task
+bad:
     ecall
+gate:
+    ecall
+    ret
 .option pop
 
 .section .text.boot,"ax",@progbits
@@ -39,13 +56,10 @@ boot:
     add a2, a2, s1
     call rv_space
     beqz a0, fail
-    li a0, 16384
-    add a0, a0, s1
-    la a1, __user
-    li a2, 12288
-    add a2, a2, s1
-    call rv_space
-    beqz a0, fail
+    la t0, __shared
+    slli t1, s0, 3
+    add t0, t0, t1
+    sd s1, 72(t0)
     li t0, -1
     csrw pmpaddr0, t0
     li t0, 15
@@ -54,10 +68,6 @@ boot:
     add t0, t0, s1
     li t1, 0x1000
     li t2, 0x3000
-    sd t1, 0(t0)
-    sd t2, 16(t0)
-    li t3, 8192
-    add t0, t0, t3
     sd t1, 0(t0)
     sd t2, 16(t0)
     li a0, 0
@@ -102,10 +112,13 @@ trap:
     sd t0, 0(sp)
     csrw mie, zero
     csrr s0, mhartid
-    la s1, __arenas
-    slli t0, s0, 16
-    add s1, s1, t0
+    la s2, __shared
+    slli t0, s0, 3
+    add s2, s2, t0
+    ld s1, 72(s2)
     csrr t0, mcause
+    li t1, 8
+    beq t0, t1, syscall
     li t1, 13
     beq t0, t1, fault
     li t1, 0x8000000000000007
@@ -115,6 +128,29 @@ trap:
     li t0, 2
     beq a0, t0, complete
     bgtu a0, t0, fail
+    li t0, 32768
+    add t0, s1, t0
+    ld t1, 32(t0)
+    li t2, 2
+    bne t1, t2, choose
+    ld t1, 48(t0)
+    beq t1, t2, choose
+    sd t2, 48(t0)
+    // Never touch the outgoing frame or its stack after publication.
+    li sp, 65536
+    add sp, s1, sp
+    la a0, __shared
+    addi a0, a0, 64
+    mv a1, s0
+    li a2, HARTS
+    call rv_rotate
+    li t0, HARTS
+    bgeu a0, t0, fail
+    la s1, __arenas
+    slli t0, a0, 16
+    add s1, s1, t0
+    sd s1, 72(s2)
+    li a0, 0
 choose:
     slli t0, a0, 14
     add t0, s1, t0
@@ -147,6 +183,36 @@ fault:
     ld t1, 40(t0)
     addi t1, t1, 1
     sd t1, 40(t0)
+    ld t0, 88(sp)
+    beqz t0, restore
+    j arm
+syscall:
+    la t0, gate
+    la t1, __user
+    sub t0, t0, t1
+    li t1, 4096
+    add t0, t0, t1
+    ld t1, 0(sp)
+    bne t0, t1, fail
+    li t1, 40960
+    add t1, t1, s1
+    bne sp, t1, fail
+    addi t0, t0, 4
+    sd t0, 0(sp)
+    ld a2, 136(sp)
+    li t0, 2
+    beq a2, t0, start_timer
+    mv a0, s1
+    la a1, __user
+    call rv_syscall
+    sd a0, 80(sp)
+    j restore
+start_timer:
+    li t0, 32768
+    add t0, s1, t0
+    ld t1, 48(t0)
+    li t2, 1
+    bne t1, t2, fail
 arm:
     mv a0, s0
     call rv_alarm
@@ -197,6 +263,14 @@ complete:
     ld t1, 40(t0)
     li t2, 2
     bne t1, t2, fail
+    ld t1, 48(t0)
+    bne t1, t2, fail
+    la t0, __arenas
+    sub t0, s1, t0
+    srli t0, t0, 16
+    addi t1, s0, 1
+    andi t1, t1, HARTS-1
+    bne t0, t1, fail
     la a0, __shared
     mv a1, s0
     call worker

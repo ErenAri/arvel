@@ -618,6 +618,9 @@ fn numeric_slice_kind_bounds_and_local_free_are_checked() {
     let api = "api module t::bad;\npub fn main() -> i64;\n";
     for body in ["return rt_i32_get(let b, let 0);", "return rt_bytes_len(let b);",
                  "pal_free(let p); return rt_i64_get(let b, let 0);",
+                 "pal_free(let p); pal_free(let p); return 0;",
+                 "let c = rt_borrow_bytes(let p +% 2, let 4); pal_free(let p); return rt_bytes_len(let c);",
+                 "pal_free(let p); let c = rt_borrow_bytes(let p +% 4 -% 1, let 3); return rt_bytes_len(let c);",
                  "pal_free(let p); let c = rt_borrow_bytes(let p, let 8); return rt_bytes_len(let c);"] {
         write_arvel_pkg(&dir, api, &format!("impl module t::bad;
 fn main() -> i64 {{ let p = pal_alloc(let 8); let b = rt_borrow_i64(let p, let 1); {body} }}"));
@@ -1459,5 +1462,47 @@ fn v5_32_all_std_and_oss_suite_arvel_files_fmt_clean() {
             .output()
             .unwrap();
         assert!(o.status.success(), "fmt --check {sub} failed: {}", String::from_utf8_lossy(&o.stderr));
+    }
+}
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn q4_q8_dot_checks_target_and_packed_layout() {
+    let dir = uniq_dir("packed_dot");
+    write_arvel_pkg(
+        &dir,
+        "api module t::packed_dot;\npub fn main() -> i64;\n",
+        r#"impl module t::packed_dot;
+fn main() -> i64 {
+    let p = pal_alloc(let 53);
+    let x = p +% 1;
+    let y = x +% 18;
+    pal_store_u8(let x, let 0);
+    pal_store_u8(let x +% 1, let 60);
+    pal_store_u8(let y, let 0);
+    pal_store_u8(let y +% 1, let 60);
+    var i: i64 = 2;
+    while i < 18 {
+        pal_store_u8(let x +% i, let 121);
+        pal_store_u8(let y +% i, let 3);
+        pal_store_u8(let y +% i +% 16, let 1);
+        i = i + 1;
+    }
+    let sum = simd_q4_q8_dot_blocks(let x, let y, let 1);
+    pal_free(let p);
+    return sum + simd_q4_q8_dot_blocks(let 0, let 0, let 0);
+}
+"#,
+    );
+    let out = Command::new(arvel_bin()).current_dir(repo_root())
+        .arg("build").arg(&dir).arg("--release").output().unwrap();
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("requires x86-64"));
+    let (exe, _) = build_and_get_ir(&dir, &dir.join("obj"), "packed_dot", true, Some("x86-64-v3"));
+    if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("f16c")
+        && std::is_x86_feature_detected!("fma")
+    {
+        let (ok, _, out) = run_exe(&exe);
+        // Unit scales and 16 * (1 * 3 - 1 * 1) = 32.0.
+        assert!(ok && out.contains("0x0000000042000000"), "{out}");
     }
 }

@@ -13,9 +13,9 @@ from run import Engines, I, N, P, source_data, zstd
 EVENTS = ('cycles', 'instructions', 'branches', 'branch_misses')
 
 
-def compression(work, folder, rng, rows, seed):
+def compression(work, folder, rng, rows, seed, names=('Stock', 'Control', 'Arvel'), events=EVENTS):
     raw = source_data(work)
-    codecs = {name: zstd(folder / (name + '.so')) for name in ('Stock', 'Control', 'Arvel')}
+    codecs = {name: zstd(folder / (name + '.so')) for name in names}
     stock = codecs['Stock']
     cap = stock.ZSTD_compressBound(len(raw))
     buf = ct.create_string_buffer(cap)
@@ -29,7 +29,7 @@ def compression(work, folder, rng, rows, seed):
     for name, lib in codecs.items():
         if name != 'Stock':
             lib.df_calls.restype = lib.df_bytes.restype = ct.c_uint64
-    for event, label in enumerate(EVENTS):
+    for event, label in enumerate(events):
         results = {name: [] for name in codecs}
         for r in range(22):
             order = list(codecs)

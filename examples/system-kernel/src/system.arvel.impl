@@ -306,3 +306,37 @@ fn rv_result(let cpus: i64) -> i64 {
     line(let 172707616, let 0);
     return 1;
 }
+
+// One child slot per arena. Only the parent can enter this gate.
+// Publish the slot after constructing both its page tables and frame.
+fn rv_syscall(let arena: i64, let code: i64, let number: i64) -> i64 {
+    if number != 1 {
+        return 0;
+    }
+    let live = arena +% 32816;
+    if rt_volatile_read64(let live) != 0 {
+        return 0;
+    }
+    if rv_space(let arena +% 16384, let code, let arena +% 12288) == 0 {
+        return 0;
+    }
+    let frame = arena +% 49152;
+    rt_volatile_write64(let frame, let 4096);
+    rt_volatile_write64(let frame +% 16, let 12288);
+    rt_volatile_write64(let frame +% 88, let 1);
+    rt_volatile_write64(let live, let 1);
+    return 1;
+}
+
+// Release the old pair before acquiring the next pair's saved state.
+fn rv_rotate(let barrier: i64, let cpu: i64, let count: i64) -> i64 {
+    rt_shared_add64(let barrier, let 1);
+    var spins: i64 = 0;
+    while rt_shared_read64(let barrier) != count {
+        if spins == 50000000 {
+            return count;
+        }
+        spins = spins +% 1;
+    }
+    return (cpu +% 1) & (count -% 1);
+}

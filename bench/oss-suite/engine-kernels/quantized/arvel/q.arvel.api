@@ -1,0 +1,5 @@
+api module engines::q;
+// Borrow n/32 packed 18-byte Q4_0 and 34-byte Q8_0 blocks.
+// Q8_0 lanes are in [-127,127]. Return the float bits in the low word.
+@no_alloc @no_block
+pub fn qdot(let x: i64, let y: i64, let n: i64) -> i64;

@@ -2820,6 +2820,19 @@ entry:
             ir.push('\n');
         }
     }
+    for inst in module.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.insts) {
+        if let CanonOp::Call { callee, args } = &inst.op
+            && callee == "simd_q4_q8_dot_blocks"
+            && (!wide_scan || arch.is_some() || !cfg!(target_arch = "x86_64") || args.len() != 3)
+        {
+            return Err("simd_q4_q8_dot_blocks requires x86-64-v3/v4 and three arguments".into());
+        }
+    }
+    if module.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.insts).any(|inst| {
+        matches!(&inst.op, CanonOp::Call { callee, .. } if callee == "simd_q4_q8_dot_blocks")
+    }) {
+        ir.push_str(include_str!("q4_dot.ll"));
+    }
     // Avoid adding the unrolled tree to unrelated compilation units.
     if auto_bits || module.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.insts).any(|inst| {
         matches!(&inst.op, CanonOp::Call { callee, .. } if callee == "simd_popcount512_blocks")

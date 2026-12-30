@@ -9,7 +9,8 @@
 
 static int begin_event(unsigned event, int *fd) {
     const unsigned kinds[] = {PERF_COUNT_HW_CPU_CYCLES, PERF_COUNT_HW_INSTRUCTIONS,
-                              PERF_COUNT_HW_BRANCH_INSTRUCTIONS, PERF_COUNT_HW_BRANCH_MISSES};
+                              PERF_COUNT_HW_BRANCH_INSTRUCTIONS, PERF_COUNT_HW_BRANCH_MISSES,
+                              PERF_COUNT_HW_CACHE_REFERENCES, PERF_COUNT_HW_CACHE_MISSES};
     if (event >= sizeof(kinds)/sizeof(*kinds)) return EINVAL;
     struct perf_event_attr attr = {
         .size = sizeof(attr), .type = PERF_TYPE_HARDWARE, .config = kinds[event],
