@@ -3,7 +3,9 @@
 Build the Rust CLI with `cargo build --locked --release -p arvel-cli`.
 On Ubuntu 24.04 with Clang, LLD, binutils and qemu-system-misc, run
 `bash examples/rv64-tasks/boot.sh`. This builds one-, two- and four-hart
-images and negative controls under target/rv64-tasks. To replay a boot:
+images and negative controls under target/rv64-tasks. Run
+`bash examples/rv64-tasks/matrix.sh` afterward for 60 additional boots
+across CPU models and TCG modes. To replay a boot:
 
 ```sh
 qemu-system-riscv64 -M virt -bios none -cpu rv64 -smp 4 -m 64M -display none -monitor none -serial stdio -nic none -no-reboot -kernel target/rv64-tasks/kernel-4.elf

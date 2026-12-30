@@ -1,5 +1,7 @@
 # Internal kernel comparisons
 
+See the [packed llama.cpp trial, Zstandard counters and four-engine repeat](quantized/README.md).
+
 The [scheduling experiment](scheduling/README.md) combines `--with-control`
 and `--double-fast` to compare two Arvel builds in each randomized round.
 
