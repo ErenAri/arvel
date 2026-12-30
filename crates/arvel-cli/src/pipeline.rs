@@ -4,6 +4,7 @@ use arvel_abi::{CanonBlock, CanonFn, CanonInst, CanonModule, CanonOp, CanonTy, l
 use arvel_air::{LowerTypeEnv, lower_fn_body_to_air_with_env};
 use arvel_base::{FileId, NodeId};
 use arvel_link::{LinkKind, LinkProfile, LinkRequest, host_linker, measure_text_section_bytes};
+use arvel_llvm_bridge::llvm_ir::BareTarget;
 use arvel_llvm_bridge::{
     CodegenConfig, CodegenTier, compile_canon_module_to_obj, compile_runtime_obj_for_cpu,
 };
@@ -17,7 +18,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 pub struct BuildOptions {
-    pub freestanding: bool,
+    pub freestanding: Option<BareTarget>,
     pub pgo: Option<arvel_llvm_bridge::Pgo>,
     pub no_block: bool,
     pub resource_report: Option<PathBuf>,
@@ -350,7 +351,7 @@ pub fn run_build_pipeline(
 
     let rt_ext = if cfg!(target_os = "windows") { "obj" } else { "o" };
     let rt_obj = build_dir.join(format!("arvel_rt.{rt_ext}"));
-    if !opts.freestanding {
+    if opts.freestanding.is_none() {
         let rt_c = find_runtime_c().ok_or_else(|| "could not locate runtime/arvel_rt.c".to_owned())?;
         compile_runtime_obj_for_cpu(&rt_c, &rt_obj, opts.tier, opts.target_cpu.as_deref())?;
     }
@@ -464,12 +465,23 @@ pub fn run_build_pipeline(
             }
         }
     }
-    if opts.no_alloc || opts.no_block {
+    let effects = if opts.no_alloc || opts.no_block {
         crate::contracts::check_kernel_effects(&cmods, &exported_symbols, &opts.effect_roots,
-            crate::contracts::Scope::Library(opts.no_block))?;
+            crate::contracts::Scope::Library(opts.no_block))
+    } else {
+        Ok(())
+    };
+    if let Err(contract) = effects.and_then(|_| contracts.check(&cmods, &exported_symbols)) {
+        // Codegen normally verifies the IR. A failed effect check skips
+        // codegen, but must not hide an invalid borrow in the same program.
+        for (_, module) in &cmods {
+            if let Err(errors) = arvel_abi::verify_canon_module(module) {
+                return Err(format!("CanonIr verification failed: {errors:?}\n{contract}"));
+            }
+        }
+        return Err(contract);
     }
-    contracts.check(&cmods, &exported_symbols)?;
-    if opts.freestanding {
+    if let Some(target) = opts.freestanding {
         if contracts.needs_machine_data() {
             return Err("machine contracts require native Linux x86-64 objects".into());
         }
@@ -477,22 +489,26 @@ pub fn run_build_pipeline(
             return Err("freestanding builds require exactly one implementation module".into());
         };
         let exe_path = opts.out_exe.clone().ok_or("missing freestanding object path")?;
-        let ir = arvel_llvm_bridge::llvm_ir::emit_rv64(module)?;
-        let ll = build_dir.join("freestanding.rv64.ll");
+        let ir = arvel_llvm_bridge::llvm_ir::emit_bare(module, target)?;
+        let (filename, flags): (&str, &[&str]) = match target {
+            BareTarget::Riscv64 => ("freestanding.rv64.ll", &["-march=rv64imac", "-mabi=lp64", "-mcmodel=medany"]),
+            BareTarget::Aarch64 => ("freestanding.aarch64.ll", &["-march=armv8-a", "-mno-outline-atomics", "-mgeneral-regs-only"]),
+        };
+        let ll = build_dir.join(filename);
         std::fs::write(&ll, &ir).map_err(|e| e.to_string())?;
         if let Some(dir) = &opts.emit_llvm_dir {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-            std::fs::write(dir.join("freestanding.rv64.ll"), ir).map_err(|e| e.to_string())?;
+            std::fs::write(dir.join(filename), ir).map_err(|e| e.to_string())?;
         }
         let clang = arvel_llvm_bridge::detect_clang().ok_or("freestanding builds require Clang")?;
         let result = std::process::Command::new(clang)
-            .args(["--target=riscv64-unknown-elf", "-march=rv64imac", "-mabi=lp64",
-                "-mcmodel=medany", "-ffreestanding", "-fno-stack-protector",
+            .arg(format!("--target={}", target.triple())).args(flags)
+            .args(["-ffreestanding", "-fno-stack-protector",
                 "-ffunction-sections", "-fdata-sections", "-O3", "-ffp-contract=off",
                 "-c", "-x", "ir"]).arg(&ll).arg("-o").arg(&exe_path)
             .output().map_err(|e| e.to_string())?;
         if !result.status.success() {
-            return Err(format!("RV64 object compilation failed: {}", String::from_utf8_lossy(&result.stderr)));
+            return Err(format!("{target:?} object compilation failed: {}", String::from_utf8_lossy(&result.stderr)));
         }
         return Ok(BuildSummary { exe_path });
     }

@@ -110,6 +110,10 @@ are compiler-specific and provide no comparative timing evidence.
 
 ## Memory boundaries
 
+The canonical verifier checks borrow lifetimes even when a source
+contract fails. A valid borrow alone cannot establish the extent or
+lifetime of storage addressed by an integer.
+
 For raw loads, stores, scans and copies, the caller must keep each address
 live for the entire access, supply readable or writable storage of the
 full byte length, avoid address and length overflow, prevent conflicting
@@ -146,4 +150,8 @@ in `ARVEL_FUZZ_FAILURES` or the system temporary directory under
 `arvel_fuzz_failures`. The directory name includes the decimal seed, batch
 or trap index and process ID. Rerun with the original seed and counts
 to reconstruct the batch driver. CI uploads the inputs on a reported
-failure. Batch inputs still require reduction to isolate a minimal case.
+failure. For runtime disagreements the runner also tries deleting one
+program at a time and replaying both tiers. It keeps a smaller batch
+under a separate `-reduced` name when the exit codes, output comparison
+and first differing ID still match. This leaves individual programs,
+compilation failures and trap cases intact.

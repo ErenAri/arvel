@@ -107,11 +107,30 @@ pub(crate) fn emit_with_loop_scans(
     target_cpu: &str,
     loop_scans: bool,
 ) -> Result<String, String> {
-    emit_target(module, debug_source_file, target_cpu, loop_scans, false)
+    emit_target(module, debug_source_file, target_cpu, loop_scans, None)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BareTarget {
+    Riscv64,
+    Aarch64,
+}
+
+impl BareTarget {
+    pub fn triple(self) -> &'static str {
+        match self {
+            Self::Riscv64 => "riscv64-unknown-elf",
+            Self::Aarch64 => "aarch64-none-elf",
+        }
+    }
 }
 
 pub fn emit_rv64(module: &CanonModule) -> Result<String, String> {
-    emit_target(module, None, "baseline", false, true)
+    emit_bare(module, BareTarget::Riscv64)
+}
+
+pub fn emit_bare(module: &CanonModule, arch: BareTarget) -> Result<String, String> {
+    emit_target(module, None, "baseline", false, Some(arch))
 }
 
 fn emit_target(
@@ -119,7 +138,7 @@ fn emit_target(
     debug_source_file: Option<&str>,
     target_cpu: &str,
     loop_scans: bool,
-    rv64: bool,
+    arch: Option<BareTarget>,
 ) -> Result<String, String> {
     if let Err(errs) = verify_canon_module(module) {
         return Err(format!("CanonIr verification failed: {errs:?}"));
@@ -131,9 +150,13 @@ fn emit_target(
     // when profile generation and use have different build directories.
     let source = module.name.replace('\\', "\\5C").replace('"', "\\22");
     writeln!(ir, "source_filename = \"{source}\"").unwrap();
-    if rv64 {
-        writeln!(ir, "target triple = \"riscv64-unknown-elf\"").unwrap();
-        ir.push_str(include_str!("rv64_mmio.ll"));
+    if let Some(target) = arch {
+        writeln!(ir, "target triple = \"{}\"", target.triple()).unwrap();
+        let fence = match target {
+            BareTarget::Riscv64 => "fence iorw, iorw",
+            BareTarget::Aarch64 => "dsb sy",
+        };
+        ir.push_str(&include_str!("bare_mmio.ll").replace("IO_BARRIER", fence));
     } else {
         #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
         writeln!(ir, "target triple = \"x86_64-pc-windows-msvc\"").unwrap();

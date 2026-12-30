@@ -61,7 +61,7 @@ reference trap handlers, library functions or compiler helpers. The
 final static link must resolve every reference. This example uses
 wrapping arithmetic after range checks and requires no such helpers.
 
-The board-specific [intrinsics](../../crates/arvel-llvm-bridge/src/rv64_mmio.ll)
+The board-specific [intrinsics](../../crates/arvel-llvm-bridge/src/bare_mmio.ll)
 issue volatile byte reads and writes, 32-bit writes and 64-bit reads
 and writes. The caller must supply a valid address, the correct access
 width and natural alignment. Volatile accesses provide no mutual

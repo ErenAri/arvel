@@ -13,6 +13,11 @@ is a development feature. The automated boot test covers QEMU virt,
 single-hart startup, volatile I/O and a fixed heap. Physical hardware
 and the separate bootstrap compiler are outside this test.
 
+The [system kernel](../examples/system-kernel/README.md) adds ARM64,
+a fixed frame pool and shared atomic operations on 1, 2 and 4 virtual
+CPUs. RV64 also tests machine timer interrupts and Sv39 permissions.
+Assembly supplies startup and privileged transitions.
+
 ### Published binary comparison
 
 On Windows x86-64 and Ubuntu WSL x86-64, the published archives matched

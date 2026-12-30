@@ -1,0 +1,210 @@
+impl module bare::system;
+
+// Every worker owns one result word. Release publishes that word to
+// the boot hart. The shared add counter also stresses simultaneous updates.
+fn worker(let shared: i64, let hart: i64) -> i64 {
+    var i: i64 = 0;
+    while i < 1024 {
+        rt_shared_add64(let shared, let 1);
+        i = i +% 1;
+    }
+    rt_volatile_write64(let shared +% 16 +% (hart << 3), let hart +% 100);
+    rt_shared_add64(let shared +% 8, let 1);
+    return 0;
+}
+
+fn check_workers(let shared: i64, let count: i64) -> i64 {
+    var spins: i64 = 0;
+    while rt_shared_read64(let shared +% 8) != count {
+        if spins == 50000000 {
+            return 0;
+        }
+        spins = spins +% 1;
+    }
+    if rt_shared_read64(let shared) != (count << 10) {
+        return 0;
+    }
+    var i: i64 = 0;
+    while i < count {
+        if rt_volatile_read64(let shared +% 16 +% (i << 3)) != i +% 100 {
+            return 0;
+        }
+        i = i +% 1;
+    }
+    return 1;
+}
+
+// Boot hart only. Metadata occupies page zero. Sixteen managed frames
+// follow it. A bit set in the first word means that frame is owned.
+priv fn take_frame(let pool: i64) -> i64 {
+    let used = rt_volatile_read64(let pool);
+    var i: i64 = 0;
+    while i < 16 {
+        let mask = 1 << i;
+        if (used & mask) == 0 {
+            rt_volatile_write64(let pool, let used | mask);
+            let frame = pool +% 4096 +% (i << 12);
+            var off: i64 = 0;
+            while off < 4096 {
+                rt_volatile_write64(let frame +% off, let 0);
+                off = off +% 8;
+            }
+            return frame;
+        }
+        i = i +% 1;
+    }
+    return 0;
+}
+
+priv fn release_frame(let pool: i64, let frame: i64) -> i64 {
+    if frame <= pool || frame > pool +% 65536 || (frame & 4095) != 0 {
+        return 0;
+    }
+    let used = rt_volatile_read64(let pool);
+    let mask = 1 << ((frame -% pool -% 4096) >> 12);
+    if (used & mask) == 0 {
+        return 0;
+    }
+    rt_volatile_write64(let pool, let used ^ mask);
+    return 1;
+}
+
+fn prepare_memory(let pool: i64, let end: i64, let paging: i64) -> i64 {
+    if (pool & 4095) != 0 || end <= pool || end -% pool < 69632 {
+        return 0;
+    }
+    rt_volatile_write64(let pool, let 0);
+    var i: i64 = 0;
+    while i < 16 {
+        let frame = take_frame(let pool);
+        if frame != pool +% 4096 +% (i << 12) {
+            return 0;
+        }
+        rt_volatile_write64(let frame +% 4088, let 99);
+        i = i +% 1;
+    }
+    if take_frame(let pool) != 0 || release_frame(let pool, let pool) != 0 || release_frame(let pool, let pool +% 4097) != 0 {
+        return 0;
+    }
+    while i > 0 {
+        if release_frame(let pool, let pool +% (i << 12)) != 1 {
+            return 0;
+        }
+        i = i -% 1;
+    }
+    if release_frame(let pool, let pool +% 4096) != 0 {
+        return 0;
+    }
+    let root = take_frame(let pool);
+    if root != pool +% 4096 || rt_volatile_read64(let root +% 4088) != 0 {
+        return 0;
+    }
+    if paging == 0 {
+        return root;
+    }
+    // Sv39. Identity-map code RX and data RW as separate 2 MiB leaves.
+    // The other subtree maps two 4 KiB aliases of one data frame.
+    let ram = take_frame(let pool);
+    let middle = take_frame(let pool);
+    let leaves = take_frame(let pool);
+    let data = take_frame(let pool);
+    if ram == 0 || middle == 0 || leaves == 0 || data == 0 {
+        return 0;
+    }
+    rt_volatile_write64(let root +% 16, let(ram >> 2) | 1);
+    rt_volatile_write64(let ram, let(2147483648 >> 2) | 75);
+    rt_volatile_write64(let ram +% 8, let(2149580800 >> 2) | 199);
+    rt_volatile_write64(let root +% 8, let(middle >> 2) | 1);
+    rt_volatile_write64(let middle, let(leaves >> 2) | 1);
+    rt_volatile_write64(let leaves, let(data >> 2) | 67);
+    rt_volatile_write64(let leaves +% 8, let(data >> 2) | 199);
+    rt_volatile_write64(let pool +% 8, let data);
+    rt_volatile_write64(let data, let 42);
+    return root;
+}
+
+fn check_alias(let physical: i64) -> i64 {
+    if rt_volatile_read64(let 1073741824) != 42 {
+        return 0;
+    }
+    rt_volatile_write64(let 1073745920, let 123);
+    if rt_volatile_read64(let physical) != 123 || rt_volatile_read64(let 1073741824) != 123 {
+        return 0;
+    }
+    return 1;
+}
+
+// Hart zero, QEMU virt CLINT mtime and mtimecmp. Ignore a stale pending
+// interrupt until the programmed deadline has actually elapsed.
+fn timer_tick(let state: i64) -> i64 {
+    let now = rt_volatile_read64(let 33603576);
+    let deadline = rt_volatile_read64(let state +% 8);
+    var ticks = rt_volatile_read64(let state);
+    if deadline != 0 && now < deadline {
+        return ticks;
+    }
+    if deadline != 0 {
+        ticks = ticks +% 1;
+        rt_volatile_write64(let state, let ticks);
+    }
+    let next = if ticks >= 3 { -1 } else { now +% 10000 };
+    rt_volatile_write64(let state +% 8, let next);
+    rt_volatile_write64(let 33570816, let next);
+    rt_io_fence();
+    return ticks;
+}
+
+priv fn put(let c: i64, let arm: i64) -> i64 {
+    var i: i64 = 0;
+    while i < 100000 {
+        if arm == 1 {
+            if (rt_mmio_read32(let 150994968) & 32) == 0 {
+                rt_mmio_write32(let 150994944, let c);
+                rt_io_fence();
+                return 1;
+            }
+        } else {
+            if (rt_mmio_read8(let 268435461) & 32) != 0 {
+                rt_mmio_write8(let 268435456, let c);
+                rt_io_fence();
+                return 1;
+            }
+        }
+        i = i +% 1;
+    }
+    return 0;
+}
+
+priv fn line(let packed: i64, let arm: i64) -> i64 {
+    var text = packed;
+    while text != 0 {
+        if put(let text & 255, let arm) == 0 {
+            return 0;
+        }
+        text = text >> 8;
+    }
+    return 1;
+}
+
+fn report(let success: i64, let arm: i64, let count: i64) -> i64 {
+    line(let 35511952888385, let arm); // 'ARVEL '
+    if arm == 1 {
+        line(let 35408621425217, let arm); // 'ARM64 '
+    } else {
+        line(let 138314929746, let arm); // 'RV64 '
+    }
+    if success == 0 {
+        line(let 44229542214, let arm); // 'FAIL\n'
+        return 0;
+    }
+    line(let 13859701712699728, let arm); // 'PAGES=1'
+    line(let 67436628090934, let arm); // '6 CPU='
+    put(let count +% 48, let arm);
+    if arm == 0 {
+        line(let 9063537705109792, let arm); // ' IRQ=3 '
+        line(let 22326821512238675, let arm); // 'SV39 RO'
+        line(let 92686824588845, let arm); // '-FAULT'
+    }
+    line(let 172707616, let arm); // ' OK\n'
+    return 1;
+}

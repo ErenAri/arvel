@@ -8,6 +8,7 @@ on:
       - 'runtime/**'
       - 'examples/byte-scans/**'
       - 'examples/rv64-kernel/**'
+      - 'examples/system-kernel/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -30,8 +31,18 @@ jobs:
       - name: Boot the Arvel kernel on QEMU virt
         if: runner.arch == 'X64'
         run: |
-          sudo apt-get install -y lld qemu-system-misc
+          sudo apt-get install -y lld qemu-system-misc qemu-system-arm
           bash examples/rv64-kernel/boot.sh "$RUNNER_TEMP/rv64"
+          bash examples/system-kernel/boot.sh "$RUNNER_TEMP/system"
+      - uses: actions/upload-artifact@v4
+        if: runner.arch == 'X64'
+        with:
+          name: arvel-system-kernels
+          path: |
+            ${{ runner.temp }}/system/*-[124].elf
+            ${{ runner.temp }}/system/*.log
+            ${{ runner.temp }}/system/*.trace
+            ${{ runner.temp }}/system/*.txt
       - uses: actions/upload-artifact@v4
         if: runner.arch == 'X64'
         with:

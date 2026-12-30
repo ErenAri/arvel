@@ -909,6 +909,15 @@ fn setup(let n: i64) -> i64 { return pal_alloc(let n); }";
     for tier in ["--tier1", "--release"] {
         let (ok, err) = build(tier, api, body);
         assert!(ok, "{err}");
+        let span_api = "@no_alloc pub fn hot(let n: i64) -> i64;";
+        let span = "fn hot(let n: i64) -> i64 { let b = rt_borrow_i64(let n, let 1); return rt_i64_get(let b, let 0); }";
+        let (ok, err) = build(tier, span_api, span);
+        assert!(ok, "{err}");
+        let (ok, err) = build(tier, span_api, &span.replace("rt_i64_get", "rt_i32_get"));
+        assert!(!ok && err.contains("InvalidByteBorrow") && !err.contains("cannot certify"), "{err}");
+        let (ok, err) = build(tier, span_api, &span.replace("return", "pal_free(let n); return"));
+        assert!(!ok && err.contains("InvalidByteBorrow") && err.contains("@no_alloc")
+            && err.contains("cannot certify pal_free"), "{err}");
         let (ok, err) = build(tier, api, &body.replace("n +% 1", "pal_alloc(let n)"));
         assert!(!ok && err.contains("@no_alloc") && err.contains("hot -> ")
             && err.contains("helper cannot certify pal_alloc"), "{err}");

@@ -12,6 +12,7 @@ use arvel_query::Durability;
 use arvel_sema::{SourceInput, Workspace};
 use arvel_syntax::FileKind;
 use arvel_zir::lower_files_parallel;
+use arvel_llvm_bridge::llvm_ir::BareTarget;
 use pipeline::{BuildOptions, run_build_pipeline};
 use std::env;
 use std::fs;
@@ -129,7 +130,7 @@ fn print_usage() {
     eprintln!("  arvel daemon <start|stop|status> [dir]");
     eprintln!("  arvel parse  [dir-or-file] [--timings] [--threads N]");
     eprintln!("  arvel check  [dir-or-file] [--daemon] [--locked] [--timings] [--incremental-stats] [--bench-edit] [--threads N]");
-    eprintln!("  arvel build <dir> --release --freestanding=riscv64 --out <file.o>");
+    eprintln!("  arvel build <dir> --release --freestanding=<riscv64|aarch64> --out <file.o>");
     eprintln!("  arvel build  [dir-or-file] [--release] [--lib [--no-alloc] [--no-block] [--effect-root <export>...]] [--resource-report <dir>] [--explain-scans] [--no-loop-scans] [--crate-type=cdylib|staticlib] [--emit-c-header <path.h>] [--emit-llvm-dir <dir>] [--locked] [--tier1|--tier2] [-g] [--timings] [--out <exe>] [--threads N]");
     eprintln!("  arvel run    [dir-or-file] [--release] [--locked] [--tier1|--tier2] [--timings]");
     eprintln!("  Linux release builds: --profile-generate or --profile-use <merged.profdata>");
@@ -251,7 +252,7 @@ fn run_cli() -> ExitCode {
     let mut target: Option<PathBuf> = None;
     let mut out_exe: Option<PathBuf> = None;
     let mut target_cpu: Option<String> = None;
-    let mut freestanding = false;
+    let mut freestanding = None;
     let mut is_lib_build = false;
     let mut crate_type: Option<LinkKind> = None;
     let mut emit_c_header: Option<PathBuf> = None;
@@ -282,7 +283,17 @@ fn run_cli() -> ExitCode {
             "--timings" => timings = true,
             "--incremental-stats" => inc_stats = true,
             "--bench-edit" => bench_edit = true,
-            "--freestanding=riscv64" => freestanding = true,
+            "--freestanding=riscv64" | "--freestanding=aarch64" => {
+                if freestanding.is_some() {
+                    eprintln!("choose only one freestanding target");
+                    return ExitCode::FAILURE;
+                }
+                freestanding = Some(if args[i] == "--freestanding=riscv64" {
+                    BareTarget::Riscv64
+                } else {
+                    BareTarget::Aarch64
+                });
+            }
             "--no-alloc" => no_alloc = true,
             "--profile-generate" | "--profile-use" => {
                 if pgo.is_some() {
@@ -426,13 +437,13 @@ fn run_cli() -> ExitCode {
         i += 1;
     }
 
-    if freestanding {
+    if freestanding.is_some() {
         if cmd != "build" || !release || tier_override == Some(CodegenTier::Tier1Dev)
             || bench_edit || debug_info || target_cpu.is_some() || pgo.is_some()
             || resource_report.is_some() || crate_type.is_some() || out_exe.is_none()
             || emit_c_header.is_some() || explain_scans || check_only
         {
-            eprintln!("--freestanding=riscv64 requires build --release --out <file.o> without host-only options");
+            eprintln!("--freestanding requires build --release --out <file.o> without host-only options");
             return ExitCode::FAILURE;
         }
         is_lib_build = true;

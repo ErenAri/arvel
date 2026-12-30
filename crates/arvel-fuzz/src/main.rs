@@ -388,6 +388,31 @@ fn preserve_failure(name: &str, seed: u64, pairs: &[(String, String)]) {
     }
 }
 
+// Keep the original inputs and replay smaller batches only on runtime failure.
+// Retry from the start after each deletion, since inputs can interact.
+fn reduce_batch(count: usize, mut reproduces: impl FnMut(&[usize]) -> bool) -> Vec<usize> {
+    let mut kept: Vec<_> = (0..count).collect();
+    let mut i = 0;
+    while kept.len() > 1 && i < kept.len() {
+        let mut trial = kept.clone();
+        trial.remove(i);
+        if reproduces(&trial) {
+            kept = trial;
+            i = 0;
+        } else {
+            i += 1;
+        }
+    }
+    kept
+}
+
+#[test]
+fn reduction_keeps_interacting_inputs_and_does_not_invent_a_reproducer() {
+    assert_eq!(reduce_batch(7, |ids| ids.contains(&1) && ids.contains(&5)), [1, 5]);
+    assert_eq!(reduce_batch(3, |_| false), [0, 1, 2]);
+    assert_eq!(reduce_batch(4, |ids| ids.contains(&0)), [0]);
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let mut count: usize = 1000;
@@ -466,6 +491,30 @@ fn main() -> ExitCode {
                 if c1 != 0 || c2 != 0 || o1 != o2 {
                     eprintln!("DIVERGENCE in {bname}: T1=({c1},{e1}) T2=({c2},{e2})");
                     preserve_failure(&bname, seed, &pairs);
+                    let mismatch = |ids: &[usize], left: &str, right: &str| {
+                        ids.iter().zip(left.lines()).zip(right.lines())
+                            .find_map(|((&id, a), b)| (a != b).then_some(id))
+                    };
+                    let original = (c1, c2, o1 != o2, mismatch(&ids, &o1, &o2));
+                    let kept = reduce_batch(pairs.len(), |indices| {
+                        let subset: Vec<_> = indices.iter().map(|&i| pairs[i].clone()).collect();
+                        let calls: Vec<_> = indices.iter().map(|&i| ids[i]).collect();
+                        let Ok(unit) = lower_sources_to_canon(&bname, &subset, &calls) else {
+                            return false;
+                        };
+                        let left = compile_and_run(&bname, &unit, CodegenTier::Tier1Dev, &rt_t1, &d1);
+                        let right = compile_and_run(&bname, &unit, CodegenTier::Tier2Release, &rt_t2, &d2);
+                        match (left, right) {
+                            (Ok((a, x, _)), Ok((b, y, _))) => {
+                                (a, b, x != y, mismatch(&calls, &x, &y)) == original
+                            }
+                            _ => false,
+                        }
+                    });
+                    if kept.len() < pairs.len() {
+                        let reduced: Vec<_> = kept.iter().map(|&i| pairs[i].clone()).collect();
+                        preserve_failure(&format!("{bname}-reduced"), seed, &reduced);
+                    }
                     divergences.fetch_add(1, Ordering::Relaxed);
                 } else {
                     verified.fetch_add(chunk.len(), Ordering::Relaxed);

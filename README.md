@@ -6,6 +6,10 @@
 
 ## Development roadmap
 
+The [system kernel](examples/system-kernel/README.md) boots on QEMU
+ARM64 and RV64 with one, two or four CPUs. RV64 also checks timer
+interrupts and a deliberate Sv39 write fault.
+
 The [RV64 kernel example](examples/rv64-kernel/README.md) boots Arvel
 on QEMU without a guest OS and checks both success and failure paths.
 

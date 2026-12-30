@@ -237,6 +237,7 @@ pub(crate) fn check_kernel_effects(
                     "unclassified arena or synchronization operation"
                 }
                 CanonOp::Call { callee, .. } => match callee.as_str() {
+                    "rt_shared_add64" | "rt_shared_read64" if !no_block => continue,
                     "rt_popcount64"
                     | "rt_ctz64"
                     | "rt_load_u64_le"
@@ -247,6 +248,7 @@ pub(crate) fn check_kernel_effects(
                     | "pal_memcpy"
                     | "rt_volatile_read64"
                     | "rt_volatile_write64"
+                    | "rt_mmio_read32"
                     | "rt_mmio_read8"
                     | "rt_mmio_write8"
                     | "rt_mmio_write32"
