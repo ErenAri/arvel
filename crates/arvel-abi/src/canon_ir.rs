@@ -307,6 +307,7 @@ pub enum CanonVerifyError {
     PhiAfterNonPhi { fn_name: String, block: u32, inst: ValId },
     PhiInvalidPredecessor { fn_name: String, block: u32, pred: u32 },
     EmptyFunction { fn_name: String },
+    InvalidBlockId { fn_name: String, block: u32 },
 }
 
 /// Strictly verify `CanonModule` invariants (`INV-10`: zero UB, zero `undef`, explicit modes, valid CFG).
@@ -320,6 +321,11 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
             continue;
         }
         let num_blocks = f.blocks.len() as u32;
+        let mut ids = FxHashSet::default();
+        if let Some(b) = f.blocks.iter().find(|b| b.id >= num_blocks || !ids.insert(b.id)) {
+            errs.push(CanonVerifyError::InvalidBlockId { fn_name: f.name.clone(), block: b.id });
+            continue;
+        }
         let mut defined: FxHashMap<ValId, CanonTy> = FxHashMap::default();
         // A borrowed span is an opaque SSA value, never a first-class
         // integer. Its length is kept separately during LLVM lowering.
@@ -392,12 +398,67 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
             }
         }
 
+        // Forward may-free analysis for explicit local allocations. A new
+        // execution of an allocation in a loop starts a fresh lifetime.
+        let mut allocations = FxHashSet::default();
+        let mut offsets = FxHashMap::default();
+        for inst in f.blocks.iter().flat_map(|b| &b.insts) {
+            match &inst.op {
+                CanonOp::Call { callee, .. } if callee == "pal_alloc" => {
+                    allocations.insert(inst.id);
+                }
+                CanonOp::Add { lhs, .. } | CanonOp::Sub { lhs, .. } => {
+                    offsets.insert(inst.id, *lhs);
+                }
+                _ => {}
+            }
+        }
+        let base = |mut addr| {
+            // A malformed cyclic SSA graph must not hang verification.
+            for _ in 0..offsets.len() {
+                let Some(&parent) = offsets.get(&addr) else { break };
+                addr = parent;
+            }
+            addr
+        };
+        let mut incoming = vec![FxHashSet::default(); f.blocks.len()];
+        if !allocations.is_empty() {
+            let mut outgoing = incoming.clone();
+            loop {
+                let mut changed = false;
+                for blk in &f.blocks {
+                    let id = blk.id as usize;
+                    for &pred in &preds[id] {
+                        incoming[id].extend(outgoing[pred as usize].iter().copied());
+                    }
+                    let mut live_frees = incoming[id].clone();
+                    for inst in &blk.insts {
+                        // The hosted runtime exits the process. Its synthetic CFG
+                        // successor cannot observe frees on this path.
+                        if matches!(&inst.op, CanonOp::Call { callee, .. } if callee == "rt_exit") {
+                            live_frees.clear();
+                            break;
+                        }
+                        live_frees.remove(&inst.id);
+                        if let CanonOp::Call { callee, args } = &inst.op
+                            && callee == "pal_free" && let Some(addr) = args.first()
+                            && allocations.contains(addr)
+                        {
+                            live_frees.insert(*addr);
+                        }
+                    }
+                    if live_frees != outgoing[id] {
+                        outgoing[id] = live_frees;
+                        changed = true;
+                    }
+                }
+                if !changed { break; }
+            }
+        }
+
         // Pass 2: validate instruction semantics & uses
         for blk in &f.blocks {
-            let mut freed = FxHashSet::default();
-            // Preserve allocation identity through local pointer offsets.
-            // Only follow the left operand of address +/- offset.
-            let mut bases = FxHashMap::default();
+            let mut freed = std::mem::take(&mut incoming[blk.id as usize]);
             for inst in &blk.insts {
                 let mut used_vals: Vec<ValId> = Vec::new();
                 match &inst.op {
@@ -561,11 +622,20 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
                 let invalid = |detail| CanonVerifyError::InvalidByteBorrow {
                     fn_name: f.name.clone(), inst: inst.id, detail,
                 };
-                if let CanonOp::Add { lhs, .. } | CanonOp::Sub { lhs, .. } = inst.op {
-                    bases.insert(inst.id, bases.get(&lhs).copied().unwrap_or(lhs));
-                }
+                freed.remove(&inst.id);
                 let mut accepts_borrow = false;
                 if let CanonOp::Call { callee, args } = &inst.op {
+                    let memory_args = match callee.as_str() {
+                        "pal_memcpy" | "pal_memmove" | "simd_q4_q8_dot_blocks" | "simd_q4_panel8" => 2,
+                        name if name.starts_with("pal_load_") || name.starts_with("pal_store_") => 1,
+                        _ => 0,
+                    };
+                    let expired = |addr: &ValId| freed.contains(addr) || freed.contains(&base(*addr));
+                    if args.iter().take(memory_args).any(expired)
+                        || (callee == "simd_q4_panel8" && args.get(3).is_some_and(expired))
+                    {
+                        errs.push(invalid("memory access after pal_free"));
+                    }
                     if callee == "pal_free" && let Some(&addr) = args.first()
                         && !freed.insert(addr)
                     {
@@ -585,14 +655,14 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
                         } else if accepts_borrow {
                             match borrows.get(&args[0]) {
                                 Some(&(actual, addr)) if actual == kind => {
-                                    if freed.contains(&addr) || freed.contains(bases.get(&addr).unwrap_or(&addr)) {
+                                    if freed.contains(&addr) || freed.contains(&base(addr)) {
                                         errs.push(invalid("slice used after pal_free"));
                                     }
                                 }
                                 _ => errs.push(invalid("expected a local borrow with matching element type")),
                             }
                         } else if freed.contains(&args[0])
-                            || freed.contains(bases.get(&args[0]).unwrap_or(&args[0]))
+                            || freed.contains(&base(args[0]))
                         {
                             errs.push(invalid("cannot borrow storage after pal_free"));
                         }

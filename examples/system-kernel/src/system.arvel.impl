@@ -309,11 +309,32 @@ fn rv_result(let cpus: i64) -> i64 {
 
 // One child slot per arena. Only the parent can enter this gate.
 // Publish the slot after constructing both its page tables and frame.
-fn rv_syscall(let arena: i64, let code: i64, let number: i64) -> i64 {
-    if number != 1 {
+fn rv_syscall(let arena: i64, let code: i64, let number: i64, let handle: i64) -> i64 {
+    let state = arena +% 32768;
+    let live = state +% 48;
+    let generation = state +% 64;
+    let id = rt_volatile_read64(let generation);
+    if number == 3 {
+        // Only a retired child with the matching generation can be reaped.
+        if rt_volatile_read64(let live) != 3 || handle != id {
+            return 0;
+        }
+        var at = arena +% 16384;
+        while at < state {
+            rt_volatile_write64(let at, let 0);
+            at = at +% 8;
+        }
+        at = arena +% 49152;
+        while at < arena +% 49408 {
+            rt_volatile_write64(let at, let 0);
+            at = at +% 8;
+        }
+        rt_volatile_write64(let live, let 0);
+        return id;
+    }
+    if number != 1 || id >= 2 {
         return 0;
     }
-    let live = arena +% 32816;
     if rt_volatile_read64(let live) != 0 {
         return 0;
     }
@@ -324,8 +345,16 @@ fn rv_syscall(let arena: i64, let code: i64, let number: i64) -> i64 {
     rt_volatile_write64(let frame, let 4096);
     rt_volatile_write64(let frame +% 16, let 12288);
     rt_volatile_write64(let frame +% 88, let 1);
+    if id == 1 {
+        // A second run stays with the new owner. Preserve the fault count.
+        rt_volatile_write64(let arena +% 12288, let 0);
+        rt_volatile_write64(let state +% 16, let 0);
+        rt_volatile_write64(let state +% 24, let 0);
+        rt_volatile_write64(let state +% 32, let 0);
+    }
+    rt_volatile_write64(let generation, let id +% 1);
     rt_volatile_write64(let live, let 1);
-    return 1;
+    return id +% 1;
 }
 
 // Release the old pair before acquiring the next pair's saved state.

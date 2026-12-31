@@ -3,3 +3,7 @@ api module engines::q;
 // Q8_0 lanes are in [-127,127]. Return the float bits in the low word.
 @no_alloc @no_block
 pub fn qdot(let x: i64, let y: i64, let n: i64) -> i64;
+// Eight rows per panel. Caller supplies 144 bytes per panel block,
+// 34 bytes per input block and 32 writable bytes per output panel.
+@no_alloc @no_block
+pub fn qgemv(let x: i64, let y: i64, let n: i64, let out: i64, let cols: i64) -> i64;

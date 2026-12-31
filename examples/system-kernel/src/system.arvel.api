@@ -25,6 +25,6 @@ pub fn rv_alarm(let cpu: i64) -> i64;
 @no_alloc @no_block
 pub fn rv_result(let cpus: i64) -> i64;
 @no_alloc @no_block
-pub fn rv_syscall(let arena: i64, let code: i64, let number: i64) -> i64;
+pub fn rv_syscall(let arena: i64, let code: i64, let number: i64, let handle: i64) -> i64;
 @no_alloc
 pub fn rv_rotate(let barrier: i64, let cpu: i64, let count: i64) -> i64;

@@ -1,5 +1,7 @@
 # Packed decode and DoubleFast measurements
 
+See the [follow-up on the active repacked path](panels/README.md).
+
 These are single-host experiments on an Intel i5-9400F under Ubuntu WSL,
 pinned to logical CPU 2. No default engine selection changed. Raw data
 is in [results](results). The release compiler was built from 4e18e73.

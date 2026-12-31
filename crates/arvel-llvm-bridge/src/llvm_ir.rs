@@ -2820,18 +2820,26 @@ entry:
             ir.push('\n');
         }
     }
+    let mut q4_dot = false;
+    let mut q4_panel = false;
     for inst in module.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.insts) {
-        if let CanonOp::Call { callee, args } = &inst.op
-            && callee == "simd_q4_q8_dot_blocks"
-            && (!wide_scan || arch.is_some() || !cfg!(target_arch = "x86_64") || args.len() != 3)
-        {
-            return Err("simd_q4_q8_dot_blocks requires x86-64-v3/v4 and three arguments".into());
+        if let CanonOp::Call { callee, args } = &inst.op {
+            let arity = match callee.as_str() {
+                "simd_q4_q8_dot_blocks" => { q4_dot = true; 3 }
+                "simd_q4_panel8" => { q4_panel = true; 4 }
+                _ => continue,
+            };
+            if !wide_scan || arch.is_some() || !cfg!(target_arch = "x86_64") || args.len() != arity {
+                return Err(format!("{callee} requires x86-64-v3/v4 and {arity} arguments"));
+            }
         }
     }
-    if module.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.insts).any(|inst| {
-        matches!(&inst.op, CanonOp::Call { callee, .. } if callee == "simd_q4_q8_dot_blocks")
-    }) {
+    if q4_dot || q4_panel {
+        // Both kernels use the AVX2 multiply-add declarations in q4_dot.
         ir.push_str(include_str!("q4_dot.ll"));
+    }
+    if q4_panel {
+        ir.push_str(include_str!("q4_panel.ll"));
     }
     // Avoid adding the unrolled tree to unrelated compilation units.
     if auto_bits || module.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.insts).any(|inst| {

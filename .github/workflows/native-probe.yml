@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'bench/native-probe/**'
+      - 'bench/oss-suite/engine-kernels/quantized/arvel/**'
       - '.github/workflows/native-probe.yml'
       - 'crates/**'
       - 'runtime/**'
@@ -11,6 +12,7 @@ on:
       - 'examples/system-kernel/**'
       - 'examples/rv64-tasks/**'
       - 'examples/mps2/**'
+      - 'examples/stm32/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -31,6 +33,9 @@ jobs:
           cargo build --locked --release -p arvel-cli
           bash bench/native-probe/operators.sh "$RUNNER_TEMP/operators"
           bash bench/native-probe/run.sh "$RUNNER_TEMP/probe"
+      - name: Compare packed Q4 panels with scalar C
+        if: runner.arch == 'X64'
+        run: bash bench/native-probe/panel.sh "$RUNNER_TEMP/panel"
       - name: Boot the Arvel kernel on QEMU virt
         if: runner.arch == 'X64'
         run: |
@@ -39,6 +44,7 @@ jobs:
           bash examples/system-kernel/boot.sh "$RUNNER_TEMP/system"
           bash examples/rv64-tasks/boot.sh "$RUNNER_TEMP/tasks"
           bash examples/mps2/boot.sh "${{ runner.temp }}/mps2"
+          bash examples/stm32/boot.sh "$RUNNER_TEMP/stm32"
       - uses: actions/upload-artifact@v4
         if: runner.arch == 'X64'
         with:
@@ -47,6 +53,13 @@ jobs:
             ${{ runner.temp }}/tasks/kernel-*.elf
             ${{ runner.temp }}/tasks/*.log
             ${{ runner.temp }}/tasks/*.trace
+      - uses: actions/upload-artifact@v4
+        if: runner.arch == 'X64'
+        with:
+          name: arvel-stm32
+          path: |
+            ${{ runner.temp }}/stm32/*.elf
+            ${{ runner.temp }}/stm32/*.log
       - uses: actions/upload-artifact@v4
         if: runner.arch == 'X64'
         with:

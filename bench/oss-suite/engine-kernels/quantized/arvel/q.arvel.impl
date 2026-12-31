@@ -6,3 +6,16 @@ fn qdot(let x: i64, let y: i64, let n: i64) -> i64 {
     }
     return simd_q4_q8_dot_blocks(let x, let y, let n >> 5);
 }
+
+fn qgemv(let x: i64, let y: i64, let n: i64, let out: i64, let cols: i64) -> i64 {
+    if n <= 0 || (n & 31) != 0 || cols <= 0 || (cols & 7) != 0 {
+        return 0;
+    }
+    let blocks = n >> 5;
+    var panel: i64 = 0;
+    while panel < (cols >> 3) {
+        simd_q4_panel8(let x +% panel *% blocks *% 144, let y, let blocks, let out +% panel *% 32);
+        panel = panel +% 1;
+    }
+    return cols;
+}

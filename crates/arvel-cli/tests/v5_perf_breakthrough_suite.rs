@@ -619,6 +619,11 @@ fn numeric_slice_kind_bounds_and_local_free_are_checked() {
     for body in ["return rt_i32_get(let b, let 0);", "return rt_bytes_len(let b);",
                  "pal_free(let p); return rt_i64_get(let b, let 0);",
                  "pal_free(let p); pal_free(let p); return 0;",
+                 "if p != 0 { pal_free(let p); } return pal_load_u8(let p +% 2);",
+                 "pal_free(let p); pal_store_u8(let p, let 2); return 0;",
+                 "if p != 0 { pal_free(let p); } return rt_i64_len(let b);",
+                 "if p != 0 { pal_free(let p); } pal_free(let p); return 0;",
+                 "let x = p +% 1; if p != 0 { pal_free(let p); } let c = rt_borrow_bytes(let x, let 2); return rt_bytes_len(let c);",
                  "let c = rt_borrow_bytes(let p +% 2, let 4); pal_free(let p); return rt_bytes_len(let c);",
                  "pal_free(let p); let c = rt_borrow_bytes(let p +% 4 -% 1, let 3); return rt_bytes_len(let c);",
                  "pal_free(let p); let c = rt_borrow_bytes(let p, let 8); return rt_bytes_len(let c);"] {
@@ -1474,7 +1479,7 @@ fn q4_q8_dot_checks_target_and_packed_layout() {
         "api module t::packed_dot;\npub fn main() -> i64;\n",
         r#"impl module t::packed_dot;
 fn main() -> i64 {
-    let p = pal_alloc(let 53);
+    let p = pal_alloc(let 229);
     let x = p +% 1;
     let y = x +% 18;
     pal_store_u8(let x, let 0);
@@ -1489,6 +1494,26 @@ fn main() -> i64 {
         i = i + 1;
     }
     let sum = simd_q4_q8_dot_blocks(let x, let y, let 1);
+    let panel = p +% 53;
+    let dst = panel +% 144;
+    i = 0;
+    while i < 16 {
+        pal_store_u8(let panel +% i, let 0);
+        pal_store_u8(let panel +% i +% 1, let 60);
+        i = i + 2;
+    }
+    while i < 144 {
+        pal_store_u8(let panel +% i, let 17);
+        i = i + 1;
+    }
+    simd_q4_panel8(let panel, let y, let 1, let dst);
+    i = 0;
+    while i < 32 {
+        if rt_load_u32(let dst +% i) != 1115684864 {
+            return 0;
+        }
+        i = i + 4;
+    }
     pal_free(let p);
     return sum + simd_q4_q8_dot_blocks(let 0, let 0, let 0);
 }
@@ -1505,4 +1530,26 @@ fn main() -> i64 {
         // Unit scales and 16 * (1 * 3 - 1 * 1) = 32.0.
         assert!(ok && out.contains("0x0000000042000000"), "{out}");
     }
+}
+
+
+#[test]
+fn loop_allocation_starts_a_new_lifetime() {
+    let dir = uniq_dir("fresh_alloc");
+    write_arvel_pkg(&dir, "api module t::fresh;\npub fn main() -> i64;\n",
+        r#"impl module t::fresh;
+fn main() -> i64 {
+    var i: i64 = 0;
+    while i < 5 {
+        let p = pal_alloc(let 8);
+        let b = rt_borrow_i64(let p, let 1);
+        i = i + rt_i64_len(let b);
+        pal_free(let p);
+    }
+    return i;
+}
+"#);
+    let (exe, _) = build_and_get_ir(&dir, &dir.join("obj"), "fresh", true, None);
+    let (ok, _, out) = run_exe(&exe);
+    assert!(ok && out.contains("0x0000000000000005"), "{out}");
 }

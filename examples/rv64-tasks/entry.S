@@ -33,6 +33,34 @@ run:
     call spin_task
 bad:
     ecall
+// The scheduler returns the parent here after the child retires.
+collect:
+    li a7, 3
+    li a6, 1
+    jal ra, gate
+    li t0, 2
+    beq s3, t0, collect_second
+    li t0, 1
+    bne a0, t0, bad
+    jal ra, gate
+    bnez a0, bad
+    li a7, 1
+    jal ra, gate
+    li t0, 2
+    bne a0, t0, bad
+    li a7, 2
+    jal ra, gate
+    j run
+collect_second:
+    // Generation one's stale handle must not reap generation two.
+    bnez a0, bad
+    li a6, 2
+    jal ra, gate
+    li t0, 2
+    bne a0, t0, bad
+    li a7, 4
+    jal ra, gate
+    j bad
 gate:
     ecall
     ret
@@ -126,7 +154,7 @@ trap:
     mv a0, s1
     call rv_dispatch
     li t0, 2
-    beq a0, t0, complete
+    beq a0, t0, retire
     bgtu a0, t0, fail
     li t0, 32768
     add t0, s1, t0
@@ -202,6 +230,9 @@ syscall:
     ld a2, 136(sp)
     li t0, 2
     beq a2, t0, start_timer
+    li t0, 4
+    beq a2, t0, complete
+    ld a3, 128(sp)
     mv a0, s1
     la a1, __user
     call rv_syscall
@@ -213,6 +244,10 @@ start_timer:
     ld t1, 48(t0)
     li t2, 1
     bne t1, t2, fail
+    ld t1, 64(t0)
+    li t2, 2
+    bne t1, t2, arm
+    sd t2, 48(t0)
 arm:
     mv a0, s0
     call rv_alarm
@@ -257,14 +292,61 @@ restore:
     ld sp, 16(sp)
     mret
 
+retire:
+    li t0, 32768
+    add t0, s1, t0
+    ld t1, 48(t0)
+    li t2, 2
+    bne t1, t2, fail
+    li t1, 3
+    sd t1, 48(t0)
+    ld s3, 64(t0)
+    li t1, 40960
+    add sp, s1, t1
+    sd s3, 152(sp)
+    li t1, 0x3000
+    sd t1, 16(sp)
+    la t1, collect
+    la t2, __user
+    sub t1, t1, t2
+    li t2, 4096
+    add t1, t1, t2
+    sd t1, 0(sp)
+    // Restore the parent mapping before touching the retired child.
+    srli t0, s1, 12
+    li t1, 8
+    slli t1, t1, 60
+    or t0, t0, t1
+    csrw satp, t0
+    sfence.vma
+    j restore
 complete:
     li t0, 32768
     add t0, s1, t0
     ld t1, 40(t0)
-    li t2, 2
+    li t2, 3
     bne t1, t2, fail
     ld t1, 48(t0)
+    bnez t1, fail
+    ld t1, 64(t0)
+    li t2, 2
     bne t1, t2, fail
+    // Inspect all reclaimed words, including the saved register frame.
+    li t1, 16384
+    add t1, t1, s1
+check_pages:
+    ld t2, 0(t1)
+    bnez t2, fail
+    addi t1, t1, 8
+    bltu t1, t0, check_pages
+    li t1, 49152
+    add t1, t1, s1
+    addi t0, t1, 256
+check_frame:
+    ld t2, 0(t1)
+    bnez t2, fail
+    addi t1, t1, 8
+    bltu t1, t0, check_frame
     la t0, __arenas
     sub t0, s1, t0
     srli t0, t0, 16

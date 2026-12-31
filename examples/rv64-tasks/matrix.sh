@@ -14,9 +14,9 @@ for cpu in rv64 sifive-u54 thead-c906 veyron-v1 max; do
                     -d int -D "$tag.trace" </dev/null >"$tag.log" 2>"$tag.err"
                 printf 'ARVEL RV64 CPU=%s USER OK\n' "$n" | cmp - "$tag.log"
                 for ((hart=0; hart<n; hart++)); do
-                    test "$(grep -Ec "hart:$hart, .*tval:0x0*3000, desc=load_page_fault" "$tag.trace")" -eq 2
-                    test "$(grep -Ec "hart:$hart, .*cause:0*8," "$tag.trace")" -eq 4
-                    test "$(grep -Ec "hart:$hart, .*desc=m_timer" "$tag.trace")" -ge 4
+                    test "$(grep -Ec "hart:$hart, .*tval:0x0*3000, desc=load_page_fault" "$tag.trace")" -eq 3
+                    test "$(grep -Ec "hart:$hart, .*cause:0*8," "$tag.trace")" -eq 11
+                    test "$(grep -Ec "hart:$hart, .*desc=m_timer" "$tag.trace")" -ge 8
                 done
                 echo "$tag PASS"
             done
