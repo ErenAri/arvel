@@ -28,6 +28,8 @@ def cases(work):
             else:
                 raw.extend(rng.randbytes(rng.randrange(1, 3072)))
         yield f'mixed-{i}', bytes(raw)
+    for size in (15, 16, 17, 18, 24, 31, 32, 33):
+        yield f'literal-boundary-{size}', bytes(range(size)) * 4096
     yield 'redis', source_data(work)
 
 

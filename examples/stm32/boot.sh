@@ -56,12 +56,16 @@ for family in f1 f2f4; do
 done
 
 ARVEL_BUILD_DIR="$out/tasks-build" "$arvel" build "$here/tasks" --release --freestanding=thumbv7m --no-alloc --out "$out/tasks.o"
-for variant in scheduler stalled cross-read; do
+for variant in scheduler stalled cross-read cross-write kernel-read kernel-write; do
     flags=()
     slices=8
     expected=0
     if [[ $variant == stalled ]]; then flags=(-DSTALL); slices=2; expected=1; fi
-    if [[ $variant == cross-read ]]; then flags=(-DCROSS_READ); slices=1; fi
+    case "$variant" in
+        cross-*) flags=(-DFAULT_ADDRESS=0x20000400); slices=1 ;;
+        kernel-*) flags=(-DFAULT_ADDRESS=0x20000018); slices=1 ;;
+    esac
+    if [[ $variant == *-write ]]; then flags+=(-DFAULT_WRITE); fi
     "${CLANG:-clang}" --target=thumbv7m-none-eabi -mcpu=cortex-m3 "${flags[@]}" -c "$here/scheduler.S" -o "$out/$variant.o"
     "${LD_LLD:-ld.lld}" --gc-sections --no-undefined -T "$here/memory.ld" "$out/$variant.o" "$out/tasks.o" -o "$out/$variant.elf"
     test -z "$(nm -u "$out/$variant.elf")"
@@ -75,7 +79,7 @@ for variant in scheduler stalled cross-read; do
         test "$(grep -c 'taking pending .*exception 15$' "$log.trace")" -eq "$slices"
         test "$(grep -c 'taking pending .*exception 14$' "$log.trace")" -eq "$slices"
         returns=$((slices - 1))
-        if [[ $variant == cross-read ]]; then
+        if [[ $slices == 1 ]]; then
             returns=1
             test "$(grep -c 'taking pending .*exception 4$' "$log.trace")" -eq 1
         fi

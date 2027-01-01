@@ -14,7 +14,27 @@ from build import ARVEL, ARCH, ROOT, fetch, run
 SHA = '37d7284556b20954e56e1ca85b80226768902e2edabd3b649e9e72c0c9012ee3'
 
 
-SCHEDULES = ('Late', 'TopDown', 'BottomUp')
+SCHEDULES = ('Late', 'TopDown', 'BottomUp', 'Literal32')
+
+
+def literal_source(work):
+    """Copy 17..32 literals with two in-bounds 16-byte transfers."""
+    path = work / 'literal32'
+    path.mkdir()
+    shutil.copyfile(HERE / 'arvel/block.arvel.api', path / 'block.arvel.api')
+    source = (HERE / 'arvel/block.arvel.impl').read_text()
+    call = 'pal_memcpy(let dst, let src, let literals);'
+    if source.count(call) != 1:
+        raise ValueError('expected one variable literal copy')
+    candidate = """if literals > 16 && literals <= 32 {
+                let tail = literals -% 16;
+                pal_memcpy(let dst, let src, let 16);
+                pal_memcpy(let dst +% tail, let src +% tail, let 16);
+            } else {
+                pal_memcpy(let dst, let src, let literals);
+            }"""
+    (path / 'block.arvel.impl').write_text(source.replace(call, candidate))
+    return path
 
 
 def late_source(work):
@@ -64,6 +84,8 @@ def build(work, *, paired=False):
     variants = ('Arvel',) + (SCHEDULES if paired else ())
     for name in variants:
         src = late_source(work) if name == 'Late' else HERE / 'arvel'
+        if name == "Literal32":
+            src = literal_source(work)
         objdir = work / ('obj' if name == 'Arvel' else name + '-obj')
         report = work / (name + '-report')
         options = [] if arm else ['--target-cpu=x86-64-v3']

@@ -105,8 +105,10 @@ MMIO, shared atomic and SIMD operations listed in the verifier.
 
 Within a Canon module, direct parameter forwarding propagates possible
 frees and known memory accesses back to callers, including through nested
-helpers. A conditional free is treated as possible. This summary does not
-track returned pointers, computed addresses inside helpers or foreign code.
+helpers. A conditional free is treated as possible. An argument returned unchanged, including through joins and nested helper
+returns, keeps its local allocation roots at the call site. This can
+conservatively reject a free after a conditional choice. Computed return
+addresses, memory round trips and foreign code remain outside this rule.
 
 For native release builds, compare `--machine-schedule=top-down` and
 `--machine-schedule=bottom-up` with the default. These opt-in flags select

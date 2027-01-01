@@ -1,0 +1,12 @@
+impl module migration::limits;
+
+@no_alloc @no_block @no_hidden_copy
+fn limit_value(let value: i64, let low: i64, let high: i64) -> i64 {
+    if value < low {
+        return low;
+    }
+    if value > high {
+        return high;
+    }
+    return value;
+}
