@@ -27,7 +27,21 @@ Two unrelated toolchains (hex0 → asm chain vs. Rust + LLVM) converging on the 
 
 ## 6.3 Conformance
 
-`bootstrap/tests/stage3_suite.sh` runs 46 tests against the Stage 3 compiler: positive programs, safety rejections (MVS, `freeze`, traps), and differential checks against the Rust-hosted reference compiler.
+`bootstrap/tests/stage3_suite.sh` runs 52 tests against the Stage 3 compiler.
+They cover positive programs, safety rejections, traps, unsupported
+attributes and differential checks against the Rust-hosted compiler.
+
+| Capability | Rust-hosted CLI | Stage 3 bootstrap |
+| --- | --- | --- |
+| Inputs | Project sources including API declarations and implementations | One implementation stream on stdin |
+| Output | Native objects, libraries and executables, plus RV64 freestanding objects | Direct x86-64 Linux ELF |
+| Resource attributes | Checks [documented contracts](../RESOURCE_CONTRACTS.md) during full builds | Rejects attribute tokens with `E-BOOT-001` |
+| QEMU RISC-V kernel | [Tested on virt](../../examples/rv64-kernel/README.md) | Unsupported |
+
+Stage 3 does not read a neighboring API file. An annotation that appears
+only in that file is invisible to it. Use the full CLI to enforce project
+contracts. Stage 3's rejection of attributes in its input prevents them
+from being silently discarded. An attribute inside a line comment is ignored.
 
 ## 6.4 Tier-1 / Tier-2 Agreement
 

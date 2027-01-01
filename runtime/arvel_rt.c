@@ -59,9 +59,18 @@ static inline ArvelHandle make_handle(uint32_t index, uint32_t meta) {
 /* ---- Generational Arena[T] ---- */
 
 static void arena_grow(ArvelArena* arena, uint32_t min_cap) {
-    uint32_t new_cap = arena->cap ? arena->cap * 2U : 16U;
+    uint32_t new_cap = arena->cap ? arena->cap : 16U;
     while (new_cap < min_cap) {
+        if (new_cap > UINT32_MAX / 2U) {
+            new_cap = UINT32_MAX;
+            break;
+        }
         new_cap *= 2U;
+    }
+    size_t stride = arena->elem_size > sizeof(uint32_t) ? arena->elem_size : sizeof(uint32_t);
+    if (new_cap > SIZE_MAX / stride) {
+        fputs("ARVEL_TRAP:OOM\n", stderr);
+        exit(105);
     }
     uint8_t*  new_vals = (uint8_t*)realloc(arena->values, (size_t)new_cap * (size_t)arena->elem_size);
     uint32_t* new_meta = (uint32_t*)realloc(arena->meta, (size_t)new_cap * sizeof(uint32_t));
@@ -111,7 +120,17 @@ ArvelHandle arvel_arena_insert(ArvelArena* arena, const void* elem_ptr) {
         arena->meta[idx] = meta;
     } else {
         if (arena->len == arena->cap) {
+            if (arena->len == UINT32_MAX) {
+                fputs("ARVEL_TRAP:OOM\n", stderr);
+                exit(105);
+            }
+            /* Rebase a borrowed element if realloc moves the backing store. */
+            size_t used = (size_t)arena->len * arena->elem_size;
+            uintptr_t offset = (uintptr_t)elem_ptr - (uintptr_t)arena->values;
+            bool internal = elem_ptr && offset < used;
+            if (internal && used - offset < arena->elem_size) arvel_trap_arena_stale();
             arena_grow(arena, arena->len + 1U);
+            if (internal) elem_ptr = arena->values + offset;
         }
         idx = arena->len++;
         meta = ((uint32_t)arena->tag << 24) | ARVEL_GEN_LIVE_BIT; /* gen = 1 (odd = live) */
@@ -140,7 +159,7 @@ bool arvel_arena_remove(ArvelArena* arena, ArvelHandle h, void* out_elem) {
     if (!arvel_arena_contains(arena, h)) return false;
     uint32_t idx = handle_index(h);
     if (out_elem) {
-        memcpy(out_elem, arena->values + (size_t)idx * (size_t)arena->elem_size, arena->elem_size);
+        memmove(out_elem, arena->values + (size_t)idx * (size_t)arena->elem_size, arena->elem_size);
     }
     uint32_t old_gen = arena->meta[idx] & ARVEL_GEN_MASK;
     if (old_gen >= ARVEL_GEN_MAX_LIVE) {
@@ -172,7 +191,7 @@ void* arvel_arena_try_get(ArvelArena* arena, ArvelHandle h) {
 
 bool arvel_arena_try_get2(ArvelArena* arena, ArvelHandle h1, ArvelHandle h2,
                           void** out1, void** out2) {
-    if (h1 == h2) return false; /* Disjointness guard for with2_mut */
+    if (!out1 || !out2 || out1 == out2 || h1 == h2) return false;
     if (!arvel_arena_contains(arena, h1) || !arvel_arena_contains(arena, h2)) {
         return false;
     }
@@ -192,28 +211,41 @@ ArvelPinnedHandle arvel_arena_pin(const ArvelArena* arena, ArvelHandle h) {
 }
 
 const void* arvel_arena_get_pinned(const ArvelArena* arena, ArvelPinnedHandle ph) {
-    /* Zero generation check overhead: branded Skolem(level, brand_id) proved validity statically! */
+    if (!arena || ph >= arena->len || !(arena->meta[ph] & ARVEL_GEN_LIVE_BIT)) {
+        arvel_trap_arena_stale();
+    }
     return arena->values + (size_t)ph * (size_t)arena->elem_size;
 }
 
 ArvelHandle arvel_arena_insert_words(ArvelArena* arena, int64_t w0, int64_t w1, int64_t w2, int64_t w3) {
     int64_t tmp[4] = { w0, w1, w2, w3 };
+    if (!arena || arena->elem_size > sizeof(tmp)) arvel_trap_arena_stale();
     return arvel_arena_insert(arena, tmp);
 }
 
+/* Slots may have a non-word stride. Use memcpy for unaligned addresses. */
+static size_t arena_word_offset(const ArvelArena* arena, uint32_t word) {
+    if (!arena || word >= arena->elem_size / sizeof(int64_t)) arvel_trap_arena_stale();
+    return (size_t)word * sizeof(int64_t);
+}
+
 int64_t arvel_arena_get_word(ArvelArena* arena, ArvelHandle h, uint32_t word_idx) {
-    const int64_t* p = (const int64_t*)arvel_arena_get_checked(arena, h);
-    return p[word_idx];
+    const uint8_t* p = arvel_arena_get_checked(arena, h);
+    int64_t value;
+    memcpy(&value, p + arena_word_offset(arena, word_idx), sizeof(value));
+    return value;
 }
 
 void arvel_arena_set_word(ArvelArena* arena, ArvelHandle h, uint32_t word_idx, int64_t val) {
-    int64_t* p = (int64_t*)arvel_arena_get_checked(arena, h);
-    p[word_idx] = val;
+    uint8_t* p = arvel_arena_get_checked(arena, h);
+    memcpy(p + arena_word_offset(arena, word_idx), &val, sizeof(val));
 }
 
 int64_t arvel_arena_get_pinned_word(const ArvelArena* arena, ArvelPinnedHandle ph, uint32_t word_idx) {
-    const int64_t* p = (const int64_t*)arvel_arena_get_pinned(arena, ph);
-    return p[word_idx];
+    const uint8_t* p = arvel_arena_get_pinned(arena, ph);
+    int64_t value;
+    memcpy(&value, p + arena_word_offset(arena, word_idx), sizeof(value));
+    return value;
 }
 
 bool arvel_arena_swap_words_2(ArvelArena* arena, ArvelHandle h1, ArvelHandle h2,
@@ -224,8 +256,9 @@ bool arvel_arena_swap_words_2(ArvelArena* arena, ArvelHandle h1, ArvelHandle h2,
     if (!arvel_arena_try_get2(arena, h1, h2, &p1, &p2)) {
         return false;
     }
-    ((int64_t*)p1)[w1_idx] = new_w1;
-    ((int64_t*)p2)[w2_idx] = new_w2;
+    if (w1_idx >= arena->elem_size / 8 || w2_idx >= arena->elem_size / 8) return false;
+    memcpy((uint8_t*)p1 + 8u * w1_idx, &new_w1, sizeof(new_w1));
+    memcpy((uint8_t*)p2 + 8u * w2_idx, &new_w2, sizeof(new_w2));
     return true;
 }
 
@@ -318,6 +351,8 @@ double arvel_bits_to_f64(int64_t bits) {
 /* ---- Source-Level Uniform 64-Bit ABI Runtime Shims (V0.5) ---- */
 
 int64_t rt_arena_new(int64_t elem_size, int64_t cap, int64_t tag) {
+    if ((uint64_t)elem_size > UINT32_MAX || (uint64_t)cap > UINT32_MAX ||
+        (uint64_t)tag > UINT8_MAX) arvel_trap_arena_stale();
     return (int64_t)(uintptr_t)arvel_arena_new((uint32_t)elem_size, (uint32_t)cap, (uint8_t)tag);
 }
 int64_t rt_arena_drop(int64_t a) {
@@ -334,9 +369,11 @@ int64_t rt_arena_contains(int64_t a, int64_t h) {
     return arvel_arena_contains((const ArvelArena*)(uintptr_t)a, (ArvelHandle)h) ? 1 : 0;
 }
 int64_t rt_arena_get(int64_t a, int64_t h, int64_t word) {
+    if ((uint64_t)word > UINT32_MAX) arvel_trap_arena_stale();
     return arvel_arena_get_word((ArvelArena*)(uintptr_t)a, (ArvelHandle)h, (uint32_t)word);
 }
 int64_t rt_arena_set(int64_t a, int64_t h, int64_t word, int64_t val) {
+    if ((uint64_t)word > UINT32_MAX) arvel_trap_arena_stale();
     arvel_arena_set_word((ArvelArena*)(uintptr_t)a, (ArvelHandle)h, (uint32_t)word, val);
     return 0;
 }
@@ -345,10 +382,12 @@ int64_t rt_arena_pin(int64_t a, int64_t h) {
     return (ph == ARVEL_PINNED_INVALID) ? -1 : (int64_t)ph;
 }
 int64_t rt_arena_get_pinned(int64_t a, int64_t ph, int64_t word) {
+    if ((uint64_t)ph > UINT32_MAX || (uint64_t)word > UINT32_MAX) arvel_trap_arena_stale();
     return arvel_arena_get_pinned_word((const ArvelArena*)(uintptr_t)a, (ArvelPinnedHandle)ph, (uint32_t)word);
 }
 int64_t rt_arena_with2_swap(int64_t a, int64_t h1, int64_t h2,
                             int64_t w1, int64_t v1, int64_t w2, int64_t v2) {
+    if ((uint64_t)w1 > UINT32_MAX || (uint64_t)w2 > UINT32_MAX) return 0;
     return arvel_arena_swap_words_2((ArvelArena*)(uintptr_t)a, (ArvelHandle)h1, (ArvelHandle)h2,
                                     (uint32_t)w1, v1, (uint32_t)w2, v2) ? 1 : 0;
 }

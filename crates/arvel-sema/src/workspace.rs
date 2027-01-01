@@ -49,6 +49,7 @@ struct ParsedUnit {
 struct StructInfo {
     fields: Vec<(String, Ty)>,
     stable_abi: bool,
+    packed: bool,
     deny_shared_cycles: bool,
     derives: Vec<String>,
     span: Span,
@@ -287,6 +288,7 @@ impl Workspace {
                                 name,
                                 StructInfo {
                                     fields,
+                                    packed: item_flags & flags::HAS_PACKED != 0,
                                     stable_abi: (item_flags & flags::HAS_STABLE_ABI) != 0,
                                     deny_shared_cycles,
                                     derives,
@@ -440,7 +442,7 @@ impl Workspace {
                             }
                         }
 
-                        let field_layouts: Vec<TypeLayout> = sinfo
+                        let mut field_layouts: Vec<TypeLayout> = sinfo
                             .fields
                             .iter()
                             .map(|(_, fty)| {
@@ -456,6 +458,13 @@ impl Workspace {
                                     .unwrap_or(TypeLayout::new(8, 8))
                             })
                             .collect();
+                        if sinfo.packed {
+                            if sinfo.fields.is_empty() || sinfo.fields.iter().any(|(_, ty)| !matches!(ty,
+                                Ty::U8 | Ty::I8 | Ty::U16 | Ty::I16 | Ty::U32 | Ty::I32 | Ty::U64 | Ty::I64)) {
+                                api_diags.push(DiagCode::ESyn003, sinfo.span, "@packed requires fixed-width integer fields");
+                            }
+                            for field in &mut field_layouts { field.align = 1; }
+                        }
                         let layout = TypeLayout::compute_struct(&field_layouts, sinfo.stable_abi);
                         local_layouts.insert(sname.clone(), layout);
                         global_layouts.insert(sname.clone(), layout);

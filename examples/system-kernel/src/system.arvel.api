@@ -1,0 +1,30 @@
+api module bare::system;
+
+@no_alloc @no_hidden_copy
+pub fn worker(let shared: i64, let hart: i64) -> i64;
+@no_alloc @no_hidden_copy
+pub fn check_workers(let shared: i64, let count: i64) -> i64;
+@no_alloc @no_block @no_hidden_copy
+pub fn prepare_memory(let pool: i64, let end: i64, let paging: i64) -> i64;
+@no_alloc @no_block
+pub fn timer_tick(let state: i64) -> i64;
+@no_alloc @no_block
+pub fn check_alias(let physical: i64) -> i64;
+@no_alloc @no_block
+pub fn report(let success: i64, let arm: i64, let count: i64) -> i64;
+@no_alloc @no_block
+pub fn spin_task(let slot: i64) -> i64;
+@no_alloc @no_block
+pub fn schedule(let state: i64) -> i64;
+@no_alloc @no_block
+pub fn rv_space(let root: i64, let code: i64, let peer: i64) -> i64;
+@no_alloc @no_block
+pub fn rv_dispatch(let arena: i64) -> i64;
+@no_alloc @no_block
+pub fn rv_alarm(let cpu: i64) -> i64;
+@no_alloc @no_block
+pub fn rv_result(let cpus: i64) -> i64;
+@no_alloc @no_block
+pub fn rv_syscall(let arena: i64, let code: i64, let number: i64, let handle: i64) -> i64;
+@no_alloc
+pub fn rv_rotate(let barrier: i64, let cpu: i64, let count: i64) -> i64;

@@ -1,0 +1,13 @@
+api module tests::ops;
+@packed
+pub struct Packet {
+    tag: u8,
+    value: i32,
+    count: u16,
+    stamp: i64,
+}
+
+@no_alloc @no_block @no_hidden_copy
+pub fn packed_probe(let seed: i64) -> i64;
+pub fn ordered_sum(let p: i64, let n: i64, let start: i64) -> i64;
+pub fn mixed_sum(let x: i64, let y: i64, let n: i64) -> i64;

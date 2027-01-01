@@ -10,6 +10,76 @@ use arvel_abi::{
     ArithMode, AtomicOrdering, CanonFn, CanonModule, CanonOp, CanonTy, CmpPred, verify_canon_module,
 };
 use std::fmt::Write;
+use arvel_abi::canon_ir::{SliceOp, slice_intrinsic};
+#[path = "loop_scan.rs"]
+mod loop_scan;
+#[path = "bare_asm.rs"]
+mod bare_asm;
+use loop_scan::Reduction;
+
+// Harley–Seal (https://arxiv.org/abs/1611.07612). Each carry-save adder
+// reduces three bit planes to parity and a carry of twice the weight.
+// Emit in postorder so only one pending carry per level stays live.
+fn emit_block_popcount(ir: &mut String) {
+    const V: &str = "<4 x i64>";
+    ir.push_str(r#"
+declare <4 x i64> @llvm.ctpop.v4i64(<4 x i64>)
+declare i64 @llvm.vector.reduce.add.v4i64(<4 x i64>)
+define internal i64 @simd_popcount512_blocks(i64 %addr, i64 %blocks) alwaysinline {
+entry:
+  %empty = icmp sle i64 %blocks, 0
+  br i1 %empty, label %zero, label %loop
+zero:
+  ret i64 0
+loop:
+  %left = phi i64 [ %blocks, %entry ], [ %dec, %loop ]
+  %base = phi i64 [ %addr, %entry ], [ %next, %loop ]
+  %acc = phi <4 x i64> [ zeroinitializer, %entry ], [ %sum, %loop ]
+"#);
+    for level in 0..4 {
+        let last = 8 >> level;
+        writeln!(ir, "  %s{level}_0 = phi {V} [ zeroinitializer, %entry ], [ %s{level}_{last}, %loop ]").unwrap();
+    }
+    for i in 1..=16 {
+        writeln!(ir, "  %a{i} = add i64 %base, {}", (i - 1) * 32).unwrap();
+        writeln!(ir, "  %p{i} = inttoptr i64 %a{i} to ptr").unwrap();
+        writeln!(ir, "  %c0_{i} = load {V}, ptr %p{i}, align 1").unwrap();
+        let mut j = i;
+        let mut level = 0;
+        while j % 2 == 0 {
+            let a = format!("%s{level}_{}", j / 2 - 1);
+            let b = format!("%c{level}_{}", j - 1);
+            let c = format!("%c{level}_{j}");
+            j /= 2;
+            let id = format!("{level}_{j}");
+            writeln!(ir, "  %x{id} = xor {V} {a}, {b}").unwrap();
+            writeln!(ir, "  %s{id} = xor {V} %x{id}, {c}").unwrap();
+            writeln!(ir, "  %u{id} = and {V} {a}, {b}").unwrap();
+            writeln!(ir, "  %v{id} = and {V} %x{id}, {c}").unwrap();
+            level += 1;
+            writeln!(ir, "  %c{level}_{j} = or {V} %u{id}, %v{id}").unwrap();
+        }
+    }
+    ir.push_str(r#"  %bits = call <4 x i64> @llvm.ctpop.v4i64(<4 x i64> %c4_1)
+  %sum = add <4 x i64> %acc, %bits
+  %next = add i64 %base, 512
+  %dec = sub i64 %left, 1
+  %done = icmp eq i64 %dec, 0
+  br i1 %done, label %finish, label %loop
+finish:
+"#);
+    // Weight each residual plane in parallel. Only the final result crosses
+    // lanes, saving four horizontal reductions per invocation.
+    let mut acc = "%sum".to_owned();
+    for level in (0..4).rev() {
+        let last = 8 >> level;
+        writeln!(ir, "  %b{level} = call {V} @llvm.ctpop.v4i64({V} %s{level}_{last})").unwrap();
+        writeln!(ir, "  %d{level} = add {V} {acc}, {acc}").unwrap();
+        writeln!(ir, "  %r{level} = add {V} %d{level}, %b{level}").unwrap();
+        acc = format!("%r{level}");
+    }
+    ir.push_str("  %total = call i64 @llvm.vector.reduce.add.v4i64(<4 x i64> %r0)\n  ret i64 %total\n}\n");
+}
 
 /// Emit one single legalized LLVM IR text module from a verified `CanonModule`.
 pub fn emit_llvm_ir(module: &CanonModule) -> Result<String, String> {
@@ -30,18 +100,81 @@ pub fn emit_llvm_ir_with_options(
     debug_source_file: Option<&str>,
     target_cpu: &str,
 ) -> Result<String, String> {
+    emit_with_loop_scans(module, debug_source_file, target_cpu, true)
+}
+
+pub(crate) fn emit_with_loop_scans(
+    module: &CanonModule,
+    debug_source_file: Option<&str>,
+    target_cpu: &str,
+    loop_scans: bool,
+) -> Result<String, String> {
+    emit_target(module, debug_source_file, target_cpu, loop_scans, None)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BareTarget {
+    Riscv64,
+    Aarch64,
+    Thumbv7m,
+}
+
+impl BareTarget {
+    pub fn triple(self) -> &'static str {
+        match self {
+            Self::Riscv64 => "riscv64-unknown-elf",
+            Self::Aarch64 => "aarch64-none-elf",
+            Self::Thumbv7m => "thumbv7m-none-eabi",
+        }
+    }
+}
+
+pub fn emit_rv64(module: &CanonModule) -> Result<String, String> {
+    emit_bare(module, BareTarget::Riscv64)
+}
+
+pub fn emit_bare(module: &CanonModule, arch: BareTarget) -> Result<String, String> {
+    emit_target(module, None, "baseline", false, Some(arch))
+}
+
+fn emit_target(
+    module: &CanonModule,
+    debug_source_file: Option<&str>,
+    target_cpu: &str,
+    loop_scans: bool,
+    arch: Option<BareTarget>,
+) -> Result<String, String> {
     if let Err(errs) = verify_canon_module(module) {
         return Err(format!("CanonIr verification failed: {errs:?}"));
     }
 
     let mut ir = String::with_capacity(4096);
     writeln!(ir, "; ModuleID = '{}'", module.name).unwrap();
-    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-    writeln!(ir, "target triple = \"x86_64-pc-windows-msvc\"").unwrap();
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    writeln!(ir, "target triple = \"x86_64-unknown-linux-gnu\"").unwrap();
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    writeln!(ir, "target triple = \"arm64-apple-darwin\"").unwrap();
+    // LLVM keys internal profile records by source name. Keep it stable
+    // when profile generation and use have different build directories.
+    let source = module.name.replace('\\', "\\5C").replace('"', "\\22");
+    writeln!(ir, "source_filename = \"{source}\"").unwrap();
+    if let Some(target) = arch {
+        writeln!(ir, "target triple = \"{}\"", target.triple()).unwrap();
+        let fence = match target {
+            BareTarget::Riscv64 => "fence iorw, iorw",
+            BareTarget::Aarch64 | BareTarget::Thumbv7m => "dsb sy",
+        };
+        let hint = match target {
+            BareTarget::Riscv64 => "nop",
+            BareTarget::Aarch64 | BareTarget::Thumbv7m => "yield",
+        };
+        ir.push_str(&include_str!("bare_mmio.ll").replace("IO_BARRIER", fence).replace("CPU_RELAX", hint));
+    } else {
+        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+        writeln!(ir, "target triple = \"x86_64-pc-windows-msvc\"").unwrap();
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        writeln!(ir, "target triple = \"x86_64-unknown-linux-gnu\"").unwrap();
+        #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+        writeln!(ir, "target triple = \"aarch64-unknown-linux-gnu\"").unwrap();
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        writeln!(ir, "target triple = \"arm64-apple-darwin\"").unwrap();
+    }
     writeln!(ir).unwrap();
 
     // Standard V0 runtime & LLVM intrinsic declarations
@@ -343,110 +476,54 @@ ok:
   ret i64 0
 }
 
-define internal i64 @rt_arena_get(i64 %a, i64 %h, i64 %word) alwaysinline {
+define internal ptr @arvel.checked.word(i64 %a, i64 %slot, i64 %word) alwaysinline {
 entry:
   %ap = inttoptr i64 %a to ptr
-  %idx64 = and i64 %h, 4294967295
-  %idx32 = trunc i64 %idx64 to i32
-  %hm64 = lshr i64 %h, 32
-  %hm32 = trunc i64 %hm64 to i32
-  %len_p = getelementptr inbounds i8, ptr %ap, i64 24
-  %len32 = load i32, ptr %len_p, align 4, !tbaa !15
-  %oob = icmp uge i32 %idx32, %len32
-  br i1 %oob, label %trap, label %chk_gen, !prof !8
-chk_gen:
-  %meta_p = getelementptr inbounds i8, ptr %ap, i64 8
-  %meta = load ptr, ptr %meta_p, align 8, !tbaa !15
-  %mp = getelementptr inbounds i32, ptr %meta, i64 %idx64
-  %cur_m = load i32, ptr %mp, align 4, !tbaa !16
-  %bad = icmp ne i32 %cur_m, %hm32
-  br i1 %bad, label %trap, label %ok, !prof !8
+  %ep = getelementptr inbounds i8, ptr %ap, i64 32
+  %size = load i32, ptr %ep, align 4, !tbaa !15
+  %words = lshr i32 %size, 3
+  %n = zext i32 %words to i64
+  %valid = icmp ult i64 %word, %n
+  br i1 %valid, label %ok, label %trap, !prof !9
 trap:
   call void @arvel_trap_arena_stale()
   unreachable
 ok:
-  %vals = load ptr, ptr %ap, align 8, !tbaa !15
-  %esz_p = getelementptr inbounds i8, ptr %ap, i64 32
-  %esz32 = load i32, ptr %esz_p, align 4, !invariant.load !0, !tbaa !15
-  %esz64 = zext i32 %esz32 to i64
-  %byte_off = mul nuw i64 %idx64, %esz64
-  %slot_p = getelementptr inbounds i8, ptr %vals, i64 %byte_off
-  %wp = getelementptr inbounds i64, ptr %slot_p, i64 %word
-  %res = load i64, ptr %wp, align 8, !tbaa !17
+  %p = inttoptr i64 %slot to ptr
+  %wp = getelementptr inbounds i64, ptr %p, i64 %word
+  ret ptr %wp
+}
+
+define internal i64 @rt_arena_get(i64 %a, i64 %h, i64 %word) alwaysinline {
+entry:
+  %slot = call i64 @rt_arena_get_ptr(i64 %a, i64 %h)
+  %wp = call ptr @arvel.checked.word(i64 %a, i64 %slot, i64 %word)
+  %res = load i64, ptr %wp, align 1, !tbaa !17
   ret i64 %res
 }
 
 define internal i64 @rt_arena_set(i64 %a, i64 %h, i64 %word, i64 %val) alwaysinline {
 entry:
-  %ap = inttoptr i64 %a to ptr
-  %idx64 = and i64 %h, 4294967295
-  %idx32 = trunc i64 %idx64 to i32
-  %hm64 = lshr i64 %h, 32
-  %hm32 = trunc i64 %hm64 to i32
-  %len_p = getelementptr inbounds i8, ptr %ap, i64 24
-  %len32 = load i32, ptr %len_p, align 4, !tbaa !15
-  %oob = icmp uge i32 %idx32, %len32
-  br i1 %oob, label %trap, label %chk_gen, !prof !8
-chk_gen:
-  %meta_p = getelementptr inbounds i8, ptr %ap, i64 8
-  %meta = load ptr, ptr %meta_p, align 8, !tbaa !15
-  %mp = getelementptr inbounds i32, ptr %meta, i64 %idx64
-  %cur_m = load i32, ptr %mp, align 4, !tbaa !16
-  %bad = icmp ne i32 %cur_m, %hm32
-  br i1 %bad, label %trap, label %ok, !prof !8
-trap:
-  call void @arvel_trap_arena_stale()
-  unreachable
-ok:
-  %vals = load ptr, ptr %ap, align 8, !tbaa !15
-  %esz_p = getelementptr inbounds i8, ptr %ap, i64 32
-  %esz32 = load i32, ptr %esz_p, align 4, !invariant.load !0, !tbaa !15
-  %esz64 = zext i32 %esz32 to i64
-  %byte_off = mul nuw i64 %idx64, %esz64
-  %slot_p = getelementptr inbounds i8, ptr %vals, i64 %byte_off
-  %wp = getelementptr inbounds i64, ptr %slot_p, i64 %word
-  store i64 %val, ptr %wp, align 8, !tbaa !17
+  %slot = call i64 @rt_arena_get_ptr(i64 %a, i64 %h)
+  %wp = call ptr @arvel.checked.word(i64 %a, i64 %slot, i64 %word)
+  store i64 %val, ptr %wp, align 1, !tbaa !17
   ret i64 0
 }
 
 define internal i64 @rt_arena_pin(i64 %a, i64 %h) alwaysinline {
 entry:
-  %is_zero = icmp eq i64 %h, 0
-  br i1 %is_zero, label %invalid, label %chk_len, !prof !8
-chk_len:
-  %ap = inttoptr i64 %a to ptr
-  %idx64 = and i64 %h, 4294967295
-  %idx32 = trunc i64 %idx64 to i32
-  %hm64 = lshr i64 %h, 32
-  %hm32 = trunc i64 %hm64 to i32
-  %len_p = getelementptr inbounds i8, ptr %ap, i64 24
-  %len32 = load i32, ptr %len_p, align 4, !invariant.load !0, !tbaa !15
-  %oob = icmp uge i32 %idx32, %len32
-  br i1 %oob, label %invalid, label %chk_gen, !prof !8
-chk_gen:
-  %meta_p = getelementptr inbounds i8, ptr %ap, i64 8
-  %meta = load ptr, ptr %meta_p, align 8, !invariant.load !0, !tbaa !15
-  %mp = getelementptr inbounds i32, ptr %meta, i64 %idx64
-  %cur_m = load i32, ptr %mp, align 4, !invariant.load !0, !tbaa !16
-  %ok = icmp eq i32 %cur_m, %hm32
-  br i1 %ok, label %valid, label %invalid, !prof !9
-valid:
-  ret i64 %idx64
-invalid:
-  ret i64 -1
+  %live = call i64 @rt_arena_contains(i64 %a, i64 %h)
+  %ok = icmp ne i64 %live, 0
+  %idx = and i64 %h, 4294967295
+  %result = select i1 %ok, i64 %idx, i64 -1
+  ret i64 %result
 }
 
 define internal i64 @rt_arena_get_pinned(i64 %a, i64 %ph, i64 %word) alwaysinline {
 entry:
-  %ap = inttoptr i64 %a to ptr
-  %vals = load ptr, ptr %ap, align 8, !invariant.load !0, !tbaa !15
-  %esz_p = getelementptr inbounds i8, ptr %ap, i64 32
-  %esz32 = load i32, ptr %esz_p, align 4, !invariant.load !0, !tbaa !15
-  %esz64 = zext i32 %esz32 to i64
-  %byte_off = mul nuw i64 %ph, %esz64
-  %slot_p = getelementptr inbounds i8, ptr %vals, i64 %byte_off
-  %wp = getelementptr inbounds i64, ptr %slot_p, i64 %word
-  %res = load i64, ptr %wp, align 8, !invariant.load !0, !tbaa !17
+  %slot = call i64 @rt_arena_get_pinned_ptr(i64 %a, i64 %ph)
+  %wp = call ptr @arvel.checked.word(i64 %a, i64 %slot, i64 %word)
+  %res = load i64, ptr %wp, align 1, !tbaa !17
   ret i64 %res
 }
 
@@ -597,23 +674,23 @@ fast_copy:
     i32 32, label %copy32
   ]
 copy8:
-  %w8_0 = load i64, ptr %ep, align 8
+  %w8_0 = load i64, ptr %ep, align 1
   store i64 %w8_0, ptr %dst, align 8, !tbaa !17
   br label %copy_done
 copy16:
-  %w16_0 = load i64, ptr %ep, align 8
+  %w16_0 = load i64, ptr %ep, align 1
   %ep16_1 = getelementptr inbounds i8, ptr %ep, i64 8
-  %w16_1 = load i64, ptr %ep16_1, align 8
+  %w16_1 = load i64, ptr %ep16_1, align 1
   store i64 %w16_0, ptr %dst, align 8, !tbaa !17
   %d16_1 = getelementptr inbounds i8, ptr %dst, i64 8
   store i64 %w16_1, ptr %d16_1, align 8, !tbaa !17
   br label %copy_done
 copy24:
-  %w24_0 = load i64, ptr %ep, align 8
+  %w24_0 = load i64, ptr %ep, align 1
   %ep24_1 = getelementptr inbounds i8, ptr %ep, i64 8
-  %w24_1 = load i64, ptr %ep24_1, align 8
+  %w24_1 = load i64, ptr %ep24_1, align 1
   %ep24_2 = getelementptr inbounds i8, ptr %ep, i64 16
-  %w24_2 = load i64, ptr %ep24_2, align 8
+  %w24_2 = load i64, ptr %ep24_2, align 1
   store i64 %w24_0, ptr %dst, align 8, !tbaa !17
   %d24_1 = getelementptr inbounds i8, ptr %dst, i64 8
   store i64 %w24_1, ptr %d24_1, align 8, !tbaa !17
@@ -621,13 +698,13 @@ copy24:
   store i64 %w24_2, ptr %d24_2, align 8, !tbaa !17
   br label %copy_done
 copy32:
-  %w32_0 = load i64, ptr %ep, align 8
+  %w32_0 = load i64, ptr %ep, align 1
   %ep32_1 = getelementptr inbounds i8, ptr %ep, i64 8
-  %w32_1 = load i64, ptr %ep32_1, align 8
+  %w32_1 = load i64, ptr %ep32_1, align 1
   %ep32_2 = getelementptr inbounds i8, ptr %ep, i64 16
-  %w32_2 = load i64, ptr %ep32_2, align 8
+  %w32_2 = load i64, ptr %ep32_2, align 1
   %ep32_3 = getelementptr inbounds i8, ptr %ep, i64 24
-  %w32_3 = load i64, ptr %ep32_3, align 8
+  %w32_3 = load i64, ptr %ep32_3, align 1
   store i64 %w32_0, ptr %dst, align 8, !tbaa !17
   %d32_1 = getelementptr inbounds i8, ptr %dst, i64 8
   store i64 %w32_1, ptr %d32_1, align 8, !tbaa !17
@@ -637,7 +714,7 @@ copy32:
   store i64 %w32_3, ptr %d32_3, align 8, !tbaa !17
   br label %copy_done
 copy_generic:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %dst, ptr align 8 %ep, i64 %esz64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %dst, ptr align 1 %ep, i64 %esz64, i1 false)
   br label %copy_done
 copy_done:
   %lc_p = getelementptr inbounds i8, ptr %ap, i64 40
@@ -655,29 +732,18 @@ slow:
 
 define internal i64 @rt_arena_get_ptr(i64 %a, i64 %h) alwaysinline {
 entry:
-  %ap = inttoptr i64 %a to ptr
-  %idx64 = and i64 %h, 4294967295
-  %idx32 = trunc i64 %idx64 to i32
-  %hm64 = lshr i64 %h, 32
-  %hm32 = trunc i64 %hm64 to i32
-  %len_p = getelementptr inbounds i8, ptr %ap, i64 24
-  %len32 = load i32, ptr %len_p, align 4, !tbaa !15
-  %oob = icmp uge i32 %idx32, %len32
-  br i1 %oob, label %trap, label %chk_gen, !prof !8
-chk_gen:
-  %meta_p = getelementptr inbounds i8, ptr %ap, i64 8
-  %meta = load ptr, ptr %meta_p, align 8, !tbaa !15
-  %mp = getelementptr inbounds i32, ptr %meta, i64 %idx64
-  %cur_m = load i32, ptr %mp, align 4, !tbaa !16
-  %bad = icmp ne i32 %cur_m, %hm32
-  br i1 %bad, label %trap, label %ok, !prof !8
+  %live = call i64 @rt_arena_contains(i64 %a, i64 %h)
+  %ok = icmp ne i64 %live, 0
+  br i1 %ok, label %read, label %trap, !prof !9
 trap:
   call void @arvel_trap_arena_stale()
   unreachable
-ok:
+read:
+  %ap = inttoptr i64 %a to ptr
+  %idx64 = and i64 %h, 4294967295
   %vals = load ptr, ptr %ap, align 8, !tbaa !15
   %esz_p = getelementptr inbounds i8, ptr %ap, i64 32
-  %esz32 = load i32, ptr %esz_p, align 4, !invariant.load !0, !tbaa !15
+  %esz32 = load i32, ptr %esz_p, align 4, !tbaa !15
   %esz64 = zext i32 %esz32 to i64
   %byte_off = mul nuw i64 %idx64, %esz64
   %slot_p = getelementptr inbounds i8, ptr %vals, i64 %byte_off
@@ -687,32 +753,12 @@ ok:
 
 define internal i64 @rt_arena_set_ptr(i64 %a, i64 %h, i64 %elem) alwaysinline {
 entry:
+  %slot = call i64 @rt_arena_get_ptr(i64 %a, i64 %h)
+  %slot_p = inttoptr i64 %slot to ptr
   %ap = inttoptr i64 %a to ptr
-  %idx64 = and i64 %h, 4294967295
-  %idx32 = trunc i64 %idx64 to i32
-  %hm64 = lshr i64 %h, 32
-  %hm32 = trunc i64 %hm64 to i32
-  %len_p = getelementptr inbounds i8, ptr %ap, i64 24
-  %len32 = load i32, ptr %len_p, align 4, !tbaa !15
-  %oob = icmp uge i32 %idx32, %len32
-  br i1 %oob, label %trap, label %chk_gen, !prof !8
-chk_gen:
-  %meta_p = getelementptr inbounds i8, ptr %ap, i64 8
-  %meta = load ptr, ptr %meta_p, align 8, !tbaa !15
-  %mp = getelementptr inbounds i32, ptr %meta, i64 %idx64
-  %cur_m = load i32, ptr %mp, align 4, !tbaa !16
-  %bad = icmp ne i32 %cur_m, %hm32
-  br i1 %bad, label %trap, label %ok, !prof !8
-trap:
-  call void @arvel_trap_arena_stale()
-  unreachable
-ok:
-  %vals = load ptr, ptr %ap, align 8, !tbaa !15
   %esz_p = getelementptr inbounds i8, ptr %ap, i64 32
-  %esz32 = load i32, ptr %esz_p, align 4, !invariant.load !0, !tbaa !15
+  %esz32 = load i32, ptr %esz_p, align 4, !tbaa !15
   %esz64 = zext i32 %esz32 to i64
-  %byte_off = mul nuw i64 %idx64, %esz64
-  %slot_p = getelementptr inbounds i8, ptr %vals, i64 %byte_off
   %src_p = inttoptr i64 %elem to ptr
   call void @llvm.memcpy.p0.p0.i64(ptr %slot_p, ptr %src_p, i64 %esz64, i1 false)
   ret i64 0
@@ -720,14 +766,33 @@ ok:
 
 define internal i64 @rt_arena_get_pinned_ptr(i64 %a, i64 %ph) alwaysinline {
 entry:
+  %null = icmp eq i64 %a, 0
+  br i1 %null, label %trap, label %bounds, !prof !8
+bounds:
   %ap = inttoptr i64 %a to ptr
-  %vals = load ptr, ptr %ap, align 8, !invariant.load !0, !tbaa !15
-  %esz_p = getelementptr inbounds i8, ptr %ap, i64 32
-  %esz32 = load i32, ptr %esz_p, align 4, !invariant.load !0, !tbaa !15
-  %esz64 = zext i32 %esz32 to i64
-  %byte_off = mul nuw i64 %ph, %esz64
-  %slot_p = getelementptr inbounds i8, ptr %vals, i64 %byte_off
-  %res = ptrtoint ptr %slot_p to i64
+  %lp = getelementptr inbounds i8, ptr %ap, i64 24
+  %len = load i32, ptr %lp, align 4, !tbaa !15
+  %n = zext i32 %len to i64
+  %valid = icmp ult i64 %ph, %n
+  br i1 %valid, label %check, label %trap, !prof !9
+check:
+  %mp = getelementptr inbounds i8, ptr %ap, i64 8
+  %meta = load ptr, ptr %mp, align 8, !tbaa !15
+  %slot = getelementptr inbounds i32, ptr %meta, i64 %ph
+  %generation = load i32, ptr %slot, align 4, !tbaa !16
+  %live = trunc i32 %generation to i1
+  br i1 %live, label %read, label %trap, !prof !9
+trap:
+  call void @arvel_trap_arena_stale()
+  unreachable
+read:
+  %vals = load ptr, ptr %ap, align 8, !tbaa !15
+  %ep = getelementptr inbounds i8, ptr %ap, i64 32
+  %size = load i32, ptr %ep, align 4, !tbaa !15
+  %stride = zext i32 %size to i64
+  %off = mul nuw i64 %ph, %stride
+  %p = getelementptr inbounds i8, ptr %vals, i64 %off
+  %res = ptrtoint ptr %p to i64
   ret i64 %res
 }
 
@@ -784,6 +849,25 @@ define internal i64 @rt_store_i64(i64 %addr, i64 %val) alwaysinline {
 entry:
   %r = call i64 @pal_store_i64(i64 %addr, i64 %val)
   ret i64 %r
+}
+define internal i64 @rt_lshr64(i64 %word, i64 %distance) alwaysinline {
+entry:
+  %shift = and i64 %distance, 63
+  %result = lshr i64 %word, %shift
+  ret i64 %result
+}
+define internal i64 @rt_store_u32(i64 %addr, i64 %val) alwaysinline {
+entry:
+  %p = inttoptr i64 %addr to ptr
+  %word = trunc i64 %val to i32
+  store i32 %word, ptr %p, align 1, !tbaa !17
+  ret i64 0
+}
+define internal i64 @rt_store_u64_le(i64 %addr, i64 %val) alwaysinline {
+entry:
+  %p = inttoptr i64 %addr to ptr
+  store i64 %val, ptr %p, align 1, !tbaa !17
+  ret i64 0
 }
 define internal i64 @rt_load_u32(i64 %addr) alwaysinline {
 entry:
@@ -1562,11 +1646,225 @@ done:
   %r = zext i32 %u to i64
   ret i64 %r
 }
+; Maximum of nonempty, non-NaN f32 data, returned as raw bits.
+; The 32 independent lanes allow four AVX2 loads per iteration.
+define internal i64 @simd_f32_max_bits(i64 %src, i64 %n) alwaysinline {
+entry:
+  %valid = icmp sgt i64 %n, 0
+  br i1 %valid, label %init, label %empty
+empty:
+  ret i64 0
+init:
+  %base = inttoptr i64 %src to ptr
+  %first = load float, ptr %base, align 1
+  %seed = insertelement <32 x float> zeroinitializer, float %first, i32 0
+  %start = shufflevector <32 x float> %seed, <32 x float> zeroinitializer, <32 x i32> zeroinitializer
+  %end = and i64 %n, -32
+  %short = icmp eq i64 %end, 0
+  br i1 %short, label %reduce, label %seedvec
+seedvec:
+  %initial = load <32 x float>, ptr %base, align 1
+  br label %loop
+loop:
+  %i = phi i64 [32, %seedvec], [%next, %body]
+  %running = phi <32 x float> [%initial, %seedvec], [%max, %body]
+  %more = icmp ult i64 %i, %end
+  br i1 %more, label %body, label %reduce
+body:
+  %p = getelementptr float, ptr %base, i64 %i
+  %v = load <32 x float>, ptr %p, align 1
+  ; Keep the load as the second operand so x86 can fold it into vmaxps.
+  %gt = fcmp ogt <32 x float> %running, %v
+  %max = select <32 x i1> %gt, <32 x float> %running, <32 x float> %v
+  %next = add i64 %i, 32
+  br label %loop
+reduce:
+  %acc = phi <32 x float> [%start, %init], [%running, %loop]
+  %l16 = shufflevector <32 x float> %acc, <32 x float> zeroinitializer, <16 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7, i32 8, i32 9, i32 10, i32 11, i32 12, i32 13, i32 14, i32 15>
+  %r16 = shufflevector <32 x float> %acc, <32 x float> zeroinitializer, <16 x i32> <i32 16, i32 17, i32 18, i32 19, i32 20, i32 21, i32 22, i32 23, i32 24, i32 25, i32 26, i32 27, i32 28, i32 29, i32 30, i32 31>
+  %gt16 = fcmp ogt <16 x float> %l16, %r16
+  %m16 = select <16 x i1> %gt16, <16 x float> %l16, <16 x float> %r16
+  %l8 = shufflevector <16 x float> %m16, <16 x float> zeroinitializer, <8 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7>
+  %r8 = shufflevector <16 x float> %m16, <16 x float> zeroinitializer, <8 x i32> <i32 8, i32 9, i32 10, i32 11, i32 12, i32 13, i32 14, i32 15>
+  %gt8 = fcmp ogt <8 x float> %l8, %r8
+  %m8 = select <8 x i1> %gt8, <8 x float> %l8, <8 x float> %r8
+  %l4 = shufflevector <8 x float> %m8, <8 x float> zeroinitializer, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %r4 = shufflevector <8 x float> %m8, <8 x float> zeroinitializer, <4 x i32> <i32 4, i32 5, i32 6, i32 7>
+  %gt4 = fcmp ogt <4 x float> %l4, %r4
+  %m4 = select <4 x i1> %gt4, <4 x float> %l4, <4 x float> %r4
+  %l2 = shufflevector <4 x float> %m4, <4 x float> zeroinitializer, <2 x i32> <i32 0, i32 1>
+  %r2 = shufflevector <4 x float> %m4, <4 x float> zeroinitializer, <2 x i32> <i32 2, i32 3>
+  %gt2 = fcmp ogt <2 x float> %l2, %r2
+  %m2 = select <2 x i1> %gt2, <2 x float> %l2, <2 x float> %r2
+  %l1 = shufflevector <2 x float> %m2, <2 x float> zeroinitializer, <1 x i32> <i32 0>
+  %r1 = shufflevector <2 x float> %m2, <2 x float> zeroinitializer, <1 x i32> <i32 1>
+  %gt1 = fcmp ogt <1 x float> %l1, %r1
+  %m1 = select <1 x i1> %gt1, <1 x float> %l1, <1 x float> %r1
+  %best = extractelement <1 x float> %m1, i32 0
+  br label %tail
+tail:
+  %j = phi i64 [%end, %reduce], [%inc, %scalar]
+  %value = phi float [%best, %reduce], [%new, %scalar]
+  %left = icmp ult i64 %j, %n
+  br i1 %left, label %scalar, label %done
+scalar:
+  %q = getelementptr float, ptr %base, i64 %j
+  %x = load float, ptr %q, align 1
+  %larger = fcmp ogt float %x, %value
+  %new = select i1 %larger, float %x, float %value
+  %inc = add i64 %j, 1
+  br label %tail
+done:
+  %bits = bitcast float %value to i32
+  %out = zext i32 %bits to i64
+  ret i64 %out
+}
+
+define internal i64 @simd_f32x32_eq_mask(i64 %src, i64 %bits) alwaysinline {
+entry:
+  %p = inttoptr i64 %src to ptr
+  %v = load <32 x float>, ptr %p, align 1
+  %b = trunc i64 %bits to i32
+  %x = bitcast i32 %b to float
+  %s = insertelement <32 x float> zeroinitializer, float %x, i32 0
+  %splat = shufflevector <32 x float> %s, <32 x float> zeroinitializer, <32 x i32> zeroinitializer
+  %cmp = fcmp oeq <32 x float> %v, %splat
+  %mask = bitcast <32 x i1> %cmp to i32
+  %result = zext i32 %mask to i64
+  ret i64 %result
+}
+
+define internal i64 @simd_f32x8_eq_mask(i64 %src, i64 %bits) alwaysinline {
+entry:
+  %p = inttoptr i64 %src to ptr
+  %v = load <8 x float>, ptr %p, align 1
+  %b = trunc i64 %bits to i32
+  %x = bitcast i32 %b to float
+  %s = insertelement <8 x float> zeroinitializer, float %x, i32 0
+  %splat = shufflevector <8 x float> %s, <8 x float> zeroinitializer, <8 x i32> zeroinitializer
+  %cmp = fcmp oeq <8 x float> %v, %splat
+  %mask = bitcast <8 x i1> %cmp to i8
+  %result = zext i8 %mask to i64
+  ret i64 %result
+}
+
 define internal i64 @simd_f32x8_sum_sq(i64 %x_ptr, i64 %n) alwaysinline {
 entry:
   %r = call i64 @simd_f32x8_dot(i64 %x_ptr, i64 %x_ptr, i64 %n)
   ret i64 %r
 }
+; Unaligned 32-byte zeroth and first moments. Individual products fit in
+; 16 bits (31*255), but the weighted reduction needs 32 bits (496*255).
+declare i16 @llvm.vector.reduce.add.v32i16(<32 x i16>)
+declare i32 @llvm.vector.reduce.add.v32i32(<32 x i32>)
+define internal i64 @simd_u8x32_moments(i64 %ptr) alwaysinline {
+entry:
+  %p = inttoptr i64 %ptr to ptr
+  %bytes = load <32 x i8>, ptr %p, align 1
+  %v = zext <32 x i8> %bytes to <32 x i16>
+  %products = mul <32 x i16> %v, <i16 0, i16 1, i16 2, i16 3, i16 4, i16 5, i16 6, i16 7, i16 8, i16 9, i16 10, i16 11, i16 12, i16 13, i16 14, i16 15, i16 16, i16 17, i16 18, i16 19, i16 20, i16 21, i16 22, i16 23, i16 24, i16 25, i16 26, i16 27, i16 28, i16 29, i16 30, i16 31>
+  %wide = zext <32 x i16> %products to <32 x i32>
+  %sum = call i16 @llvm.vector.reduce.add.v32i16(<32 x i16> %v)
+  %moment = call i32 @llvm.vector.reduce.add.v32i32(<32 x i32> %wide)
+  %lo = zext i16 %sum to i64
+  %m = zext i32 %moment to i64
+  %hi = shl i64 %m, 32
+  %packed = or i64 %hi, %lo
+  ret i64 %packed
+}
+; Four independent vectors per step, folded across halves before adjacent pairs.
+; Used when the consumer requires this precise binary32 summation order.
+define internal i64 @simd_f32_dot32_blocks(i64 %x, i64 %y, i64 %blocks) alwaysinline {
+entry:
+  %a = inttoptr i64 %x to ptr
+  %b = inttoptr i64 %y to ptr
+  br label %loop
+loop:
+  %i = phi i64 [0, %entry], [%next, %body]
+  %s0 = phi <8 x float> [zeroinitializer, %entry], [%f0, %body]
+  %s1 = phi <8 x float> [zeroinitializer, %entry], [%f1, %body]
+  %s2 = phi <8 x float> [zeroinitializer, %entry], [%f2, %body]
+  %s3 = phi <8 x float> [zeroinitializer, %entry], [%f3, %body]
+  %more = icmp slt i64 %i, %blocks
+  br i1 %more, label %body, label %reduce
+body:
+  %off = shl i64 %i, 5
+  %j0 = add i64 %off, 0
+  %p0 = getelementptr float, ptr %a, i64 %j0
+  %q0 = getelementptr float, ptr %b, i64 %j0
+  %u0 = load <8 x float>, ptr %p0, align 1
+  %v0 = load <8 x float>, ptr %q0, align 1
+  %f0 = call <8 x float> @llvm.fma.v8f32(<8 x float> %u0, <8 x float> %v0, <8 x float> %s0)
+  %j1 = add i64 %off, 8
+  %p1 = getelementptr float, ptr %a, i64 %j1
+  %q1 = getelementptr float, ptr %b, i64 %j1
+  %u1 = load <8 x float>, ptr %p1, align 1
+  %v1 = load <8 x float>, ptr %q1, align 1
+  %f1 = call <8 x float> @llvm.fma.v8f32(<8 x float> %u1, <8 x float> %v1, <8 x float> %s1)
+  %j2 = add i64 %off, 16
+  %p2 = getelementptr float, ptr %a, i64 %j2
+  %q2 = getelementptr float, ptr %b, i64 %j2
+  %u2 = load <8 x float>, ptr %p2, align 1
+  %v2 = load <8 x float>, ptr %q2, align 1
+  %f2 = call <8 x float> @llvm.fma.v8f32(<8 x float> %u2, <8 x float> %v2, <8 x float> %s2)
+  %j3 = add i64 %off, 24
+  %p3 = getelementptr float, ptr %a, i64 %j3
+  %q3 = getelementptr float, ptr %b, i64 %j3
+  %u3 = load <8 x float>, ptr %p3, align 1
+  %v3 = load <8 x float>, ptr %q3, align 1
+  %f3 = call <8 x float> @llvm.fma.v8f32(<8 x float> %u3, <8 x float> %v3, <8 x float> %s3)
+  %next = add i64 %i, 1
+  br label %loop
+reduce:
+  %even = fadd <8 x float> %s0, %s2
+  %odd = fadd <8 x float> %s1, %s3
+  %sum = fadd <8 x float> %even, %odd
+  %lo = shufflevector <8 x float> %sum, <8 x float> zeroinitializer, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
+  %hi = shufflevector <8 x float> %sum, <8 x float> zeroinitializer, <4 x i32> <i32 4, i32 5, i32 6, i32 7>
+  %half = fadd <4 x float> %lo, %hi
+  %l = shufflevector <4 x float> %half, <4 x float> zeroinitializer, <2 x i32> <i32 0, i32 2>
+  %r = shufflevector <4 x float> %half, <4 x float> zeroinitializer, <2 x i32> <i32 1, i32 3>
+  %pairs = fadd <2 x float> %l, %r
+  %one = extractelement <2 x float> %pairs, i32 0
+  %two = extractelement <2 x float> %pairs, i32 1
+  %res = fadd float %one, %two
+  %bits = bitcast float %res to i32
+  %out = zext i32 %bits to i64
+  ret i64 %out
+}
+
+declare i64 @llvm.ctpop.i64(i64)
+define internal i64 @rt_popcount64(i64 %x) alwaysinline {
+entry:
+  %count = call i64 @llvm.ctpop.i64(i64 %x)
+  ret i64 %count
+}
+
+define internal i64 @simd_u8x32_match(i64 %x, i64 %y) alwaysinline {
+entry:
+  %p = inttoptr i64 %x to ptr
+  %q = inttoptr i64 %y to ptr
+  %a = load <32 x i8>, ptr %p, align 1
+  %b = load <32 x i8>, ptr %q, align 1
+  %same = icmp eq <32 x i8> %a, %b
+  %mask = bitcast <32 x i1> %same to i32
+  %out = zext i32 %mask to i64
+  ret i64 %out
+}
+
+define internal i64 @simd_u8x32_eq_mask(i64 %x, i64 %byte) alwaysinline {
+entry:
+  %p = inttoptr i64 %x to ptr
+  %a = load <32 x i8>, ptr %p, align 1
+  %val = trunc i64 %byte to i8
+  %s = insertelement <32 x i8> zeroinitializer, i8 %val, i32 0
+  %b = shufflevector <32 x i8> %s, <32 x i8> zeroinitializer, <32 x i32> zeroinitializer
+  %same = icmp eq <32 x i8> %a, %b
+  %mask = bitcast <32 x i1> %same to i32
+  %out = zext i32 %mask to i64
+  ret i64 %out
+}
+
 define internal i64 @simd_u8x16_eq_mask(i64 %ptr, i64 %byte_val) alwaysinline {
 entry:
   %p = inttoptr i64 %ptr to ptr
@@ -2480,6 +2778,75 @@ entry:
 !18 = !{!"arvel_payload", !10, i64 0}
 !17 = !{!18, !18, i64 0}
 "#);
+    let wide_scan = matches!(target_cpu, "x86-64-v3" | "x86-64-v4");
+    let mut auto_pair = false;
+    let mut auto_sum = false;
+    let mut auto_bits = false;
+    let mut auto_prefix = false;
+    let mut auto_dot = false;
+    let plans: Vec<_> = module.functions.iter().map(|f| {
+        if wide_scan && loop_scans && debug_source_file.is_none() {
+            loop_scan::analyze(f)
+        } else if cfg!(target_arch = "x86_64") && target_cpu == "baseline" && loop_scans && debug_source_file.is_none() {
+            let reduction = loop_scan::signed_sum(f).or_else(|| loop_scan::reduction(f).filter(|r|
+                matches!(r, Reduction::Ordered { .. } | Reduction::Mixed { .. })));
+            loop_scan::Plan { reduction, ..Default::default() }
+        } else {
+            loop_scan::Plan::default()
+        }
+    }).collect();
+    for plan in &plans {
+        match plan.reduction {
+            Some(Reduction::Ordered { .. } | Reduction::Mixed { .. }) => auto_pair = true,
+            Some(Reduction::SignedSum(..)) => auto_sum = true,
+            Some(Reduction::Bits(..)) => auto_bits = true,
+            Some(Reduction::Prefix(..)) => auto_prefix = true,
+            Some(Reduction::Dot { .. }) => auto_dot = true,
+            None => {}
+        }
+    }
+    if auto_pair { ir.push_str(include_str!("sum_pair.ll")); }
+    if auto_sum { ir.push_str(include_str!("sum_i32.ll")); }
+    if auto_prefix { ir.push_str(include_str!("prefix_simd.ll")); }
+    if auto_dot { ir.push_str(include_str!("ordered_dot.ll")); }
+    if auto_bits { ir.push_str(include_str!("popcount_tail.ll")); }
+    if module.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.insts).any(|inst| {
+        matches!(&inst.op, CanonOp::Call { callee, .. } if matches!(slice_intrinsic(callee), Some((SliceOp::Borrow, _))))
+    }) {
+        ir.push_str(include_str!("byte_slice.ll"));
+        ir.push('\n');
+        if wide_scan {
+            ir.push_str(include_str!("byte_count_simd.ll"));
+            ir.push('\n');
+        }
+    }
+    let mut q4_dot = false;
+    let mut q4_panel = false;
+    for inst in module.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.insts) {
+        if let CanonOp::Call { callee, args } = &inst.op {
+            let arity = match callee.as_str() {
+                "simd_q4_q8_dot_blocks" => { q4_dot = true; 3 }
+                "simd_q4_panel8" => { q4_panel = true; 4 }
+                _ => continue,
+            };
+            if !wide_scan || arch.is_some() || !cfg!(target_arch = "x86_64") || args.len() != arity {
+                return Err(format!("{callee} requires x86-64-v3/v4 and {arity} arguments"));
+            }
+        }
+    }
+    if q4_dot || q4_panel {
+        // Both kernels use the AVX2 multiply-add declarations in q4_dot.
+        ir.push_str(include_str!("q4_dot.ll"));
+    }
+    if q4_panel {
+        ir.push_str(include_str!("q4_panel.ll"));
+    }
+    // Avoid adding the unrolled tree to unrelated compilation units.
+    if auto_bits || module.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.insts).any(|inst| {
+        matches!(&inst.op, CanonOp::Call { callee, .. } if callee == "simd_popcount512_blocks")
+    }) {
+        emit_block_popcount(&mut ir);
+    }
     let has_hw_fma = matches!(target_cpu, "x86-64-v3" | "x86-64-v4" | "native");
     let dot_target = if has_hw_fma { "@simd_f64x4_dot_fma" } else { "@simd_f64x4_dot_nofma" };
     writeln!(
@@ -2571,7 +2938,7 @@ entry:
         } else {
             None
         };
-        emit_fn(&mut ir, f, sp_id, &mut dbg_nodes, &mut next_md);
+        emit_fn(&mut ir, f, sp_id, &mut dbg_nodes, &mut next_md, FnTarget { wide_scan, arch }, &plans[fi])?;
         writeln!(ir).unwrap();
     }
 
@@ -2589,6 +2956,13 @@ entry:
         ir.push_str(&dbg_nodes);
     }
 
+    if arch == Some(BareTarget::Thumbv7m) && module.functions.iter()
+        .flat_map(|f| &f.blocks).flat_map(|b| &b.insts).any(|inst| {
+            matches!(&inst.op, CanonOp::Call { callee, .. }
+                if matches!(callee.as_str(), "rt_shared_add64" | "rt_shared_read64"))
+        }) {
+        return Err("thumbv7m lacks native 64-bit shared atomics".into());
+    }
     Ok(ir)
 }
 
@@ -2603,13 +2977,23 @@ fn llvm_ordering(o: AtomicOrdering) -> &'static str {
     }
 }
 
+struct FnTarget {
+    wide_scan: bool,
+    arch: Option<BareTarget>,
+}
+
 fn emit_fn(
     ir: &mut String,
     f: &CanonFn,
     dbg_sp_loc: Option<(u32, u32)>,
     dbg_nodes: &mut String,
     next_md: &mut u32,
-) {
+    target: FnTarget,
+    plan: &loop_scan::Plan,
+) -> Result<(), String> {
+    let FnTarget { wide_scan, arch } = target;
+    let freestanding = arch.is_some();
+    let unwind = if freestanding { " nounwind" } else { "" };
     let params_str: Vec<String> = f
         .params
         .iter()
@@ -2632,7 +3016,7 @@ fn emit_fn(
     };
     writeln!(
         ir,
-        "define {linkage}{} @{}({}){dbg_attr} {{",
+        "define {linkage}{} @{}({}){unwind}{dbg_attr} {{",
         f.ret_ty.llvm_name(),
         f.name,
         params_str.join(", ")
@@ -2648,11 +3032,17 @@ fn emit_fn(
 
     // Map each ValId to its CanonTy for typed call/store/load emission
     let mut val_tys = std::collections::HashMap::new();
+    let mut slice_lengths = std::collections::HashMap::new();
     let mut dbg_slot_map = std::collections::HashMap::new();
     let mut dbg_slot_count = 0u32;
     for b in &f.blocks {
         for inst in &b.insts {
             val_tys.insert(inst.id, inst.ty);
+            if let CanonOp::Call { callee, args } = &inst.op
+                && matches!(slice_intrinsic(callee), Some((SliceOp::Borrow, _)))
+            {
+                slice_lengths.insert(inst.id, args[1]);
+            }
             if dbg_sp_loc.is_some() && matches!(inst.op, CanonOp::DbgDeclare { .. }) {
                 dbg_slot_map.insert(inst.id, dbg_slot_count);
                 dbg_slot_count += 1;
@@ -2664,6 +3054,7 @@ fn emit_fn(
     let mut final_labels: std::collections::HashMap<u32, String> = std::collections::HashMap::new();
 
     for (bi, b) in f.blocks.iter().enumerate() {
+        if bi > 0 && matches!(plan.reduction, Some(Reduction::Prefix(..) | Reduction::SignedSum(..))) { break; }
         let mut cur_label = format!("bb{}", b.id);
         writeln!(body_buf, "{cur_label}:").unwrap();
         if bi == 0 {
@@ -2684,7 +3075,9 @@ fn emit_fn(
                 }
             }
         }
-        for inst in &b.insts {
+        let mut pending_count = None;
+        let mut pending_borrow = None;
+        for (pos, inst) in b.insts.iter().enumerate() {
             let v = inst.id;
             let ty = inst.ty.llvm_name();
             match &inst.op {
@@ -2711,6 +3104,9 @@ fn emit_fn(
                         CanonTy::Bool => writeln!(body_buf, "  %v{v} = or i1 %arg{idx}, false").unwrap(),
                         _ => writeln!(body_buf, "  %v{v} = add {ty} %arg{idx}, 0").unwrap(),
                     }
+                }
+                CanonOp::Add { lhs, rhs, .. } if plan.increments.contains(&v) => {
+                    writeln!(body_buf, "  %v{v} = add i64 %v{lhs}, %v{rhs}").unwrap();
                 }
                 CanonOp::Add { mode, lhs, rhs } => emit_checked_int_op(&mut body_buf, v, "sadd", "add", *mode, *lhs, *rhs, &mut next_tmp, &mut cur_label),
                 CanonOp::Sub { mode, lhs, rhs } => emit_checked_int_op(&mut body_buf, v, "ssub", "sub", *mode, *lhs, *rhs, &mut next_tmp, &mut cur_label),
@@ -2958,6 +3354,126 @@ fn emit_fn(
                 CanonOp::ArenaGetPinned { arena, pinned } => {
                     writeln!(body_buf, "  %v{v} = call ptr @arvel_arena_get_pinned(ptr %v{arena}, i32 %v{pinned})").unwrap();
                 }
+                CanonOp::Call { callee, args } if matches!(slice_intrinsic(callee), Some((SliceOp::Borrow, _))) => {
+                    let width = slice_intrinsic(callee).unwrap().1.size_bytes();
+                    if let Some(first) = pending_borrow.take() {
+                        writeln!(body_buf, "  ; arvel-scan {}: shared range check for adjacent borrows", f.name).unwrap();
+                        writeln!(body_buf, "  %v{v} = call i64 @arvel.slice.pair(i64 %v{first}, i64 %v{}, i64 %v{}, i64 {width})", args[0], args[1]).unwrap();
+                    } else if plan.reduction.is_some()
+                        && let Some(next) = b.insts[pos + 1..].iter().find(|i|
+                            !matches!(i.op, CanonOp::DbgDeclare { .. }) || dbg_sp_loc.is_some())
+                        && let CanonOp::Call { callee: other, args: rhs } = &next.op
+                        && other == callee && rhs[1] == args[1]
+                    {
+                        // Nothing can observe the first handle before the second check.
+                        writeln!(body_buf, "  %v{v} = add i64 %v{}, 0", args[0]).unwrap();
+                        pending_borrow = Some(v);
+                    } else {
+                        writeln!(body_buf, "  %v{v} = call i64 @arvel.slice.borrow(i64 %v{}, i64 %v{}, i64 {width})", args[0], args[1]).unwrap();
+                    }
+                }
+                CanonOp::Call { callee, args } if matches!(slice_intrinsic(callee), Some((SliceOp::Len, _))) => {
+                    let n = slice_lengths[&args[0]];
+                    writeln!(body_buf, "  %v{v} = add i64 %v{n}, 0").unwrap();
+                }
+                CanonOp::Call { callee, args } if callee == "rt_bytes_word" || (callee == "rt_bytes_get" && !plan.reads.contains(&v)) => {
+                    let (s, idx) = (args[0], args[1]);
+                    let n = slice_lengths[&s];
+                    let wide = callee == "rt_bytes_word";
+                    writeln!(body_buf, "  %v{v} = call i64 @arvel.slice.read(i64 %v{s}, i64 %v{n}, i64 %v{idx}, i1 {wide})").unwrap();
+                }
+                CanonOp::Call { callee, args } if matches!(slice_intrinsic(callee), Some((SliceOp::Get, _))) => {
+                    let kind = slice_intrinsic(callee).unwrap().1;
+                    let (s, idx) = (args[0], args[1]);
+                    let n = slice_lengths[&s];
+                    if plan.reads.contains(&v) {
+                        writeln!(body_buf, "  ; arvel-scan {} %v{v}: unit-stride read proven in bounds", f.name).unwrap();
+                        writeln!(body_buf, "  %base{v} = inttoptr i64 %v{s} to ptr").unwrap();
+                        writeln!(body_buf, "  %at{v} = getelementptr {}, ptr %base{v}, i64 %v{idx}", kind.llvm_name()).unwrap();
+                    } else {
+                        writeln!(body_buf, "  %at{v} = call ptr @arvel.slice.at(i64 %v{s}, i64 %v{n}, i64 %v{idx}, i64 {})", kind.size_bytes()).unwrap();
+                    }
+                    if callee == "rt_bytes_get" {
+                        writeln!(body_buf, "  %byte{v} = load i8, ptr %at{v}, align 1").unwrap();
+                        writeln!(body_buf, "  %v{v} = zext i8 %byte{v} to i64").unwrap();
+                    } else if kind == CanonTy::I32 {
+                        writeln!(body_buf, "  %narrow{v} = load i32, ptr %at{v}, align 1").unwrap();
+                        writeln!(body_buf, "  %v{v} = sext i32 %narrow{v} to i64").unwrap();
+                    } else {
+                        writeln!(body_buf, "  %v{v} = load {ty}, ptr %at{v}, align 1").unwrap();
+                    }
+                }
+                CanonOp::Call { callee, args } if callee == "rt_bytes_count" => {
+                    let (s, key) = (args[0], args[1]);
+                    let n = slice_lengths[&s];
+                    // Only sink a read past literal constants. Never cross a
+                    // call, store, branch, trap, debug use or dependency.
+                    if pending_count.is_none() {
+                        let next = b.insts[pos + 1..].iter().find(|i| {
+                            !(matches!(i.op, CanonOp::ConstI64(_))
+                                || (dbg_sp_loc.is_none() && matches!(i.op, CanonOp::DbgDeclare { .. })))
+                        });
+                        let reason = match next.map(|i| &i.op) {
+                            Some(CanonOp::Call { callee, args }) if callee == "rt_bytes_count" => {
+                                if args[0] != s {
+                                    "different byte slices"
+                                } else if args[1] == v {
+                                    "second count depends on the first"
+                                } else {
+                                    pending_count = Some((v, key));
+                                    continue;
+                                }
+                            }
+                            Some(CanonOp::Call { .. } | CanonOp::Store { .. }) => "intervening call or store",
+                            Some(CanonOp::DbgDeclare { .. }) => "debug variable needs the result",
+                            _ => "no adjacent independent count",
+                        };
+                        writeln!(body_buf, "  ; arvel-scan {} %v{v}: separate scan ({reason})", f.name).unwrap();
+                    }
+                    let (first, a) = pending_count.take().unwrap_or((v, key));
+                    if first != v {
+                        writeln!(body_buf, "  ; arvel-scan {} %v{first} and %v{v}: fused two counts into one loop", f.name).unwrap();
+                    }
+                    let kernel = if wide_scan { "count32" } else { "count2" };
+                    if wide_scan {
+                        writeln!(body_buf, "  ; arvel-scan {} %v{v}: 32-byte SIMD blocks with a bounded tail", f.name).unwrap();
+                    }
+                    writeln!(body_buf, "  %scan{v} = call {{i64, i64}} @arvel.slice.{kernel}(i64 %v{s}, i64 %v{n}, i64 %v{a}, i64 %v{key})").unwrap();
+                    writeln!(body_buf, "  %v{first} = extractvalue {{i64, i64}} %scan{v}, 0").unwrap();
+                    if first != v {
+                        writeln!(body_buf, "  %v{v} = extractvalue {{i64, i64}} %scan{v}, 1").unwrap();
+                    }
+                }
+                CanonOp::Call { callee, args } if callee == "rt_asm_i64" => {
+                    let expr = bare_asm::expression(arch, f, args)?;
+                    writeln!(body_buf, "  %v{v} = call i64 {expr}").unwrap();
+                }
+                CanonOp::Call { callee, args } if callee.starts_with("arvel.packed.") => {
+                    let kind = callee.rsplit('.').next().unwrap();
+                    let bits = match kind {
+                        "i8" | "u8" => 8,
+                        "i16" | "u16" => 16,
+                        "i32" | "u32" => 32,
+                        "i64" | "u64" => 64,
+                        _ => return Err(format!("unsupported packed type {kind}")),
+                    };
+                    writeln!(body_buf, "  %field{v} = inttoptr i64 %v{} to ptr", args[0]).unwrap();
+                    if let [_, value] = args.as_slice() {
+                        if bits < 64 {
+                            writeln!(body_buf, "  %n{v} = trunc i64 %v{value} to i{bits}").unwrap();
+                            writeln!(body_buf, "  store i{bits} %n{v}, ptr %field{v}, align 1").unwrap();
+                        } else {
+                            writeln!(body_buf, "  store i64 %v{value}, ptr %field{v}, align 1").unwrap();
+                        }
+                        writeln!(body_buf, "  %v{v} = add i64 0, 0").unwrap();
+                    } else if bits < 64 {
+                        let extend = if kind.starts_with('i') { "sext" } else { "zext" };
+                        writeln!(body_buf, "  %n{v} = load i{bits}, ptr %field{v}, align 1").unwrap();
+                        writeln!(body_buf, "  %v{v} = {extend} i{bits} %n{v} to i64").unwrap();
+                    } else {
+                        writeln!(body_buf, "  %v{v} = load i64, ptr %field{v}, align 1").unwrap();
+                    }
+                }
                 CanonOp::Call { callee, args } => {
                     let astr: Vec<String> = args
                         .iter()
@@ -2975,11 +3491,59 @@ fn emit_fn(
                 CanonOp::Phi { incoming } => {
                     let inc: Vec<String> = incoming
                         .iter()
-                        .map(|(pb, vi)| format!("[ %v{vi}, %__PRED_BB{pb}__ ]"))
+                        .map(|(pb, vi)| {
+                            if let Some(Reduction::Bits(_, _, idx) | Reduction::Dot { idx, .. } | Reduction::Ordered { idx, .. } | Reduction::Mixed { idx, .. }) = plan.reduction
+                                && *pb == f.blocks[0].id {
+                                let seed = if idx == v { "start" } else { "sum" };
+                                return format!("[ %vector_{seed}, %__PRED_BB{pb}__ ]");
+                            }
+                            format!("[ %v{vi}, %__PRED_BB{pb}__ ]")
+                        })
                         .collect();
                     writeln!(body_buf, "  %v{v} = phi {ty} {}", inc.join(", ")).unwrap();
                 }
                 CanonOp::Br { target } => {
+                    if bi == 0 {
+                        match plan.reduction {
+                            Some(Reduction::Mixed { x, y, n, .. }) => {
+                                writeln!(body_buf, "  ; arvel-scan {}: vectorized mixed i32/i64 sum", f.name).unwrap();
+                                writeln!(body_buf, "  %vector_start = and i64 %v{n}, -4").unwrap();
+                                writeln!(body_buf, "  %vector_sum = call i64 @arvel.mixed.sum(i64 %v{x}, i64 %v{y}, i64 %vector_start)").unwrap();
+                            }
+                            Some(Reduction::Ordered { x, n, start, .. }) => {
+                                writeln!(body_buf, "  ; arvel-scan {}: vector loads with ordered f32 sum", f.name).unwrap();
+                                writeln!(body_buf, "  %vector_start = and i64 %v{n}, -4").unwrap();
+                                writeln!(body_buf, "  %vector_sum = call float @arvel.ordered.sum(i64 %v{x}, i64 %vector_start, float %v{start})").unwrap();
+                            }
+                            Some(Reduction::Dot { x, y, n, start, .. }) => {
+                                writeln!(body_buf, "  ; arvel-scan {}: vectorized f32 products with ordered additions", f.name).unwrap();
+                                writeln!(body_buf, "  %vector_start = and i64 %v{n}, -4").unwrap();
+                                writeln!(body_buf, "  %vector_sum = call float @arvel.ordered.dot(i64 %v{x}, i64 %v{y}, i64 %vector_start, float %v{start})").unwrap();
+                            }
+                            Some(Reduction::Bits(src, n, _)) => {
+                                writeln!(body_buf, "  ; arvel-scan {}: vectorized byte popcount reduction", f.name).unwrap();
+                                writeln!(body_buf, "  %blocks = lshr i64 %v{n}, 9").unwrap();
+                                writeln!(body_buf, "  %block_end = and i64 %v{n}, -512").unwrap();
+                                writeln!(body_buf, "  %vector_start = and i64 %v{n}, -8").unwrap();
+                                writeln!(body_buf, "  %block_sum = call i64 @simd_popcount512_blocks(i64 %v{src}, i64 %blocks)").unwrap();
+                                writeln!(body_buf, "  %vector_sum = call i64 @arvel.popcount.words(i64 %v{src}, i64 %block_end, i64 %vector_start, i64 %block_sum)").unwrap();
+                            }
+                            Some(Reduction::SignedSum(src, n)) => {
+                                writeln!(body_buf, "  ; arvel-scan {}: signed i32 wrapping reduction", f.name).unwrap();
+                                writeln!(body_buf, "  %src = inttoptr i64 %v{src} to ptr").unwrap();
+                                writeln!(body_buf, "  %total = call i64 @arvel.sum.i32(ptr %src, i64 %v{n})").unwrap();
+                                writeln!(body_buf, "  ret i64 %total").unwrap();
+                                continue;
+                            }
+                            Some(Reduction::Prefix(x, y, n)) => {
+                                writeln!(body_buf, "  ; arvel-scan {}: vectorized first mismatch", f.name).unwrap();
+                                writeln!(body_buf, "  %prefix = call i64 @arvel.prefix(i64 %v{x}, i64 %v{y}, i64 %v{n})").unwrap();
+                                writeln!(body_buf, "  ret i64 %prefix").unwrap();
+                                continue;
+                            }
+                            None => {}
+                        }
+                    }
                     writeln!(body_buf, "  br label %bb{target}").unwrap();
                 }
                 CanonOp::CondBr { cond, then_blk, else_blk } => {
@@ -3017,6 +3581,7 @@ fn emit_fn(
     }
     ir.push_str(&body_buf);
     writeln!(ir, "}}").unwrap();
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]

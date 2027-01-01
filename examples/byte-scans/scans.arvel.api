@@ -1,0 +1,8 @@
+api module examples::scans;
+
+// data must remain readable for n bytes for the duration of the call.
+pub fn count_separators(let data: i64, let n: i64) -> i64;
+// Two independent inputs, so the compiler must preserve both scans.
+pub fn count_separate(let first: i64, let second: i64, let n: i64) -> i64;
+// n counts signed 32-bit elements. The address can be unaligned.
+pub fn sum_i32(let data: i64, let n: i64) -> i64;

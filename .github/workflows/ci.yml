@@ -30,6 +30,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      - name: Validate engine regression detection with seeded slowdowns
+        run: python3 -B bench/oss-suite/engine-kernels/test_regression.py
       - name: Install LLVM 22, Clang 22, CMake, Ninja, and mold
         run: |
           sudo apt-get update
@@ -89,8 +91,24 @@ jobs:
             test "$C1" = "$C2"
           done
       - name: Run 1,030-Program Differential Fuzzer on Linux ELF
+        id: differential
+        env:
+          ARVEL_FUZZ_FAILURES: ${{ runner.temp }}/arvel-fuzz-failures
         run: |
           target/release/arvel-fuzz --count 1000 --traps 30 --seed 12163682952494120961
+      - name: Preserve generated sources on differential failure
+        if: failure() && steps.differential.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: arvel-fuzz-failures
+          path: ${{ runner.temp }}/arvel-fuzz-failures
+          if-no-files-found: warn
+      - name: Check arena growth, concurrent readers and slot reuse
+        run: |
+          for sanitizer in address,undefined thread; do
+            clang-22 -std=c11 -O2 -fsanitize="$sanitizer" -fno-sanitize-recover=all runtime/arena_ownership_test.c runtime/arvel_rt.c -pthread -lm -o "$RUNNER_TEMP/arena_test"
+            "$RUNNER_TEMP/arena_test"
+          done
       - name: V1 ThreadSanitizer (TSan) Stress Gate — BRC + task.scope + Oxide RFD 400 + DataFusion + freeze
         run: |
           clang-22 -std=c11 -O2 -fsanitize=thread -g -I runtime runtime/arvel_v1_tsan_stress.c runtime/arvel_rt.c -pthread -lm -o /tmp/arvel_v1_tsan
@@ -388,7 +406,7 @@ jobs:
           echo "V3B3_RELEASE_BUNDLE_SMOKE: OK"
 
   bootstrap-01-to-03-linux-elf:
-    name: Linux ELF 0/1 Full Bootstrap (hex0 -> arvel-asm -> arvel-min -> arvel-self Gen1==Gen2 + Wheeler DDC + 46 Tests)
+    name: Linux ELF 0/1 Full Bootstrap (hex0 -> arvel-asm -> arvel-min -> arvel-self Gen1==Gen2 + Wheeler DDC + 52 Tests)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -412,6 +430,6 @@ jobs:
           sha256sum /tmp/arvel_bootstrap_out/arvel_self_gen1 /tmp/arvel_bootstrap_out/arvel_self_gen2 /tmp/arvel_self_ddc
           cmp -s /tmp/arvel_bootstrap_out/arvel_self_gen1 /tmp/arvel_self_ddc
           echo "WHEELER_DDC_VERIFIED: sha256(arvel_self_ddc) == sha256(arvel_self_gen1) == sha256(arvel_self_gen2)"
-      - name: Run 46-Test Stage 3 Conformance, Safety Rejection & V1 Oracle Differential Suite
+      - name: Run 52-Test Stage 3 Conformance, Safety Rejection & V1 Oracle Differential Suite
         run: |
           sh bootstrap/tests/stage3_suite.sh /tmp/arvel_bootstrap_out "$PWD/target/release/arvel" /tmp/arvel_stage3_tests

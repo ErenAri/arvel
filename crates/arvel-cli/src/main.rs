@@ -1,16 +1,18 @@
 //! Unified ARVEL CLI (`parse`, `check`, `build`, `run`, `test`, `new`, `init`, `fmt`, `doc`, `daemon`).
 
 mod c_header;
+mod contracts;
 mod daemon;
 mod pipeline;
 
 use arvel_base::FileId;
 use arvel_link::LinkKind;
-use arvel_llvm_bridge::CodegenTier;
+use arvel_llvm_bridge::{CodegenTier, Pgo};
 use arvel_query::Durability;
 use arvel_sema::{SourceInput, Workspace};
 use arvel_syntax::FileKind;
 use arvel_zir::lower_files_parallel;
+use arvel_llvm_bridge::llvm_ir::BareTarget;
 use pipeline::{BuildOptions, run_build_pipeline};
 use std::env;
 use std::fs;
@@ -128,8 +130,10 @@ fn print_usage() {
     eprintln!("  arvel daemon <start|stop|status> [dir]");
     eprintln!("  arvel parse  [dir-or-file] [--timings] [--threads N]");
     eprintln!("  arvel check  [dir-or-file] [--daemon] [--locked] [--timings] [--incremental-stats] [--bench-edit] [--threads N]");
-    eprintln!("  arvel build  [dir-or-file] [--release] [--lib] [--crate-type=cdylib|staticlib] [--emit-c-header <path.h>] [--locked] [--tier1|--tier2] [-g] [--timings] [--out <exe>] [--threads N]");
+    eprintln!("  arvel build <dir> --release --freestanding=<riscv64|aarch64|thumbv7m> --out <file.o>");
+    eprintln!("  arvel build  [dir-or-file] [--release] [--lib [--no-alloc] [--no-block] [--effect-root <export>...]] [--resource-report <dir>] [--explain-scans] [--no-loop-scans] [--crate-type=cdylib|staticlib] [--emit-c-header <path.h>] [--emit-llvm-dir <dir>] [--locked] [--tier1|--tier2] [-g] [--timings] [--out <exe>] [--threads N]");
     eprintln!("  arvel run    [dir-or-file] [--release] [--locked] [--tier1|--tier2] [--timings]");
+    eprintln!("  Linux release builds: --profile-generate or --profile-use <merged.profdata>");
     eprintln!("  arvel test   [dir-or-file] [--release] [--locked]");
 }
 
@@ -248,12 +252,21 @@ fn run_cli() -> ExitCode {
     let mut target: Option<PathBuf> = None;
     let mut out_exe: Option<PathBuf> = None;
     let mut target_cpu: Option<String> = None;
+    let mut freestanding = None;
     let mut is_lib_build = false;
     let mut crate_type: Option<LinkKind> = None;
     let mut emit_c_header: Option<PathBuf> = None;
+    let mut emit_llvm_dir: Option<PathBuf> = None;
     let mut timings = false;
     let mut inc_stats = false;
     let mut bench_edit = false;
+    let mut pgo = None;
+    let mut no_alloc = false;
+    let mut no_block = false;
+    let mut effect_roots = Vec::new();
+    let mut resource_report = None;
+    let mut explain_scans = false;
+    let mut no_loop_scans = false;
     let mut release = false;
     let mut debug_info = false;
     let mut check_only = false;
@@ -270,6 +283,66 @@ fn run_cli() -> ExitCode {
             "--timings" => timings = true,
             "--incremental-stats" => inc_stats = true,
             "--bench-edit" => bench_edit = true,
+            "--freestanding=riscv64" | "--freestanding=aarch64" | "--freestanding=thumbv7m" => {
+                if freestanding.is_some() {
+                    eprintln!("choose only one freestanding target");
+                    return ExitCode::FAILURE;
+                }
+                freestanding = Some(if args[i] == "--freestanding=riscv64" {
+                    BareTarget::Riscv64
+                } else if args[i] == "--freestanding=thumbv7m" {
+                    BareTarget::Thumbv7m
+                } else {
+                    BareTarget::Aarch64
+                });
+            }
+            "--no-alloc" => no_alloc = true,
+            "--profile-generate" | "--profile-use" => {
+                if pgo.is_some() {
+                    eprintln!("choose only one of --profile-generate or --profile-use <file>");
+                    return ExitCode::FAILURE;
+                }
+                pgo = Some(if args[i] == "--profile-generate" {
+                    Pgo::Generate
+                } else {
+                    i += 1;
+                    let Some(path) = args.get(i).map(PathBuf::from).filter(|p| p.is_file()) else {
+                        eprintln!("--profile-use requires an existing merged .profdata file");
+                        return ExitCode::FAILURE;
+                    };
+                    Pgo::Use(path)
+                });
+            }
+            "--no-block" => no_block = true,
+            "--resource-report" => {
+                i += 1;
+                let Some(dir) = args.get(i).filter(|s| !s.is_empty() && !s.starts_with('-')) else {
+                    eprintln!("--resource-report needs an output directory");
+                    return ExitCode::FAILURE;
+                };
+                if resource_report.replace(PathBuf::from(dir)).is_some() {
+                    eprintln!("only one --resource-report directory is allowed");
+                    return ExitCode::FAILURE;
+                }
+            }
+            "--effect-root" => {
+                i += 1;
+                let Some(name) = args.get(i).filter(|s| !s.is_empty() && !s.starts_with('-')) else {
+                    eprintln!("--effect-root needs an exported function name");
+                    return ExitCode::FAILURE;
+                };
+                effect_roots.push(name.clone());
+            }
+            "--explain-scans" => explain_scans = true,
+            "--no-loop-scans" => no_loop_scans = true,
+            "--emit-llvm-dir" => {
+                i += 1;
+                let Some(path) = args.get(i).filter(|s| !s.is_empty() && !s.starts_with('-')) else {
+                    eprintln!("--emit-llvm-dir needs an output directory");
+                    return ExitCode::FAILURE;
+                };
+                emit_llvm_dir = Some(PathBuf::from(path));
+            }
             "--release" => release = true,
             "--check" => check_only = true,
             "--locked" => locked = true,
@@ -366,6 +439,40 @@ fn run_cli() -> ExitCode {
         i += 1;
     }
 
+    if freestanding.is_some() {
+        if cmd != "build" || !release || tier_override == Some(CodegenTier::Tier1Dev)
+            || bench_edit || debug_info || target_cpu.is_some() || pgo.is_some()
+            || resource_report.is_some() || crate_type.is_some() || out_exe.is_none()
+            || emit_c_header.is_some() || explain_scans || check_only
+        {
+            eprintln!("--freestanding requires build --release --out <file.o> without host-only options");
+            return ExitCode::FAILURE;
+        }
+        is_lib_build = true;
+    }
+    if pgo.is_some() && (!cfg!(target_os = "linux") || cmd != "build" || !release
+        || debug_info || bench_edit || tier_override == Some(CodegenTier::Tier1Dev)
+        || crate_type == Some(LinkKind::StaticLib))
+    {
+        eprintln!("PGO requires a Linux release executable or shared library build without debug or edit mode");
+        return ExitCode::FAILURE;
+    }
+    if (emit_llvm_dir.is_some() || explain_scans || no_loop_scans) && (cmd != "build" || bench_edit) {
+        eprintln!("--emit-llvm-dir, --explain-scans and --no-loop-scans require build without --bench-edit");
+        return ExitCode::FAILURE;
+    }
+    if resource_report.is_some() && (cmd != "build" || bench_edit) {
+        eprintln!("--resource-report requires build without --bench-edit");
+        return ExitCode::FAILURE;
+    }
+    if !effect_roots.is_empty() && !(no_alloc || no_block) {
+        eprintln!("--effect-root requires --no-alloc or --no-block");
+        return ExitCode::FAILURE;
+    }
+    if (no_alloc || no_block) && (cmd != "build" || !is_lib_build || bench_edit) {
+        eprintln!("--no-alloc and --no-block require build --lib without --bench-edit");
+        return ExitCode::FAILURE;
+    }
     if let Some(n) = threads {
         let _ = rayon::ThreadPoolBuilder::new().num_threads(n).build_global();
     }
@@ -704,12 +811,21 @@ fn run_cli() -> ExitCode {
                 None
             };
             let opts = BuildOptions {
+                freestanding,
+                pgo,
                 tier,
                 release,
                 debug_info,
                 timings,
                 inc_stats,
                 bench_edit,
+                no_alloc,
+                no_block,
+                effect_roots,
+                resource_report,
+                explain_scans,
+                no_loop_scans,
+                emit_llvm_dir,
                 out_exe,
                 target_cpu,
                 lib_kind,

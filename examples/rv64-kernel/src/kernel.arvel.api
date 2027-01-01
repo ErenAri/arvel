@@ -1,0 +1,4 @@
+api module bare::kernel;
+
+@no_alloc @no_block @no_hidden_copy
+pub fn kernel_main(let heap: i64, let limit: i64, let hart: i64) -> i64;

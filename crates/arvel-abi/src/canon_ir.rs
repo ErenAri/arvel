@@ -6,7 +6,7 @@
 //! `Undef` / `Poison` nodes are forbidden and rejected by `verify_canon_module`.
 
 use arvel_air::{AirBody, AirOp, air::air_flags};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum CanonTy {
@@ -125,6 +125,42 @@ pub enum CmpPred {
 }
 
 pub type ValId = u32;
+
+/// Local borrowed slices retain their element kind through SSA verification.
+/// Handles never become ordinary integers or exported ABI parameters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SliceOp {
+    Borrow,
+    Len,
+    Get,
+    Word,
+    Count,
+}
+
+pub fn slice_intrinsic(name: &str) -> Option<(SliceOp, CanonTy)> {
+    use CanonTy::{F32, F64, I32, I64, U8};
+    use SliceOp::*;
+    Some(match name {
+        "rt_borrow_bytes" => (Borrow, U8),
+        "rt_borrow_i32" => (Borrow, I32),
+        "rt_borrow_i64" => (Borrow, I64),
+        "rt_borrow_f32" => (Borrow, F32),
+        "rt_borrow_f64" => (Borrow, F64),
+        "rt_bytes_len" => (Len, U8),
+        "rt_i32_len" => (Len, I32),
+        "rt_i64_len" => (Len, I64),
+        "rt_f32_len" => (Len, F32),
+        "rt_f64_len" => (Len, F64),
+        "rt_bytes_get" => (Get, U8),
+        "rt_i32_get" => (Get, I32),
+        "rt_i64_get" => (Get, I64),
+        "rt_f32_get" => (Get, F32),
+        "rt_f64_get" => (Get, F64),
+        "rt_bytes_word" => (Word, U8),
+        "rt_bytes_count" => (Count, U8),
+        _ => return None,
+    })
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum CanonOp {
@@ -259,6 +295,7 @@ pub struct CanonModule {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CanonVerifyError {
+    InvalidByteBorrow { fn_name: String, inst: ValId, detail: &'static str },
     UndefOrPoisonForbidden { fn_name: String, inst: ValId },
     UntaggedArithmetic { fn_name: String, inst: ValId },
     FastMathForbidden { fn_name: String, inst: ValId },
@@ -270,6 +307,7 @@ pub enum CanonVerifyError {
     PhiAfterNonPhi { fn_name: String, block: u32, inst: ValId },
     PhiInvalidPredecessor { fn_name: String, block: u32, pred: u32 },
     EmptyFunction { fn_name: String },
+    InvalidBlockId { fn_name: String, block: u32 },
 }
 
 /// Strictly verify `CanonModule` invariants (`INV-10`: zero UB, zero `undef`, explicit modes, valid CFG).
@@ -283,7 +321,15 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
             continue;
         }
         let num_blocks = f.blocks.len() as u32;
+        let mut ids = FxHashSet::default();
+        if let Some(b) = f.blocks.iter().find(|b| b.id >= num_blocks || !ids.insert(b.id)) {
+            errs.push(CanonVerifyError::InvalidBlockId { fn_name: f.name.clone(), block: b.id });
+            continue;
+        }
         let mut defined: FxHashMap<ValId, CanonTy> = FxHashMap::default();
+        // A borrowed span is an opaque SSA value, never a first-class
+        // integer. Its length is kept separately during LLVM lowering.
+        let mut borrows = FxHashMap::default();
         let mut preds: Vec<Vec<u32>> = vec![Vec::new(); f.blocks.len()];
 
         // Pass 1: register all defined ValIds and CFG edges
@@ -296,6 +342,12 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
             }
             let mut seen_non_phi = false;
             for inst in &blk.insts {
+                if let CanonOp::Call { callee, args } = &inst.op
+                    && let Some((SliceOp::Borrow, kind)) = slice_intrinsic(callee)
+                    && let Some(&addr) = args.first()
+                {
+                    borrows.insert(inst.id, (kind, addr));
+                }
                 if defined.insert(inst.id, inst.ty).is_some() {
                     errs.push(CanonVerifyError::DuplicateValueId {
                         fn_name: f.name.clone(),
@@ -346,8 +398,92 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
             }
         }
 
+        // Forward may-free analysis for explicit local allocations. A new
+        // execution of an allocation in a loop starts a fresh lifetime.
+        let mut allocations = FxHashSet::default();
+        let mut offsets = FxHashMap::default();
+        let mut derived: FxHashMap<ValId, Vec<ValId>> = FxHashMap::default();
+        for inst in f.blocks.iter().flat_map(|b| &b.insts) {
+            match &inst.op {
+                CanonOp::Call { callee, .. } if callee == "pal_alloc" => {
+                    allocations.insert(inst.id);
+                }
+                CanonOp::Add { lhs, .. } | CanonOp::Sub { lhs, .. } => {
+                    offsets.insert(inst.id, *lhs);
+                    derived.entry(*lhs).or_default().push(inst.id);
+                    if let CanonOp::Add { rhs, .. } = &inst.op {
+                        derived.entry(*rhs).or_default().push(inst.id);
+                    }
+                }
+                CanonOp::Phi { incoming } => {
+                    for &(_, source) in incoming {
+                        derived.entry(source).or_default().push(inst.id);
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Propagate each local allocation through offsets and SSA joins.
+        // Each (value, allocation) pair enters the worklist at most once,
+        // including for loop-carried pointers with cyclic phi inputs.
+        let mut roots: FxHashMap<ValId, FxHashSet<ValId>> = FxHashMap::default();
+        for &root in &allocations {
+            roots.entry(root).or_default().insert(root);
+            let mut todo = vec![root];
+            while let Some(value) = todo.pop() {
+                for &child in derived.get(&value).into_iter().flatten() {
+                    if roots.entry(child).or_default().insert(root) {
+                        todo.push(child);
+                    }
+                }
+            }
+        }
+        let base = |mut addr| {
+            // A malformed cyclic SSA graph must not hang verification.
+            for _ in 0..offsets.len() {
+                let Some(&parent) = offsets.get(&addr) else { break };
+                addr = parent;
+            }
+            addr
+        };
+        let mut incoming = vec![FxHashSet::default(); f.blocks.len()];
+        if !allocations.is_empty() {
+            let mut outgoing = incoming.clone();
+            loop {
+                let mut changed = false;
+                for blk in &f.blocks {
+                    let id = blk.id as usize;
+                    for &pred in &preds[id] {
+                        incoming[id].extend(outgoing[pred as usize].iter().copied());
+                    }
+                    let mut live_frees = incoming[id].clone();
+                    for inst in &blk.insts {
+                        // The hosted runtime exits the process. Its synthetic CFG
+                        // successor cannot observe frees on this path.
+                        if matches!(&inst.op, CanonOp::Call { callee, .. } if callee == "rt_exit") {
+                            live_frees.clear();
+                            break;
+                        }
+                        live_frees.remove(&inst.id);
+                        if let CanonOp::Call { callee, args } = &inst.op
+                            && callee == "pal_free" && let Some(addr) = args.first()
+                            && let Some(owners) = roots.get(addr)
+                        {
+                            live_frees.extend(owners.iter().copied());
+                        }
+                    }
+                    if live_frees != outgoing[id] {
+                        outgoing[id] = live_frees;
+                        changed = true;
+                    }
+                }
+                if !changed { break; }
+            }
+        }
+
         // Pass 2: validate instruction semantics & uses
         for blk in &f.blocks {
+            let mut freed = std::mem::take(&mut incoming[blk.id as usize]);
             for inst in &blk.insts {
                 let mut used_vals: Vec<ValId> = Vec::new();
                 match &inst.op {
@@ -508,7 +644,66 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
                     CanonOp::Ret { val: Some(v) } => used_vals.push(*v),
                     _ => {}
                 }
-                for u in used_vals {
+                let invalid = |detail| CanonVerifyError::InvalidByteBorrow {
+                    fn_name: f.name.clone(), inst: inst.id, detail,
+                };
+                freed.remove(&inst.id);
+                let expired = |addr: &ValId, dead: &FxHashSet<ValId>| {
+                    dead.contains(addr) || dead.contains(&base(*addr))
+                        || roots.get(addr).is_some_and(|owners| !owners.is_disjoint(dead))
+                };
+                let mut accepts_borrow = false;
+                if let CanonOp::Call { callee, args } = &inst.op {
+                    let memory_args = match callee.as_str() {
+                        "pal_memcpy" | "pal_memmove" | "simd_q4_q8_dot_blocks" | "simd_q4_panel8" => 2,
+                        name if name.starts_with("pal_load_") || name.starts_with("pal_store_") => 1,
+                        _ => 0,
+                    };
+                    let stale = |addr: &ValId| expired(addr, &freed);
+                    if args.iter().take(memory_args).any(stale)
+                        || (callee == "simd_q4_panel8" && args.get(3).is_some_and(stale))
+                    {
+                        errs.push(invalid("memory access after pal_free"));
+                    }
+                    if callee == "pal_free" && let Some(&addr) = args.first()
+                    {
+                        if expired(&addr, &freed) {
+                            errs.push(invalid("possible duplicate pal_free through an alias"));
+                        }
+                        freed.insert(addr);
+                        if let Some(owners) = roots.get(&addr) {
+                            freed.extend(owners.iter().copied());
+                        }
+                    }
+                    if let Some((op, kind)) = slice_intrinsic(callee) {
+                        let n = if op == SliceOp::Len { 1 } else { 2 };
+                        let result = match (op, kind) {
+                            (SliceOp::Get, CanonTy::F32 | CanonTy::F64) => kind,
+                            _ => CanonTy::I64,
+                        };
+                        accepts_borrow = op != SliceOp::Borrow;
+                        if args.len() != n || inst.ty != result
+                            || args.iter().any(|v| defined.get(v) != Some(&CanonTy::I64))
+                        {
+                            errs.push(invalid("wrong slice arguments or result type"));
+                        } else if accepts_borrow {
+                            match borrows.get(&args[0]) {
+                                Some(&(actual, addr)) if actual == kind => {
+                                    if expired(&addr, &freed) {
+                                        errs.push(invalid("slice used after pal_free"));
+                                    }
+                                }
+                                _ => errs.push(invalid("expected a local borrow with matching element type")),
+                            }
+                        } else if expired(&args[0], &freed) {
+                            errs.push(invalid("cannot borrow storage after pal_free"));
+                        }
+                    }
+                }
+                for (index, u) in used_vals.into_iter().enumerate() {
+                    if borrows.contains_key(&u) && !(accepts_borrow && index == 0) {
+                        errs.push(invalid("borrow cannot escape or be used as an integer"));
+                    }
                     if !defined.contains_key(&u) {
                         errs.push(CanonVerifyError::UndefinedValueUse {
                             fn_name: f.name.clone(),

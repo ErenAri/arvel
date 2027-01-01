@@ -1,0 +1,378 @@
+impl module bare::system;
+
+// Every worker owns one result word. Release publishes that word to
+// the boot hart. The shared add counter also stresses simultaneous updates.
+fn worker(let shared: i64, let hart: i64) -> i64 {
+    var i: i64 = 0;
+    while i < 1024 {
+        rt_shared_add64(let shared, let 1);
+        i = i +% 1;
+    }
+    rt_volatile_write64(let shared +% 16 +% (hart << 3), let hart +% 100);
+    rt_shared_add64(let shared +% 8, let 1);
+    return 0;
+}
+
+fn check_workers(let shared: i64, let count: i64) -> i64 {
+    var spins: i64 = 0;
+    while rt_shared_read64(let shared +% 8) != count {
+        if spins == 50000000 {
+            return 0;
+        }
+        spins = spins +% 1;
+    }
+    if rt_shared_read64(let shared) != (count << 10) {
+        return 0;
+    }
+    var i: i64 = 0;
+    while i < count {
+        if rt_volatile_read64(let shared +% 16 +% (i << 3)) != i +% 100 {
+            return 0;
+        }
+        i = i +% 1;
+    }
+    return 1;
+}
+
+// Boot hart only. Metadata occupies page zero. Sixteen managed frames
+// follow it. A bit set in the first word means that frame is owned.
+priv fn take_frame(let pool: i64) -> i64 {
+    let used = rt_volatile_read64(let pool);
+    var i: i64 = 0;
+    while i < 16 {
+        let mask = 1 << i;
+        if (used & mask) == 0 {
+            rt_volatile_write64(let pool, let used | mask);
+            let frame = pool +% 4096 +% (i << 12);
+            var off: i64 = 0;
+            while off < 4096 {
+                rt_volatile_write64(let frame +% off, let 0);
+                off = off +% 8;
+            }
+            return frame;
+        }
+        i = i +% 1;
+    }
+    return 0;
+}
+
+priv fn release_frame(let pool: i64, let frame: i64) -> i64 {
+    if frame <= pool || frame > pool +% 65536 || (frame & 4095) != 0 {
+        return 0;
+    }
+    let used = rt_volatile_read64(let pool);
+    let mask = 1 << ((frame -% pool -% 4096) >> 12);
+    if (used & mask) == 0 {
+        return 0;
+    }
+    rt_volatile_write64(let pool, let used ^ mask);
+    return 1;
+}
+
+fn prepare_memory(let pool: i64, let end: i64, let paging: i64) -> i64 {
+    if (pool & 4095) != 0 || end <= pool || end -% pool < 69632 {
+        return 0;
+    }
+    rt_volatile_write64(let pool, let 0);
+    var i: i64 = 0;
+    while i < 16 {
+        let frame = take_frame(let pool);
+        if frame != pool +% 4096 +% (i << 12) {
+            return 0;
+        }
+        rt_volatile_write64(let frame +% 4088, let 99);
+        i = i +% 1;
+    }
+    if take_frame(let pool) != 0 || release_frame(let pool, let pool) != 0 || release_frame(let pool, let pool +% 4097) != 0 {
+        return 0;
+    }
+    while i > 0 {
+        if release_frame(let pool, let pool +% (i << 12)) != 1 {
+            return 0;
+        }
+        i = i -% 1;
+    }
+    if release_frame(let pool, let pool +% 4096) != 0 {
+        return 0;
+    }
+    let root = take_frame(let pool);
+    if root != pool +% 4096 || rt_volatile_read64(let root +% 4088) != 0 {
+        return 0;
+    }
+    if paging == 0 {
+        return root;
+    }
+    // Sv39. Identity-map code RX and data RW as separate 2 MiB leaves.
+    // The other subtree maps two 4 KiB aliases of one data frame.
+    let ram = take_frame(let pool);
+    let middle = take_frame(let pool);
+    let leaves = take_frame(let pool);
+    let data = take_frame(let pool);
+    if ram == 0 || middle == 0 || leaves == 0 || data == 0 {
+        return 0;
+    }
+    if paging == 2 {
+        // ARM64 EL1, 39-bit VA. MAIR slot 0 device, slot 1 normal.
+        // L1 device window, L2 identity blocks and L3 test aliases.
+        rt_volatile_write64(let root, let 1025);
+        rt_volatile_write64(let root +% 8, let ram | 3);
+        rt_volatile_write64(let ram, let 1073741824 | 1925);
+        rt_volatile_write64(let ram +% 8, let 1075838976 | 1797);
+        rt_volatile_write64(let root +% 16, let middle | 3);
+        rt_volatile_write64(let middle, let leaves | 3);
+        rt_volatile_write64(let leaves, let data | 1927);
+        rt_volatile_write64(let leaves +% 8, let data | 1799);
+        rt_volatile_write64(let pool +% 8, let data);
+        rt_volatile_write64(let data, let 42);
+        return root;
+    }
+    rt_volatile_write64(let root +% 16, let(ram >> 2) | 1);
+    rt_volatile_write64(let ram, let(2147483648 >> 2) | 75);
+    rt_volatile_write64(let ram +% 8, let(2149580800 >> 2) | 199);
+    rt_volatile_write64(let root +% 8, let(middle >> 2) | 1);
+    rt_volatile_write64(let middle, let(leaves >> 2) | 1);
+    rt_volatile_write64(let leaves, let(data >> 2) | 67);
+    rt_volatile_write64(let leaves +% 8, let(data >> 2) | 199);
+    rt_volatile_write64(let pool +% 8, let data);
+    rt_volatile_write64(let data, let 42);
+    return root;
+}
+
+fn check_alias(let physical: i64) -> i64 {
+    if rt_volatile_read64(let 1073741824) != 42 {
+        return 0;
+    }
+    rt_volatile_write64(let 1073745920, let 123);
+    if rt_volatile_read64(let physical) != 123 || rt_volatile_read64(let 1073741824) != 123 {
+        return 0;
+    }
+    return 1;
+}
+
+// Hart zero, QEMU virt CLINT mtime and mtimecmp. Ignore a stale pending
+// interrupt until the programmed deadline has actually elapsed.
+fn timer_tick(let state: i64) -> i64 {
+    let now = rt_volatile_read64(let 33603576);
+    let deadline = rt_volatile_read64(let state +% 8);
+    var ticks = rt_volatile_read64(let state);
+    if deadline != 0 && now < deadline {
+        return ticks;
+    }
+    if deadline != 0 {
+        ticks = ticks +% 1;
+        rt_volatile_write64(let state, let ticks);
+    }
+    let next = if ticks >= 3 { -1 } else { now +% 10000 };
+    rt_volatile_write64(let state +% 8, let next);
+    rt_volatile_write64(let 33570816, let next);
+    rt_io_fence();
+    return ticks;
+}
+
+priv fn put(let c: i64, let arm: i64) -> i64 {
+    var i: i64 = 0;
+    while i < 100000 {
+        if arm == 1 {
+            if (rt_mmio_read32(let 150994968) & 32) == 0 {
+                rt_mmio_write32(let 150994944, let c);
+                rt_io_fence();
+                return 1;
+            }
+        } else {
+            if (rt_mmio_read8(let 268435461) & 32) != 0 {
+                rt_mmio_write8(let 268435456, let c);
+                rt_io_fence();
+                return 1;
+            }
+        }
+        i = i +% 1;
+    }
+    return 0;
+}
+
+priv fn line(let packed: i64, let arm: i64) -> i64 {
+    var text = packed;
+    while text != 0 {
+        if put(let text & 255, let arm) == 0 {
+            return 0;
+        }
+        text = text >> 8;
+    }
+    return 1;
+}
+
+fn report(let success: i64, let arm: i64, let count: i64) -> i64 {
+    line(let 35511952888385, let arm); // 'ARVEL '
+    if arm == 1 {
+        line(let 35408621425217, let arm); // 'ARM64 '
+    } else {
+        line(let 138314929746, let arm); // 'RV64 '
+    }
+    if success == 0 {
+        line(let 44229542214, let arm); // 'FAIL\n'
+        return 0;
+    }
+    line(let 13859701712699728, let arm); // 'PAGES=1'
+    line(let 67436628090934, let arm); // '6 CPU='
+    put(let count +% 48, let arm);
+    if arm == 0 {
+        line(let 9063537705109792, let arm); // ' IRQ=3 '
+        line(let 22326821512238675, let arm); // 'SV39 RO'
+        line(let 92686824588845, let arm); // '-FAULT'
+    } else {
+        line(let 9064636981465888, let arm);
+        line(let 12753588100353357, let arm);
+        line(let 23397969496981830, let arm);
+        line(let 310367242583, let arm);
+    }
+    line(let 172707616, let arm); // ' OK\n'
+    return 1;
+}
+
+// Neither task yields. A timer interrupt must switch stacks. The saved
+// counter must agree with memory on resumption, including caller-saved regs.
+fn spin_task(let slot: i64) -> i64 {
+    var ticks: i64 = 0;
+    while rt_volatile_read64(let slot) == ticks {
+        ticks = ticks +% 1;
+        rt_volatile_write64(let slot, let ticks);
+        rt_cpu_relax();
+    }
+    return 0;
+}
+
+// State contains two progress counters, their last samples and a slice
+// number. Return task 0/1, 2 for completion or 3 for invalid progress.
+fn schedule(let state: i64) -> i64 {
+    let n = rt_volatile_read64(let state +% 32);
+    let slot = state +% ((n & 1) << 3);
+    let value = rt_volatile_read64(let slot);
+    // A descheduled emulator can deliver an IRQ immediately on eret.
+    // Retry the same frame without crediting a slice. Bound the retries.
+    let attempts = state +% 56;
+    if value <= rt_volatile_read64(let slot +% 16) {
+        let retries = rt_volatile_read64(let attempts);
+        if retries < 7 {
+            rt_volatile_write64(let attempts, let retries +% 1);
+            return n & 1;
+        }
+        return 3;
+    }
+    rt_volatile_write64(let attempts, let 0);
+    rt_volatile_write64(let slot +% 16, let value);
+    rt_volatile_write64(let state +% 32, let n +% 1);
+    if n == 3 {
+        return 2;
+    }
+    return (n +% 1) & 1;
+}
+
+// Private Sv39 root, middle table, leaves and data page per task.
+// The other task's data is supervisor-only. Code is shared user RX.
+fn rv_space(let root: i64, let code: i64, let peer: i64) -> i64 {
+    if ((root | code | peer) & 4095) != 0 {
+        return 0;
+    }
+    let mid = root +% 4096;
+    let leaves = mid +% 4096;
+    rt_volatile_write64(let root, let(mid >> 2) | 1);
+    rt_volatile_write64(let mid, let(leaves >> 2) | 1);
+    rt_volatile_write64(let leaves +% 8, let(code >> 2) | 91);
+    rt_volatile_write64(let leaves +% 16, let((leaves +% 4096) >> 2) | 215);
+    rt_volatile_write64(let leaves +% 24, let(peer >> 2) | 67);
+    return 1;
+}
+
+fn rv_dispatch(let arena: i64) -> i64 {
+    let state = arena +% 32768;
+    rt_volatile_write64(let state, let rt_volatile_read64(let arena +% 12288));
+    rt_volatile_write64(let state +% 8, let rt_volatile_read64(let arena +% 28672));
+    return schedule(let state);
+}
+
+fn rv_alarm(let cpu: i64) -> i64 {
+    let now = rt_volatile_read64(let 33603576);
+    rt_volatile_write64(let 33570816 +% (cpu << 3), let now +% 50000);
+    rt_io_fence();
+    return 0;
+}
+
+fn rv_result(let cpus: i64) -> i64 {
+    line(let 35511952888385, let 0);
+    line(let 138314929746, let 0);
+    line(let 1029001283, let 0);
+    put(let cpus +% 48, let 0);
+    line(let 353350407456, let 0);
+    line(let 172707616, let 0);
+    return 1;
+}
+
+// One child slot per arena. Only the parent can enter this gate.
+// Publish the slot after constructing both its page tables and frame.
+fn rv_syscall(let arena: i64, let code: i64, let number: i64, let handle: i64) -> i64 {
+    let state = arena +% 32768;
+    let live = state +% 48;
+    let generation = state +% 64;
+    let id = rt_volatile_read64(let generation);
+    if number == 5 {
+        if handle == id && id > 0 {
+            return rt_volatile_read64(let live);
+        }
+        return 0;
+    }
+    if number == 3 {
+        // Only a retired child with the matching generation can be reaped.
+        if rt_volatile_read64(let live) != 3 || handle != id {
+            return 0;
+        }
+        var at = arena +% 16384;
+        while at < state {
+            rt_volatile_write64(let at, let 0);
+            at = at +% 8;
+        }
+        at = arena +% 49152;
+        while at < arena +% 49408 {
+            rt_volatile_write64(let at, let 0);
+            at = at +% 8;
+        }
+        rt_volatile_write64(let live, let 0);
+        return id;
+    }
+    // Retire the slot permanently instead of wrapping a stale handle.
+    if number != 1 || id == 9223372036854775807 {
+        return 0;
+    }
+    if rt_volatile_read64(let live) != 0 {
+        return 0;
+    }
+    if rv_space(let arena +% 16384, let code, let arena +% 12288) == 0 {
+        return 0;
+    }
+    let frame = arena +% 49152;
+    rt_volatile_write64(let frame, let 4096);
+    rt_volatile_write64(let frame +% 16, let 12288);
+    rt_volatile_write64(let frame +% 88, let 1);
+    if id != 0 {
+        // Each subsequent run stays with the new owner. Preserve the fault count.
+        rt_volatile_write64(let arena +% 12288, let 0);
+        rt_volatile_write64(let state +% 16, let 0);
+        rt_volatile_write64(let state +% 24, let 0);
+        rt_volatile_write64(let state +% 32, let 0);
+    }
+    rt_volatile_write64(let generation, let id +% 1);
+    rt_volatile_write64(let live, let 1);
+    return id +% 1;
+}
+
+// Release the old pair before acquiring the next pair's saved state.
+fn rv_rotate(let barrier: i64, let cpu: i64, let count: i64) -> i64 {
+    rt_shared_add64(let barrier, let 1);
+    var spins: i64 = 0;
+    while rt_shared_read64(let barrier) != count {
+        if spins == 50000000 {
+            return count;
+        }
+        spins = spins +% 1;
+    }
+    return (cpu +% 1) & (count -% 1);
+}

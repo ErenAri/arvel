@@ -1,0 +1,201 @@
+impl module engines::kernels;
+
+fn engine_bits(let src: i64, let n: i64) -> i64 {
+    let data = rt_borrow_bytes(let src, let n);
+    var i: i64 = 0;
+    var sum: i64 = 0;
+    while i < n {
+        sum = sum +% rt_popcount64(let rt_bytes_get(let data, let i));
+        i = i +% 1;
+    }
+    return sum;
+}
+
+fn engine_bits_loop(let src: i64, let n: i64) -> i64 {
+    var i: i64 = 0;
+    var sum: i64 = 0;
+    // A single reduction lets LLVM choose its vector width and unroll factor.
+    while n -% i >= 8 {
+        sum = sum +% rt_popcount64(let rt_load_u64_le(let src +% i));
+        i = i +% 8;
+    }
+    while i < n {
+        sum = sum +% rt_popcount64(let pal_load_u8(let src +% i));
+        i = i +% 1;
+    }
+    return sum;
+}
+
+fn engine_prefix(let x: i64, let y: i64, let n: i64) -> i64 {
+    // The native caller guarantees readable storage. Only issue a full
+    // load when both spans have at least one vector left.
+    if n >= 32 {
+        let diff = simd_u8x32_match(let x, let y) ^ 4294967295;
+        if diff != 0 {
+            return rt_ctz64(let diff);
+        }
+        return 32 +% prefix_rest(let x +% 32, let y +% 32, let n -% 32);
+    }
+    return prefix_rest(let x, let y, let n);
+}
+
+priv fn prefix_rest(let x: i64, let y: i64, let n: i64) -> i64 {
+    let a = rt_borrow_bytes(let x, let n);
+    let b = rt_borrow_bytes(let y, let n);
+    var i: i64 = 0;
+    while i < n {
+        if rt_bytes_get(let a, let i) != rt_bytes_get(let b, let i) {
+            return i;
+        }
+        i = i +% 1;
+    }
+    return i;
+}
+
+// For short needles, two overlapping reads cover every byte without overread.
+priv fn equal_key(let x: i64, let key: i64, let k: i64) -> i64 {
+    if k >= 4 && k <= 8 {
+        let a = rt_load_u32(let x) ^ rt_load_u32(let key);
+        let b = rt_load_u32(let x +% k -% 4) ^ rt_load_u32(let key +% k -% 4);
+        return a | b;
+    }
+    return engine_prefix(let x, let key, let k) ^ k;
+}
+
+fn engine_find(let x: i64, let n: i64, let key: i64, let k: i64) -> i64 {
+    let text = BorrowedBytes.{ data: x, len: n };
+    let needle = BorrowedBytes.{ data: key, len: k };
+    return find_bytes(let text, let needle);
+}
+
+priv fn find_bytes(let text: BorrowedBytes, let needle: BorrowedBytes) -> i64 {
+    let x = text.data;
+    let n = text.len;
+    let key = needle.data;
+    let k = needle.len;
+    if k == 0 {
+        return 0;
+    }
+    if k > n {
+        return -1;
+    }
+    let pattern = rt_borrow_bytes(let key, let k);
+    let first = rt_bytes_get(let pattern, let 0);
+    // Prefer an interior byte over whitespace or a duplicate endpoint.
+    // This is only a filter. Verify the entire key at every candidate.
+    let end = rt_bytes_get(let pattern, let k -% 1);
+    let offset = if k > 2 && (end <= 32 || end == first) { k -% 2 } else { k -% 1 };
+    let last = rt_bytes_get(let pattern, let offset);
+    return find_prepared(let x, let n, let key, let k, let first, let offset, let last);
+}
+
+fn engine_find_batch(let rows: i64, let count: i64, let key: i64, let k: i64, let out: i64) -> i64 {
+    return scan_rows(let rows, let count, let key, let k, let out, let 1);
+}
+
+fn engine_find_rows(let rows: i64, let count: i64, let key: i64, let k: i64, let out: i64) -> i64 {
+    return scan_rows(let rows, let count, let key, let k, let out, let 0);
+}
+
+fn engine_find_duck(let rows: i64, let count: i64, let key: i64, let k: i64, let out: i64) -> i64 {
+    return scan_rows(let rows, let count, let key, let k, let out, let 2);
+}
+
+priv fn scan_rows(let rows: i64, let count: i64, let key: i64, let k: i64, let out: i64, let prepare: i64) -> i64 {
+    if count < 0 || k < 0 || count > 576460752303423487 {
+        return -1;
+    }
+    let descriptors = rt_borrow_i64(let rows, let count << 1);
+    let lengths = rt_borrow_i32(let rows, let count << 2);
+    let pattern = rt_borrow_bytes(let key, let k);
+    var first: i64 = 0;
+    var offset: i64 = 0;
+    var last: i64 = 0;
+    if k > 0 && prepare != 0 {
+        first = rt_bytes_get(let pattern, let 0);
+        let end = rt_bytes_get(let pattern, let k -% 1);
+        offset = if k > 2 && (end <= 32 || end == first) { k -% 2 } else { k -% 1 };
+        last = rt_bytes_get(let pattern, let offset);
+    }
+    var i: i64 = 0;
+    while i < count {
+        let pair = i << 1;
+        var x: i64 = 0;
+        var n: i64 = 0;
+        if prepare == 2 {
+            // The length occupies four bytes. Do not read short-string padding.
+            n = rt_i32_get(let lengths, let i << 2) & 4294967295;
+            x = if n <= 12 { rows +% (i << 4) +% 4 } else { rt_i64_get(let descriptors, let pair +% 1) };
+        } else {
+            x = rt_i64_get(let descriptors, let pair);
+            n = rt_i64_get(let descriptors, let pair +% 1);
+        }
+        let row = rt_borrow_bytes(let x, let n);
+        var pos: i64 = -1;
+        if prepare == 0 {
+            pos = engine_find(let x, let n, let key, let k);
+        } else if k == 0 {
+            pos = 0;
+        } else if k <= rt_bytes_len(let row) {
+            pos = find_prepared(let x, let n, let key, let k, let first, let offset, let last);
+        }
+        rt_store_i64(let out +% (i << 3), let pos);
+        i = i +% 1;
+    }
+    return count;
+}
+
+priv fn find_prepared(let x: i64, let n: i64, let key: i64, let k: i64, let first: i64, let offset: i64, let last: i64) -> i64 {
+    let count = n -% k +% 1;
+    var i: i64 = 0;
+    while count >= 32 {
+        let a = simd_u8x32_eq_mask(let x +% i, let first);
+        let b = simd_u8x32_eq_mask(let x +% i +% offset, let last);
+        var candidates = a & b;
+        while candidates != 0 {
+            let pos = i +% rt_ctz64(let candidates);
+            if equal_key(let x +% pos, let key, let k) == 0 {
+                return pos;
+            }
+            candidates = candidates & (candidates -% 1);
+        }
+        if count -% i == 32 {
+            return -1;
+        }
+        i = if count -% i < 64 { count -% 32 } else { i +% 32 };
+    }
+    while i < count {
+        if pal_load_u8(let x +% i) == first && equal_key(let x +% i, let key, let k) == 0 {
+            return i;
+        }
+        i = i +% 1;
+    }
+    return -1;
+}
+
+fn engine_dot(let x: i64, let y: i64, let n: i64) -> i64 {
+    // Keep four independent FMA chains and one shared horizontal reduction.
+    let total = simd_f32_dot32_blocks(let x, let y, let n >> 5);
+    if (n & 31) == 0 {
+        return total;
+    }
+    let off = (n & -32) << 2;
+    // GGML supplies complete groups of four. Expose that fact to the
+    // ordered dot pass so this path needs no scalar cleanup loop.
+    if (n & 3) == 0 {
+        return dot_tail(let x +% off, let y +% off, let n & 28, let total);
+    }
+    return dot_tail(let x +% off, let y +% off, let n & 31, let total);
+}
+
+priv fn dot_tail(let x: i64, let y: i64, let n: i64, let start: i64) -> i64 {
+    let a = rt_borrow_f32(let x, let n);
+    let b = rt_borrow_f32(let y, let n);
+    var total: f32 = rt_f32_from_bits(let start);
+    var i: i64 = 0;
+    while i < n {
+        total = total + rt_f32_get(let a, let i) * rt_f32_get(let b, let i);
+        i = i + 1;
+    }
+    return rt_f32_to_bits(let total);
+}

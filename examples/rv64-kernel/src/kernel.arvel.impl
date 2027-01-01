@@ -1,0 +1,86 @@
+impl module bare::kernel;
+
+// NS16550A on QEMU virt. Bound the poll so a broken UART cannot hang boot.
+priv fn send_byte(let byte: i64) -> i64 {
+    var polls: i64 = 0;
+    while polls < 100000 {
+        if (rt_mmio_read8(let 268435461) & 32) != 0 {
+            rt_io_fence();
+            rt_mmio_write8(let 268435456, let byte);
+            rt_io_fence();
+            return 1;
+        }
+        polls = polls +% 1;
+    }
+    return 0;
+}
+
+// The first word holds the cursor. Reserve positive, eight-byte-aligned
+// chunks without changing the cursor on failure. Single hart only.
+priv fn reserve(let heap: i64, let limit: i64, let size: i64) -> i64 {
+    let cursor = rt_volatile_read64(let heap);
+    if size <= 0 || cursor > limit || size > limit -% cursor {
+        return 0;
+    }
+    let rounded = (size +% 7) & -8;
+    if rounded > limit -% cursor {
+        return 0;
+    }
+    rt_volatile_write64(let heap, let cursor +% rounded);
+    return cursor;
+}
+
+priv fn check_memory(let heap: i64, let limit: i64, let hart: i64) -> i64 {
+    if hart != 0 || (heap & 7) != 0 || limit -% heap < 64 {
+        return 0;
+    }
+    rt_volatile_write64(let heap, let heap +% 8);
+    let a = reserve(let heap, let limit, let 9);
+    let b = reserve(let heap, let limit, let 8);
+    if a != heap +% 8 || b != a +% 16 {
+        return 0;
+    }
+    if reserve(let heap, let limit, let 9223372036854775807) != 0 {
+        return 0;
+    }
+    rt_volatile_write64(let a, let 42);
+    rt_volatile_write64(let b, let 99);
+    if rt_volatile_read64(let a) != 42 || rt_volatile_read64(let b) != 99 {
+        return 0;
+    }
+    if rt_volatile_read64(let heap) != b +% 8 {
+        return 0;
+    }
+    return 1;
+}
+
+// Send a short ASCII word, low byte first. A zero byte terminates the word.
+priv fn message(let packed: i64) -> i64 {
+    var text = packed;
+    while text != 0 {
+        if send_byte(let text & 255) == 0 {
+            return 0;
+        }
+        text = text >> 8;
+    }
+    return 1;
+}
+
+fn kernel_main(let heap: i64, let limit: i64, let hart: i64) -> i64 {
+    var ok = check_memory(let heap, let limit, let hart);
+    ok = ok & message(let 35511952888385); // ARVEL
+    ok = ok & message(let 138314929746); // RV64
+    ok = ok & message(let 138853437250); // BOOT
+    if ok == 1 {
+        ok = message(let 674639); // OK followed by newline
+    }
+    rt_io_fence();
+    if ok == 1 {
+        rt_mmio_write32(let 1048576, let 21845);
+    } else {
+        send_byte(let 70);
+        send_byte(let 10);
+        rt_mmio_write32(let 1048576, let 78643);
+    }
+    return ok;
+}

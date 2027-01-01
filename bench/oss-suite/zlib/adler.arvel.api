@@ -1,0 +1,4 @@
+api module oss::adler;
+
+// data must address len readable bytes or be zero for initialization.
+pub fn arvel_adler32(let seed: i64, let data: i64, let len: i64) -> i64;

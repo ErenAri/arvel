@@ -32,8 +32,64 @@ fn f32x8_dot(let a_ptr: i64, let b_ptr: i64, let n: i64) -> i64 {
     return simd_f32x8_dot(let a_ptr, let b_ptr, let n);
 }
 
+fn f32_argmax(let src: i64, let n: i64) -> i64 {
+    if n <= 0 {
+        return -1;
+    }
+    // Track the first winning block. The second pass then reads at most
+    // 128 scores. Strict comparisons preserve ties, including signed zero.
+    var i: i64 = 0;
+    var pos: i64 = 0;
+    var best: i64 = 4286578688; // negative infinity in binary32
+    while n -% pos >= 128 {
+        let candidate = simd_f32_max_bits(let src +% (pos << 2), let 128);
+        if rt_f32_gt(let candidate, let best) != 0 {
+            best = candidate;
+            i = pos;
+        }
+        pos = pos +% 128;
+    }
+    if pos < n {
+        let tail = simd_f32_max_bits(let src +% (pos << 2), let n -% pos);
+        if rt_f32_gt(let tail, let best) != 0 {
+            best = tail;
+            i = pos;
+        }
+    }
+    while n -% i >= 32 {
+        let hits = simd_f32x32_eq_mask(let src +% (i << 2), let best);
+        if hits != 0 {
+            return i +% rt_ctz64(let hits);
+        }
+        i = i +% 32;
+    }
+    while n -% i >= 8 {
+        let mask = simd_f32x8_eq_mask(let src +% (i << 2), let best);
+        if mask != 0 {
+            return i +% rt_ctz64(let mask);
+        }
+        i = i +% 8;
+    }
+    while i < n {
+        let x = rt_load_u32(let src +% (i << 2));
+        if x == best || ((x | best) & 2147483647) == 0 {
+            return i;
+        }
+        i = i +% 1;
+    }
+    return -1;
+}
+
 fn f32x8_sum_sq(let x_ptr: i64, let n: i64) -> i64 {
     return simd_f32x8_sum_sq(let x_ptr, let n);
+}
+
+fn u8x32_moments(let ptr: i64) -> i64 {
+    return simd_u8x32_moments(let ptr);
+}
+
+fn popcount512_blocks(let ptr: i64, let blocks: i64) -> i64 {
+    return simd_popcount512_blocks(let ptr, let blocks);
 }
 
 fn u8x16_eq_mask(let ptr: i64, let byte_val: i64) -> i64 {

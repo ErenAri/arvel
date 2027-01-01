@@ -1,0 +1,337 @@
+seed,round,needle,order,variant,elapsed_ns,calls,chunks,borrowed
+762,1,typedef,0,baseline,1260402,3,3,3
+762,1,typedef,1,optimized,1214198,3,3,3
+762,1,server.,0,baseline,1109090,3,3,3
+762,1,server.,1,optimized,1084787,3,3,3
+762,1,redis,0,optimized,1177596,3,3,3
+762,1,redis,1,baseline,1204797,3,3,3
+762,1,return ,0,baseline,1501322,3,3,3
+762,1,return ,1,optimized,1624132,3,3,3
+762,1,aaaaaaaa,0,optimized,1443716,3,3,3
+762,1,aaaaaaaa,1,baseline,1704638,3,3,3
+762,1,no_such_identifier_7841,0,baseline,1665635,3,3,3
+762,1,no_such_identifier_7841,1,optimized,2490002,3,3,3
+762,1,unsigned long,0,baseline,1982460,3,3,3
+762,1,unsigned long,1,optimized,1388412,3,3,3
+762,1,if,0,optimized,1087088,3,3,3
+762,1,if,1,baseline,1649433,3,3,3
+762,2,redis,0,optimized,1612231,3,3,3
+762,2,redis,1,baseline,1421815,3,3,3
+762,2,typedef,0,optimized,1750742,3,3,3
+762,2,typedef,1,baseline,1618331,3,3,3
+762,2,if,0,baseline,1182296,3,3,3
+762,2,if,1,optimized,1499422,3,3,3
+762,2,unsigned long,0,baseline,1516223,3,3,3
+762,2,unsigned long,1,optimized,1342208,3,3,3
+762,2,return ,0,optimized,1778343,3,3,3
+762,2,return ,1,baseline,1522724,3,3,3
+762,2,aaaaaaaa,0,optimized,1358510,3,3,3
+762,2,aaaaaaaa,1,baseline,1691237,3,3,3
+762,2,no_such_identifier_7841,0,baseline,1576727,3,3,3
+762,2,no_such_identifier_7841,1,optimized,1308406,3,3,3
+762,2,server.,0,baseline,1602630,3,3,3
+762,2,server.,1,optimized,1567027,3,3,3
+762,3,redis,0,optimized,1498821,3,3,3
+762,3,redis,1,baseline,1684236,3,3,3
+762,3,server.,0,baseline,1548226,3,3,3
+762,3,server.,1,optimized,1364211,3,3,3
+762,3,if,0,optimized,1252401,3,3,3
+762,3,if,1,baseline,1526024,3,3,3
+762,3,typedef,0,optimized,1500021,3,3,3
+762,3,typedef,1,baseline,1475519,3,3,3
+762,3,aaaaaaaa,0,optimized,1688037,3,3,3
+762,3,aaaaaaaa,1,baseline,1445917,3,3,3
+762,3,unsigned long,0,optimized,1397113,3,3,3
+762,3,unsigned long,1,baseline,1630632,3,3,3
+762,3,no_such_identifier_7841,0,baseline,1417115,3,3,3
+762,3,no_such_identifier_7841,1,optimized,1223199,3,3,3
+762,3,return ,0,baseline,1753541,3,3,3
+762,3,return ,1,optimized,1540924,3,3,3
+762,4,server.,0,optimized,1269502,3,3,3
+762,4,server.,1,baseline,1712939,3,3,3
+762,4,unsigned long,0,baseline,1533324,3,3,3
+762,4,unsigned long,1,optimized,1265303,3,3,3
+762,4,if,0,baseline,1401714,3,3,3
+762,4,if,1,optimized,1309906,3,3,3
+762,4,no_such_identifier_7841,0,optimized,1240601,3,3,3
+762,4,no_such_identifier_7841,1,baseline,1517422,3,3,3
+762,4,typedef,0,baseline,1627131,3,3,3
+762,4,typedef,1,optimized,1349909,3,3,3
+762,4,redis,0,baseline,1583528,3,3,3
+762,4,redis,1,optimized,1670635,3,3,3
+762,4,aaaaaaaa,0,optimized,1545925,3,3,3
+762,4,aaaaaaaa,1,baseline,2092569,3,3,3
+762,4,return ,0,optimized,1501521,3,3,3
+762,4,return ,1,baseline,1405013,3,3,3
+762,5,aaaaaaaa,0,optimized,1712238,3,3,3
+762,5,aaaaaaaa,1,baseline,1611130,3,3,3
+762,5,return ,0,baseline,1428116,3,3,3
+762,5,return ,1,optimized,1734040,3,3,3
+762,5,typedef,0,baseline,1550225,3,3,3
+762,5,typedef,1,optimized,1288504,3,3,3
+762,5,redis,0,baseline,2023164,3,3,3
+762,5,redis,1,optimized,1525023,3,3,3
+762,5,unsigned long,0,baseline,1339209,3,3,3
+762,5,unsigned long,1,optimized,1635033,3,3,3
+762,5,server.,0,baseline,1519123,3,3,3
+762,5,server.,1,optimized,1306905,3,3,3
+762,5,no_such_identifier_7841,0,optimized,1869551,3,3,3
+762,5,no_such_identifier_7841,1,baseline,1576827,3,3,3
+762,5,if,0,optimized,1107790,3,3,3
+762,5,if,1,baseline,1692237,3,3,3
+762,6,unsigned long,0,baseline,1736040,3,3,3
+762,6,unsigned long,1,optimized,1415015,3,3,3
+762,6,if,0,optimized,1394813,3,3,3
+762,6,if,1,baseline,1394312,3,3,3
+762,6,redis,0,baseline,1464518,3,3,3
+762,6,redis,1,optimized,1588629,3,3,3
+762,6,no_such_identifier_7841,0,baseline,1628132,3,3,3
+762,6,no_such_identifier_7841,1,optimized,1300606,3,3,3
+762,6,aaaaaaaa,0,optimized,1505021,3,3,3
+762,6,aaaaaaaa,1,baseline,1744341,3,3,3
+762,6,server.,0,optimized,1342808,3,3,3
+762,6,server.,1,baseline,1299705,3,3,3
+762,6,typedef,0,baseline,1825748,3,3,3
+762,6,typedef,1,optimized,1503621,3,3,3
+762,6,return ,0,optimized,1324508,3,3,3
+762,6,return ,1,baseline,1870151,3,3,3
+762,7,server.,0,baseline,1437116,3,3,3
+762,7,server.,1,optimized,1409714,3,3,3
+762,7,aaaaaaaa,0,optimized,1947057,3,3,3
+762,7,aaaaaaaa,1,baseline,1642333,3,3,3
+762,7,return ,0,optimized,1626231,3,3,3
+762,7,return ,1,baseline,1725040,3,3,3
+762,7,redis,0,baseline,2139673,3,3,3
+762,7,redis,1,optimized,1733441,3,3,3
+762,7,typedef,0,baseline,1611330,3,3,3
+762,7,typedef,1,optimized,1357410,3,3,3
+762,7,no_such_identifier_7841,0,optimized,1379412,3,3,3
+762,7,no_such_identifier_7841,1,baseline,1309106,3,3,3
+762,7,unsigned long,0,baseline,1265902,3,3,3
+762,7,unsigned long,1,optimized,1292805,3,3,3
+762,7,if,0,baseline,1435316,3,3,3
+762,7,if,1,optimized,1299705,3,3,3
+762,8,aaaaaaaa,0,optimized,1386212,3,3,3
+762,8,aaaaaaaa,1,baseline,1505022,3,3,3
+762,8,return ,0,optimized,1331307,3,3,3
+762,8,return ,1,baseline,1300905,3,3,3
+762,8,server.,0,baseline,1436917,3,3,3
+762,8,server.,1,optimized,1257602,3,3,3
+762,8,typedef,0,baseline,1306606,3,3,3
+762,8,typedef,1,optimized,1295605,3,3,3
+762,8,redis,0,optimized,1610630,3,3,3
+762,8,redis,1,baseline,1558526,3,3,3
+762,8,unsigned long,0,optimized,1382012,3,3,3
+762,8,unsigned long,1,baseline,1368911,3,3,3
+762,8,no_such_identifier_7841,0,baseline,1276003,3,3,3
+762,8,no_such_identifier_7841,1,optimized,1175095,3,3,3
+762,8,if,0,baseline,1194496,3,3,3
+762,8,if,1,optimized,1149593,3,3,3
+762,9,if,0,optimized,1018582,3,3,3
+762,9,if,1,baseline,1034984,3,3,3
+762,9,aaaaaaaa,0,optimized,1367611,3,3,3
+762,9,aaaaaaaa,1,baseline,1337909,3,3,3
+762,9,no_such_identifier_7841,0,baseline,1313807,3,3,3
+762,9,no_such_identifier_7841,1,optimized,1312306,3,3,3
+762,9,typedef,0,optimized,1580928,3,3,3
+762,9,typedef,1,baseline,1529924,3,3,3
+762,9,return ,0,optimized,1404013,3,3,3
+762,9,return ,1,baseline,1569927,3,3,3
+762,9,unsigned long,0,optimized,1328808,3,3,3
+762,9,unsigned long,1,baseline,1946658,3,3,3
+762,9,server.,0,optimized,1508722,3,3,3
+762,9,server.,1,baseline,1543725,3,3,3
+762,9,redis,0,baseline,1761042,3,3,3
+762,9,redis,1,optimized,1846650,3,3,3
+762,10,server.,0,optimized,1825047,3,3,3
+762,10,server.,1,baseline,1502121,3,3,3
+762,10,redis,0,optimized,1329107,3,3,3
+762,10,redis,1,baseline,1342709,3,3,3
+762,10,unsigned long,0,baseline,1565926,3,3,3
+762,10,unsigned long,1,optimized,1326107,3,3,3
+762,10,no_such_identifier_7841,0,baseline,1274503,3,3,3
+762,10,no_such_identifier_7841,1,optimized,1255702,3,3,3
+762,10,return ,0,baseline,1635433,3,3,3
+762,10,return ,1,optimized,1584829,3,3,3
+762,10,aaaaaaaa,0,optimized,1392913,3,3,3
+762,10,aaaaaaaa,1,baseline,1429716,3,3,3
+762,10,typedef,0,baseline,1261502,3,3,3
+762,10,typedef,1,optimized,1274403,3,3,3
+762,10,if,0,baseline,1232500,3,3,3
+762,10,if,1,optimized,1309606,3,3,3
+762,11,server.,0,optimized,1384412,3,3,3
+762,11,server.,1,baseline,1320707,3,3,3
+762,11,aaaaaaaa,0,baseline,1393113,3,3,3
+762,11,aaaaaaaa,1,optimized,1279604,3,3,3
+762,11,return ,0,baseline,1236200,3,3,3
+762,11,return ,1,optimized,1440916,3,3,3
+762,11,redis,0,optimized,1346909,3,3,3
+762,11,redis,1,baseline,1354009,3,3,3
+762,11,typedef,0,baseline,1467818,3,3,3
+762,11,typedef,1,optimized,2131673,3,3,3
+762,11,if,0,optimized,1682336,3,3,3
+762,11,if,1,baseline,1227900,3,3,3
+762,11,no_such_identifier_7841,0,baseline,1266503,3,3,3
+762,11,no_such_identifier_7841,1,optimized,1160793,3,3,3
+762,11,unsigned long,0,optimized,1469819,3,3,3
+762,11,unsigned long,1,baseline,1905854,3,3,3
+762,12,no_such_identifier_7841,0,baseline,5264725,3,3,3
+762,12,no_such_identifier_7841,1,optimized,2571208,3,3,3
+762,12,return ,0,optimized,1816847,3,3,3
+762,12,return ,1,baseline,1513722,3,3,3
+762,12,aaaaaaaa,0,optimized,1471419,3,3,3
+762,12,aaaaaaaa,1,baseline,1473019,3,3,3
+762,12,unsigned long,0,optimized,1218099,3,3,3
+762,12,unsigned long,1,baseline,1236200,3,3,3
+762,12,server.,0,baseline,1503122,3,3,3
+762,12,server.,1,optimized,1518623,3,3,3
+762,12,typedef,0,baseline,2100070,3,3,3
+762,12,typedef,1,optimized,1338508,3,3,3
+762,12,if,0,baseline,1044184,3,3,3
+762,12,if,1,optimized,980380,3,3,3
+762,12,redis,0,baseline,1303506,3,3,3
+762,12,redis,1,optimized,1673335,3,3,3
+762,13,redis,0,optimized,1486720,3,3,3
+762,13,redis,1,baseline,1590128,3,3,3
+762,13,server.,0,baseline,1526523,3,3,3
+762,13,server.,1,optimized,1377911,3,3,3
+762,13,unsigned long,0,baseline,1338108,3,3,3
+762,13,unsigned long,1,optimized,1213199,3,3,3
+762,13,return ,0,optimized,1229500,3,3,3
+762,13,return ,1,baseline,1327007,3,3,3
+762,13,typedef,0,baseline,1369211,3,3,3
+762,13,typedef,1,optimized,1235800,3,3,3
+762,13,no_such_identifier_7841,0,optimized,1156594,3,3,3
+762,13,no_such_identifier_7841,1,baseline,1681736,3,3,3
+762,13,if,0,optimized,1588028,3,3,3
+762,13,if,1,baseline,1575927,3,3,3
+762,13,aaaaaaaa,0,optimized,1703837,3,3,3
+762,13,aaaaaaaa,1,baseline,1821847,3,3,3
+762,14,server.,0,baseline,1910455,3,3,3
+762,14,server.,1,optimized,1719439,3,3,3
+762,14,return ,0,optimized,1674935,3,3,3
+762,14,return ,1,baseline,2232581,3,3,3
+762,14,aaaaaaaa,0,optimized,1806146,3,3,3
+762,14,aaaaaaaa,1,baseline,1614431,3,3,3
+762,14,if,0,baseline,1452018,3,3,3
+762,14,if,1,optimized,1450617,3,3,3
+762,14,no_such_identifier_7841,0,optimized,1596930,3,3,3
+762,14,no_such_identifier_7841,1,baseline,1694938,3,3,3
+762,14,typedef,0,baseline,1589128,3,3,3
+762,14,typedef,1,optimized,1449617,3,3,3
+762,14,redis,0,baseline,1705237,3,3,3
+762,14,redis,1,optimized,1799946,3,3,3
+762,14,unsigned long,0,baseline,1733440,3,3,3
+762,14,unsigned long,1,optimized,1931357,3,3,3
+762,15,redis,0,baseline,1842549,3,3,3
+762,15,redis,1,optimized,1674436,3,3,3
+762,15,typedef,0,baseline,1640833,3,3,3
+762,15,typedef,1,optimized,1496821,3,3,3
+762,15,no_such_identifier_7841,0,baseline,1533524,3,3,3
+762,15,no_such_identifier_7841,1,optimized,1783644,3,3,3
+762,15,if,0,optimized,2126372,3,3,3
+762,15,if,1,baseline,1873751,3,3,3
+762,15,aaaaaaaa,0,optimized,1858250,3,3,3
+762,15,aaaaaaaa,1,baseline,2337389,3,3,3
+762,15,return ,0,optimized,1705138,3,3,3
+762,15,return ,1,baseline,1671835,3,3,3
+762,15,unsigned long,0,optimized,1788444,3,3,3
+762,15,unsigned long,1,baseline,1796145,3,3,3
+762,15,server.,0,optimized,1682736,3,3,3
+762,15,server.,1,baseline,1598229,3,3,3
+762,16,return ,0,baseline,1697737,3,3,3
+762,16,return ,1,optimized,2076168,3,3,3
+762,16,no_such_identifier_7841,0,optimized,1553326,3,3,3
+762,16,no_such_identifier_7841,1,baseline,1565927,3,3,3
+762,16,typedef,0,optimized,1796145,3,3,3
+762,16,typedef,1,baseline,1910654,3,3,3
+762,16,redis,0,baseline,1812146,3,3,3
+762,16,redis,1,optimized,2012263,3,3,3
+762,16,if,0,optimized,1409014,3,3,3
+762,16,if,1,baseline,1455818,3,3,3
+762,16,aaaaaaaa,0,baseline,1836349,3,3,3
+762,16,aaaaaaaa,1,optimized,1995762,3,3,3
+762,16,server.,0,optimized,1902054,3,3,3
+762,16,server.,1,baseline,1850049,3,3,3
+762,16,unsigned long,0,baseline,1921656,3,3,3
+762,16,unsigned long,1,optimized,1673836,3,3,3
+762,17,no_such_identifier_7841,0,optimized,1563327,3,3,3
+762,17,no_such_identifier_7841,1,baseline,1572127,3,3,3
+762,17,return ,0,optimized,1788345,3,3,3
+762,17,return ,1,baseline,1675135,3,3,3
+762,17,redis,0,optimized,1829648,3,3,3
+762,17,redis,1,baseline,1736641,3,3,3
+762,17,if,0,optimized,1405614,3,3,3
+762,17,if,1,baseline,1505722,3,3,3
+762,17,unsigned long,0,baseline,1910654,3,3,3
+762,17,unsigned long,1,optimized,1724839,3,3,3
+762,17,server.,0,optimized,1806046,3,3,3
+762,17,server.,1,baseline,1531824,3,3,3
+762,17,aaaaaaaa,0,baseline,1702738,3,3,3
+762,17,aaaaaaaa,1,optimized,2028764,3,3,3
+762,17,typedef,0,baseline,1721039,3,3,3
+762,17,typedef,1,optimized,1642133,3,3,3
+762,18,aaaaaaaa,0,baseline,1854150,3,3,3
+762,18,aaaaaaaa,1,optimized,1707238,3,3,3
+762,18,redis,0,optimized,2539906,3,3,3
+762,18,redis,1,baseline,2879233,3,3,3
+762,18,typedef,0,baseline,1751841,3,3,3
+762,18,typedef,1,optimized,1629131,3,3,3
+762,18,server.,0,optimized,2680816,3,3,3
+762,18,server.,1,baseline,1717639,3,3,3
+762,18,if,0,baseline,1232099,3,3,3
+762,18,if,1,optimized,1490621,3,3,3
+762,18,return ,0,optimized,1671835,3,3,3
+762,18,return ,1,baseline,1779343,3,3,3
+762,18,no_such_identifier_7841,0,baseline,1622331,3,3,3
+762,18,no_such_identifier_7841,1,optimized,1600730,3,3,3
+762,18,unsigned long,0,baseline,2370092,3,3,3
+762,18,unsigned long,1,optimized,1813946,3,3,3
+762,19,typedef,0,optimized,2117871,3,3,3
+762,19,typedef,1,baseline,1934056,3,3,3
+762,19,no_such_identifier_7841,0,optimized,2070567,3,3,3
+762,19,no_such_identifier_7841,1,baseline,5433439,3,3,3
+762,19,unsigned long,0,baseline,1843849,3,3,3
+762,19,unsigned long,1,optimized,1370111,3,3,3
+762,19,server.,0,optimized,1201597,3,3,3
+762,19,server.,1,baseline,1263502,3,3,3
+762,19,return ,0,baseline,1427415,3,3,3
+762,19,return ,1,optimized,1365511,3,3,3
+762,19,redis,0,optimized,1277804,3,3,3
+762,19,redis,1,baseline,1687437,3,3,3
+762,19,aaaaaaaa,0,baseline,1716639,3,3,3
+762,19,aaaaaaaa,1,optimized,1529723,3,3,3
+762,19,if,0,baseline,1396513,3,3,3
+762,19,if,1,optimized,1118890,3,3,3
+762,20,typedef,0,optimized,1278303,3,3,3
+762,20,typedef,1,baseline,1488420,3,3,3
+762,20,server.,0,optimized,1513423,3,3,3
+762,20,server.,1,baseline,1294604,3,3,3
+762,20,no_such_identifier_7841,0,optimized,1261002,3,3,3
+762,20,no_such_identifier_7841,1,baseline,1505222,3,3,3
+762,20,return ,0,baseline,1560927,3,3,3
+762,20,return ,1,optimized,1488921,3,3,3
+762,20,unsigned long,0,optimized,1345208,3,3,3
+762,20,unsigned long,1,baseline,1260702,3,3,3
+762,20,if,0,baseline,1052385,3,3,3
+762,20,if,1,optimized,1222398,3,3,3
+762,20,aaaaaaaa,0,baseline,1987461,3,3,3
+762,20,aaaaaaaa,1,optimized,1472719,3,3,3
+762,20,redis,0,baseline,1597129,3,3,3
+762,20,redis,1,optimized,1783045,3,3,3
+762,21,return ,0,baseline,1715639,3,3,3
+762,21,return ,1,optimized,1535125,3,3,3
+762,21,unsigned long,0,optimized,1321406,3,3,3
+762,21,unsigned long,1,baseline,1283704,3,3,3
+762,21,no_such_identifier_7841,0,optimized,1379512,3,3,3
+762,21,no_such_identifier_7841,1,baseline,1423915,3,3,3
+762,21,redis,0,optimized,1404914,3,3,3
+762,21,redis,1,baseline,1286004,3,3,3
+762,21,aaaaaaaa,0,baseline,1782544,3,3,3
+762,21,aaaaaaaa,1,optimized,1628132,3,3,3
+762,21,server.,0,optimized,1391213,3,3,3
+762,21,server.,1,baseline,1383212,3,3,3
+762,21,if,0,baseline,1112890,3,3,3
+762,21,if,1,optimized,999081,3,3,3
+762,21,typedef,0,optimized,1370010,3,3,3
+762,21,typedef,1,baseline,1450417,3,3,3

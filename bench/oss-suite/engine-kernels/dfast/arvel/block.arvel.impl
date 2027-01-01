@@ -1,0 +1,172 @@
+impl module engines::dfast;
+
+// Adapted from Zstandard 1.5.7 zstd_double_fast.c (see ../LICENSE.zstd).
+// All table entries are 32-bit offsets into the current prefix.
+priv fn slot(let table: i64, let word: i64, let prime: i64, let shift: i64) -> i64 {
+    return table +% (rt_lshr64(let word *% prime, let shift) << 2);
+}
+
+// Return the additional equal bytes after an already verified match.
+priv fn extend(let x: i64, let y: i64, let n: i64) -> i64 {
+    var i: i64 = 0;
+    while n -% i >= 8 {
+        let diff = rt_load_u64_le(let x +% i) ^ rt_load_u64_le(let y +% i);
+        if diff != 0 {
+            return i +% (rt_ctz64(let diff) >> 3);
+        }
+        i = i +% 8;
+    }
+    while i < n && pal_load_u8(let x +% i) == pal_load_u8(let y +% i) {
+        i = i +% 1;
+    }
+    return i;
+}
+
+priv fn emit_seq(let ctx: i64, let seq: i64, let dst: i64, let src: i64, let end: i64, let literals: i64, let code: i64, let length: i64) -> i64 {
+    // The literal buffer has Zstandard's wildcopy slack. Do not read past the source.
+    if literals != 0 {
+        if literals <= 16 && end -% src >= 16 {
+            pal_memcpy(let dst, let src, let 16);
+        } else {
+            pal_memcpy(let dst, let src, let literals);
+        }
+    }
+    let ml = length -% 3;
+    if (literals | ml) > 65535 {
+        let kind = if literals > 65535 { 1 } else { 2 };
+        let pos = (seq -% rt_load_u64_le(let ctx +% 104)) >> 3;
+        rt_store_i64(let ctx +% 112, let(pos << 32) | kind);
+    }
+    rt_store_u64_le(let seq, let code | ((literals & 65535) << 32) | (ml << 48));
+    return 0;
+}
+
+fn arvel_double_fast(let ctx: i64) -> i64 {
+    let base = rt_load_u64_le(let ctx);
+    let start = rt_load_u64_le(let ctx +% 8);
+    let end = rt_load_u64_le(let ctx +% 16);
+    let low = rt_load_u64_le(let ctx +% 24);
+    let max_rep = rt_load_u64_le(let ctx +% 32);
+    let large = rt_load_u64_le(let ctx +% 40);
+    let small = rt_load_u64_le(let ctx +% 48);
+    let lb = rt_load_u64_le(let ctx +% 56);
+    let sb = rt_load_u64_le(let ctx +% 64);
+    let prime = rt_load_u64_le(let ctx +% 72);
+    let r1 = rt_load_u64_le(let ctx +% 80);
+    let r2 = rt_load_u64_le(let ctx +% 88);
+    var lit = rt_load_u64_le(let ctx +% 96);
+    var seq = rt_load_u64_le(let ctx +% 104);
+    let ls = 64 -% lb;
+    let ss = 64 -% sb;
+    let multi = -3523014627327384477;
+    var rep1 = if r1 <= max_rep { r1 } else { 0 };
+    var rep2 = if r2 <= max_rep { r2 } else { 0 };
+    let limit = end -% 8;
+    var anchor = start;
+    var ip = if start == low { start +% 1 } else { start };
+    while ip < limit {
+        var step: i64 = 1;
+        var threshold = ip +% 256;
+        var next = ip +% 1;
+        var curr = ip;
+        var length: i64 = 0;
+        var code: i64 = 0;
+        while next <= limit {
+            curr = ip;
+            let ptr = base +% ip;
+            // Hash only the current word on a miss. Look ahead on the match paths.
+            let word = rt_load_u64_le(let ptr);
+            let long_slot = slot(let large, let word, let multi, let ls);
+            let short_slot = slot(let small, let word, let prime, let ss);
+            let long_idx = rt_load_u32(let long_slot);
+            let short_idx = rt_load_u32(let short_slot);
+            rt_store_u32(let short_slot, let ip);
+            rt_store_u32(let long_slot, let ip);
+            if rep1 > 0 && rt_load_u32(let ptr +% 1 -% rep1) == rt_load_u32(let ptr +% 1) {
+                ip = ip +% 1;
+                length = 4 +% extend(let ptr +% 5, let ptr +% 5 -% rep1, let end -% ip -% 4);
+                code = 1;
+                break;
+            }
+            var candidate = long_idx;
+            if long_idx >= low && rt_load_u64_le(let base +% long_idx) == word {
+                length = 8 +% extend(let ptr +% 8, let base +% long_idx +% 8, let end -% ip -% 8);
+            } else {
+                if short_idx >= low && rt_load_u32(let base +% short_idx) == (word & 4294967295) {
+                    let ahead = rt_load_u64_le(let base +% next);
+                    let next_slot = slot(let large, let ahead, let multi, let ls);
+                    let future = rt_load_u32(let next_slot);
+                    candidate = short_idx;
+                    length = 4 +% extend(let ptr +% 4, let base +% short_idx +% 4, let end -% ip -% 4);
+                    if future > low && rt_load_u64_le(let base +% future) == ahead {
+                        let longer = 8 +% extend(let base +% next +% 8, let base +% future +% 8, let end -% next -% 8);
+                        if longer > length {
+                            length = longer;
+                            ip = next;
+                            candidate = future;
+                        }
+                    }
+                }
+            }
+            if length != 0 {
+                rep2 = rep1;
+                rep1 = ip -% candidate;
+                code = rep1 +% 3;
+                while ip > anchor && candidate > low && pal_load_u8(let base +% ip -% 1) == pal_load_u8(let base +% candidate -% 1) {
+                    ip = ip -% 1;
+                    candidate = candidate -% 1;
+                    length = length +% 1;
+                }
+                if step < 4 {
+                    let next_slot = slot(let large, let rt_load_u64_le(let base +% next), let multi, let ls);
+                    rt_store_u32(let next_slot, let next);
+                }
+                break;
+            }
+            if next >= threshold {
+                step = step +% 1;
+                threshold = threshold +% 256;
+            }
+            ip = next;
+            next = next +% step;
+        }
+        if length == 0 {
+            break;
+        }
+        let literals = ip -% anchor;
+        emit_seq(let ctx, let seq, let lit, let base +% anchor, let base +% end, let literals, let code, let length);
+        seq = seq +% 8;
+        lit = lit +% literals;
+        ip = ip +% length;
+        anchor = ip;
+        if ip <= limit {
+            let insert = curr +% 2;
+            let first = rt_load_u64_le(let base +% insert);
+            let last = rt_load_u64_le(let base +% ip -% 2);
+            let prev = rt_load_u64_le(let base +% ip -% 1);
+            rt_store_u32(let slot(let large, let first, let multi, let ls), let insert);
+            rt_store_u32(let slot(let large, let last, let multi, let ls), let ip -% 2);
+            rt_store_u32(let slot(let small, let first, let prime, let ss), let insert);
+            rt_store_u32(let slot(let small, let prev, let prime, let ss), let ip -% 1);
+            while ip <= limit && rep2 > 0 && rt_load_u32(let base +% ip) == rt_load_u32(let base +% ip -% rep2) {
+                let size = 4 +% extend(let base +% ip +% 4, let base +% ip +% 4 -% rep2, let end -% ip -% 4);
+                let old = rep1;
+                rep1 = rep2;
+                rep2 = old;
+                let bytes = rt_load_u64_le(let base +% ip);
+                rt_store_u32(let slot(let small, let bytes, let prime, let ss), let ip);
+                rt_store_u32(let slot(let large, let bytes, let multi, let ls), let ip);
+                emit_seq(let ctx, let seq, let lit, let base +% ip, let base +% end, let 0, let 1, let size);
+                seq = seq +% 8;
+                ip = ip +% size;
+                anchor = ip;
+            }
+        }
+    }
+    let saved = if r1 > max_rep && rep1 != 0 { r1 } else { r2 };
+    rt_store_i64(let ctx +% 80, let if rep1 != 0 { rep1 } else { r1 });
+    rt_store_i64(let ctx +% 88, let if rep2 != 0 { rep2 } else { saved });
+    rt_store_i64(let ctx +% 96, let lit);
+    rt_store_i64(let ctx +% 104, let seq);
+    return end -% anchor;
+}

@@ -1,6 +1,6 @@
 //! Dual-Tier Native Object Codegen Driver consuming ONE Single Legalized LLVM IR (`INV-11`).
 
-use crate::llvm_ir::emit_llvm_ir_with_options;
+use crate::llvm_ir::emit_with_loop_scans;
 use arvel_abi::CanonModule;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,7 +26,17 @@ pub enum BackendDriverKind {
 }
 
 #[derive(Clone, Debug)]
+pub enum Pgo {
+    Generate,
+    Use(PathBuf),
+}
+
+#[derive(Clone, Debug)]
 pub struct CodegenConfig {
+    /// Request Clang's target-specific frame measurements for this object.
+    pub stack_usage: bool,
+    pub pgo: Option<Pgo>,
+    pub no_loop_scans: bool,
     pub tier: CodegenTier,
     pub opt_level: u8, // 0 for Tier1Dev, 2 or 3 for Tier2Release
     pub split_dwarf: bool,
@@ -41,6 +51,9 @@ pub struct CodegenConfig {
 impl CodegenConfig {
     pub fn dev() -> Self {
         Self {
+            stack_usage: false,
+            pgo: None,
+            no_loop_scans: false,
             tier: CodegenTier::Tier1Dev,
             opt_level: 0,
             split_dwarf: cfg!(target_os = "linux"),
@@ -53,6 +66,9 @@ impl CodegenConfig {
 
     pub fn dev_debug(source_file: impl Into<String>) -> Self {
         Self {
+            stack_usage: false,
+            pgo: None,
+            no_loop_scans: false,
             tier: CodegenTier::Tier1Dev,
             opt_level: 0,
             split_dwarf: cfg!(target_os = "linux"),
@@ -65,6 +81,9 @@ impl CodegenConfig {
 
     pub fn release() -> Self {
         Self {
+            stack_usage: false,
+            pgo: None,
+            no_loop_scans: false,
             tier: CodegenTier::Tier2Release,
             opt_level: 3,
             split_dwarf: false,
@@ -289,10 +308,11 @@ pub fn compile_canon_module_to_obj(
     cfg: &CodegenConfig,
 ) -> Result<CodegenResult, String> {
     fs::create_dir_all(out_dir).map_err(|e| format!("create_dir_all failed: {e}"))?;
-    let ir_text = emit_llvm_ir_with_options(
+    let ir_text = emit_with_loop_scans(
         module,
         cfg.debug_source_file.as_deref(),
         cfg.target_cpu.as_deref().unwrap_or("baseline"),
+        !cfg.no_loop_scans,
     )?;
     let ll_path = out_dir.join(format!("{}.ll", module.name));
     let ext = if cfg!(target_os = "windows") { "obj" } else { "o" };
@@ -303,6 +323,38 @@ pub fn compile_canon_module_to_obj(
     let t0 = Instant::now();
     let mut cmd = Command::new(&clang);
     cmd.args(["-x", "ir", "-c"]);
+    if cfg.stack_usage {
+        let records = obj_path.with_extension("opt.yaml");
+        for file in [obj_path.with_extension("su"), records.clone()] {
+            if let Err(err) = fs::remove_file(file)
+                && err.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(format!("cannot clear previous resource measurements: {err}"));
+            }
+        }
+        let mut record_arg = std::ffi::OsString::from("-foptimization-record-file=");
+        record_arg.push(records);
+        cmd.args(["-fstack-usage", "-fsave-optimization-record",
+            "-foptimization-record-passes=regalloc|loop-vectorize|slp-vectorizer"]).arg(record_arg);
+    }
+    match &cfg.pgo {
+        Some(Pgo::Generate) => {
+            cmd.arg("-fprofile-generate");
+        }
+        Some(Pgo::Use(path)) => {
+            let mut arg = std::ffi::OsString::from("-fprofile-use=");
+            arg.push(path);
+            // IR-level PGO reports missing functions and CFG drift through
+            // LLVM's backend diagnostics, independently of frontend PGO.
+            cmd.arg(arg)
+                .args(["-mllvm", "-pgo-warn-missing-function"])
+                .args(["-mllvm", "-no-pgo-warn-mismatch=false"])
+                .arg("-Werror=backend-plugin")
+                .arg("-Werror=profile-instr-out-of-date")
+                .arg("-Werror=profile-instr-unprofiled");
+        }
+        None => {}
+    }
     match cfg.tier {
         CodegenTier::Tier1Dev => {
             cmd.arg("-O0");

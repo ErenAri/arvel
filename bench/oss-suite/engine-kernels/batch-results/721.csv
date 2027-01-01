@@ -1,0 +1,505 @@
+seed,round,needle,order,variant,elapsed_ns,calls,chunks
+721,1,unsigned long,0,prepared,3562923,3,3
+721,1,unsigned long,1,row,5289430,5049,3
+721,1,unsigned long,2,batch,1990224,3,3
+721,1,typedef,0,batch,3273305,3,3
+721,1,typedef,1,row,1980523,5049,3
+721,1,typedef,2,prepared,6033576,3,3
+721,1,no_such_identifier_7841,0,batch,2499456,3,3
+721,1,no_such_identifier_7841,1,row,2354747,5049,3
+721,1,no_such_identifier_7841,2,prepared,2409851,3,3
+721,1,return ,0,row,6373097,5049,3
+721,1,return ,1,prepared,2341446,3,3
+721,1,return ,2,batch,2250240,3,3
+721,1,redis,0,row,3467017,5049,3
+721,1,redis,1,batch,10098930,3,3
+721,1,redis,2,prepared,6111281,3,3
+721,1,aaaaaaaa,0,batch,9819012,3,3
+721,1,aaaaaaaa,1,prepared,2530858,3,3
+721,1,aaaaaaaa,2,row,13451739,5049,3
+721,1,if,0,prepared,2673866,3,3
+721,1,if,1,batch,8042202,3,3
+721,1,if,2,row,14475103,5049,3
+721,1,server.,0,row,3128595,5049,3
+721,1,server.,1,prepared,3930145,3,3
+721,1,server.,2,batch,13357234,3,3
+721,2,redis,0,row,5557246,5049,3
+721,2,redis,1,prepared,9138370,3,3
+721,2,redis,2,batch,2275542,3,3
+721,2,server.,0,batch,13590948,3,3
+721,2,server.,1,prepared,2375548,3,3
+721,2,server.,2,row,2022226,5049,3
+721,2,typedef,0,batch,2295743,3,3
+721,2,typedef,1,prepared,3202900,3,3
+721,2,typedef,2,row,2378548,5049,3
+721,2,aaaaaaaa,0,row,2028927,5049,3
+721,2,aaaaaaaa,1,prepared,6667916,3,3
+721,2,aaaaaaaa,2,batch,3318807,3,3
+721,2,if,0,batch,2039428,3,3
+721,2,if,1,prepared,2142834,3,3
+721,2,if,2,row,3946947,5049,3
+721,2,no_such_identifier_7841,0,prepared,2497856,3,3
+721,2,no_such_identifier_7841,1,batch,2307644,3,3
+721,2,no_such_identifier_7841,2,row,4875605,5049,3
+721,2,unsigned long,0,batch,5720257,3,3
+721,2,unsigned long,1,prepared,2338546,3,3
+721,2,unsigned long,2,row,5523644,5049,3
+721,2,return ,0,batch,8806349,3,3
+721,2,return ,1,row,2565460,5049,3
+721,2,return ,2,prepared,5612150,3,3
+721,3,typedef,0,batch,2261641,3,3
+721,3,typedef,1,row,2557960,5049,3
+721,3,typedef,2,prepared,2869780,3,3
+721,3,if,0,prepared,5042615,3,3
+721,3,if,1,batch,2117432,3,3
+721,3,if,2,row,2117432,5049,3
+721,3,no_such_identifier_7841,0,row,2980686,5049,3
+721,3,no_such_identifier_7841,1,prepared,2400250,3,3
+721,3,no_such_identifier_7841,2,batch,2283542,3,3
+721,3,redis,0,batch,3300106,3,3
+721,3,redis,1,row,3069191,5049,3
+721,3,redis,2,prepared,4430476,3,3
+721,3,aaaaaaaa,0,prepared,2482955,3,3
+721,3,aaaaaaaa,1,batch,2381048,3,3
+721,3,aaaaaaaa,2,row,4226564,5049,3
+721,3,server.,0,batch,5773060,3,3
+721,3,server.,1,prepared,2597062,3,3
+721,3,server.,2,row,2305443,5049,3
+721,3,unsigned long,0,prepared,2260141,3,3
+721,3,unsigned long,1,batch,3070992,3,3
+721,3,unsigned long,2,row,5746359,5049,3
+721,3,return ,0,prepared,2342846,3,3
+721,3,return ,1,row,2131633,5049,3
+721,3,return ,2,batch,2174535,3,3
+721,4,return ,0,batch,2064729,3,3
+721,4,return ,1,prepared,6889930,3,3
+721,4,return ,2,row,2276742,5049,3
+721,4,typedef,0,prepared,2224438,3,3
+721,4,typedef,1,batch,2154134,3,3
+721,4,typedef,2,row,2461454,5049,3
+721,4,aaaaaaaa,0,row,2562960,5049,3
+721,4,aaaaaaaa,1,prepared,2747672,3,3
+721,4,aaaaaaaa,2,batch,4392774,3,3
+721,4,no_such_identifier_7841,0,batch,2185736,3,3
+721,4,no_such_identifier_7841,1,prepared,2112032,3,3
+721,4,no_such_identifier_7841,2,row,2094131,5049,3
+721,4,if,0,prepared,5226227,3,3
+721,4,if,1,batch,2230340,3,3
+721,4,if,2,row,2073830,5049,3
+721,4,server.,0,batch,2816775,3,3
+721,4,server.,1,row,8022000,5049,3
+721,4,server.,2,prepared,2457453,3,3
+721,4,unsigned long,0,prepared,2286842,3,3
+721,4,unsigned long,1,row,9984423,5049,3
+721,4,unsigned long,2,batch,2311244,3,3
+721,4,redis,0,prepared,2297743,3,3
+721,4,redis,1,row,2399750,5049,3
+721,4,redis,2,batch,10598761,3,3
+721,5,unsigned long,0,row,2405950,5049,3
+721,5,unsigned long,1,batch,2320244,3,3
+721,5,unsigned long,2,prepared,5157322,3,3
+721,5,server.,0,row,5859966,5049,3
+721,5,server.,1,prepared,3100993,3,3
+721,5,server.,2,batch,5634452,3,3
+721,5,no_such_identifier_7841,0,batch,6384598,3,3
+721,5,no_such_identifier_7841,1,row,3807238,5049,3
+721,5,no_such_identifier_7841,2,prepared,2630564,3,3
+721,5,if,0,batch,2141234,3,3
+721,5,if,1,prepared,12420775,3,3
+721,5,if,2,row,2166035,5049,3
+721,5,typedef,0,row,3455815,5049,3
+721,5,typedef,1,prepared,5732058,3,3
+721,5,typedef,2,batch,2411850,3,3
+721,5,redis,0,prepared,2221738,3,3
+721,5,redis,1,batch,6106681,3,3
+721,5,redis,2,row,5908069,5049,3
+721,5,return ,0,batch,2464054,3,3
+721,5,return ,1,prepared,2348247,3,3
+721,5,return ,2,row,2187136,5049,3
+721,5,aaaaaaaa,0,batch,11162497,3,3
+721,5,aaaaaaaa,1,prepared,2449653,3,3
+721,5,aaaaaaaa,2,row,2404850,5049,3
+721,6,aaaaaaaa,0,batch,2304644,3,3
+721,6,aaaaaaaa,1,prepared,2392950,3,3
+721,6,aaaaaaaa,2,row,2473654,5049,3
+721,6,unsigned long,0,row,2269541,5049,3
+721,6,unsigned long,1,batch,3723732,3,3
+721,6,unsigned long,2,prepared,8481329,3,3
+721,6,redis,0,prepared,2545959,3,3
+721,6,redis,1,batch,2282442,3,3
+721,6,redis,2,row,6509906,5049,3
+721,6,return ,0,row,6114781,5049,3
+721,6,return ,1,batch,2412850,3,3
+721,6,return ,2,prepared,3831739,3,3
+721,6,no_such_identifier_7841,0,batch,5903568,3,3
+721,6,no_such_identifier_7841,1,prepared,2511356,3,3
+721,6,no_such_identifier_7841,2,row,2300843,5049,3
+721,6,typedef,0,prepared,2192537,3,3
+721,6,typedef,1,batch,12486979,3,3
+721,6,typedef,2,row,2404550,5049,3
+721,6,server.,0,prepared,2129332,3,3
+721,6,server.,1,batch,5503443,3,3
+721,6,server.,2,row,2613163,5049,3
+721,6,if,0,batch,4208162,3,3
+721,6,if,1,prepared,2226339,3,3
+721,6,if,2,row,7882491,5049,3
+721,7,if,0,row,2523357,5049,3
+721,7,if,1,batch,1978323,3,3
+721,7,if,2,prepared,4682792,3,3
+721,7,typedef,0,batch,4085255,3,3
+721,7,typedef,1,prepared,2168935,3,3
+721,7,typedef,2,row,2342046,5049,3
+721,7,aaaaaaaa,0,row,2372948,5049,3
+721,7,aaaaaaaa,1,prepared,6059278,3,3
+721,7,aaaaaaaa,2,batch,2813376,3,3
+721,7,redis,0,prepared,2201738,3,3
+721,7,redis,1,row,2304344,5049,3
+721,7,redis,2,batch,2161535,3,3
+721,7,no_such_identifier_7841,0,batch,6592011,3,3
+721,7,no_such_identifier_7841,1,row,2327145,5049,3
+721,7,no_such_identifier_7841,2,prepared,2368448,3,3
+721,7,server.,0,prepared,8092105,3,3
+721,7,server.,1,batch,4596787,3,3
+721,7,server.,2,row,13658952,5049,3
+721,7,return ,0,batch,2416251,3,3
+721,7,return ,1,prepared,2101831,3,3
+721,7,return ,2,row,5386536,5049,3
+721,7,unsigned long,0,row,3298106,5049,3
+721,7,unsigned long,1,prepared,2366848,3,3
+721,7,unsigned long,2,batch,2226439,3,3
+721,8,return ,0,row,2301743,5049,3
+721,8,return ,1,prepared,2225039,3,3
+721,8,return ,2,batch,8724145,3,3
+721,8,redis,0,row,2362448,5049,3
+721,8,redis,1,prepared,2372748,3,3
+721,8,redis,2,batch,2311844,3,3
+721,8,aaaaaaaa,0,batch,13248227,3,3
+721,8,aaaaaaaa,1,row,10997187,5049,3
+721,8,aaaaaaaa,2,prepared,2577561,3,3
+721,8,typedef,0,row,2273542,5049,3
+721,8,typedef,1,batch,2233140,3,3
+721,8,typedef,2,prepared,5569148,3,3
+721,8,unsigned long,0,prepared,4857903,3,3
+721,8,unsigned long,1,row,2370347,5049,3
+721,8,unsigned long,2,batch,2459354,3,3
+721,8,server.,0,batch,2261641,3,3
+721,8,server.,1,row,4503781,5049,3
+721,8,server.,2,prepared,3331507,3,3
+721,8,no_such_identifier_7841,0,prepared,2610363,3,3
+721,8,no_such_identifier_7841,1,row,2100531,5049,3
+721,8,no_such_identifier_7841,2,batch,2398850,3,3
+721,8,if,0,batch,8054603,3,3
+721,8,if,1,prepared,2071129,3,3
+721,8,if,2,row,2012726,5049,3
+721,9,typedef,0,row,2939583,5049,3
+721,9,typedef,1,batch,6651115,3,3
+721,9,typedef,2,prepared,3311306,3,3
+721,9,return ,0,batch,2874079,3,3
+721,9,return ,1,prepared,2286642,3,3
+721,9,return ,2,row,9046365,5049,3
+721,9,server.,0,prepared,2340046,3,3
+721,9,server.,1,batch,2353447,3,3
+721,9,server.,2,row,2119532,5049,3
+721,9,redis,0,batch,2605863,3,3
+721,9,redis,1,row,4615588,5049,3
+721,9,redis,2,prepared,2459554,3,3
+721,9,aaaaaaaa,0,batch,2163435,3,3
+721,9,aaaaaaaa,1,prepared,2352147,3,3
+721,9,aaaaaaaa,2,row,10683566,5049,3
+721,9,if,0,batch,1923220,3,3
+721,9,if,1,prepared,1799512,3,3
+721,9,if,2,row,2000925,5049,3
+721,9,no_such_identifier_7841,0,prepared,2243940,3,3
+721,9,no_such_identifier_7841,1,row,2165135,5049,3
+721,9,no_such_identifier_7841,2,batch,3269604,3,3
+721,9,unsigned long,0,prepared,2348647,3,3
+721,9,unsigned long,1,batch,2048128,3,3
+721,9,unsigned long,2,row,2203737,5049,3
+721,10,unsigned long,0,prepared,9339183,3,3
+721,10,unsigned long,1,batch,3505218,3,3
+721,10,unsigned long,2,row,2167035,5049,3
+721,10,if,0,batch,1895618,3,3
+721,10,if,1,prepared,4282867,3,3
+721,10,if,2,row,4301368,5049,3
+721,10,return ,0,row,2093331,5049,3
+721,10,return ,1,prepared,2398350,3,3
+721,10,return ,2,batch,2061129,3,3
+721,10,server.,0,prepared,7038940,3,3
+721,10,server.,1,batch,2222138,3,3
+721,10,server.,2,row,2300943,5049,3
+721,10,no_such_identifier_7841,0,prepared,2783473,3,3
+721,10,no_such_identifier_7841,1,row,3671029,5049,3
+721,10,no_such_identifier_7841,2,batch,4382874,3,3
+721,10,redis,0,row,2501956,5049,3
+721,10,redis,1,batch,3077692,3,3
+721,10,redis,2,prepared,4085955,3,3
+721,10,typedef,0,batch,2340947,3,3
+721,10,typedef,1,row,2304944,5049,3
+721,10,typedef,2,prepared,2060528,3,3
+721,10,aaaaaaaa,0,batch,2109532,3,3
+721,10,aaaaaaaa,1,prepared,2839977,3,3
+721,10,aaaaaaaa,2,row,7412363,5049,3
+721,11,aaaaaaaa,0,row,2330145,5049,3
+721,11,aaaaaaaa,1,prepared,2078130,3,3
+721,11,aaaaaaaa,2,batch,9132870,3,3
+721,11,server.,0,row,2970485,5049,3
+721,11,server.,1,prepared,1955622,3,3
+721,11,server.,2,batch,3099493,3,3
+721,11,redis,0,batch,4163359,3,3
+721,11,redis,1,prepared,4116057,3,3
+721,11,redis,2,row,2068529,5049,3
+721,11,unsigned long,0,row,6387398,5049,3
+721,11,unsigned long,1,prepared,2593562,3,3
+721,11,unsigned long,2,batch,2893580,3,3
+721,11,return ,0,row,2119432,5049,3
+721,11,return ,1,batch,2259141,3,3
+721,11,return ,2,prepared,2597762,3,3
+721,11,if,0,batch,3070892,3,3
+721,11,if,1,prepared,3231602,3,3
+721,11,if,2,row,1965023,5049,3
+721,11,typedef,0,row,2132133,5049,3
+721,11,typedef,1,batch,2198237,3,3
+721,11,typedef,2,prepared,3561323,3,3
+721,11,no_such_identifier_7841,0,row,3581423,5049,3
+721,11,no_such_identifier_7841,1,prepared,3214901,3,3
+721,11,no_such_identifier_7841,2,batch,2420051,3,3
+721,12,no_such_identifier_7841,0,prepared,4227663,3,3
+721,12,no_such_identifier_7841,1,batch,7917894,3,3
+721,12,no_such_identifier_7841,2,row,2284042,5049,3
+721,12,server.,0,batch,2402449,3,3
+721,12,server.,1,row,3136895,5049,3
+721,12,server.,2,prepared,6567110,3,3
+721,12,if,0,batch,2103531,3,3
+721,12,if,1,row,1983824,5049,3
+721,12,if,2,prepared,1911020,3,3
+721,12,redis,0,row,2353647,5049,3
+721,12,redis,1,batch,10809874,3,3
+721,12,redis,2,prepared,2366147,3,3
+721,12,return ,0,row,2120032,5049,3
+721,12,return ,1,batch,3757735,3,3
+721,12,return ,2,prepared,5236126,3,3
+721,12,aaaaaaaa,0,row,3031189,5049,3
+721,12,aaaaaaaa,1,batch,2128832,3,3
+721,12,aaaaaaaa,2,prepared,2041727,3,3
+721,12,typedef,0,prepared,2889480,3,3
+721,12,typedef,1,row,5528445,5049,3
+721,12,typedef,2,batch,3982848,3,3
+721,12,unsigned long,0,batch,2384449,3,3
+721,12,unsigned long,1,row,2625663,5049,3
+721,12,unsigned long,2,prepared,2620963,3,3
+721,13,server.,0,row,8420426,5049,3
+721,13,server.,1,prepared,2412651,3,3
+721,13,server.,2,batch,3358109,3,3
+721,13,aaaaaaaa,0,row,3592314,5049,3
+721,13,aaaaaaaa,1,batch,3721510,3,3
+721,13,aaaaaaaa,2,prepared,3038571,3,3
+721,13,if,0,batch,2018514,3,3
+721,13,if,1,row,10798009,5049,3
+721,13,if,2,prepared,2225626,3,3
+721,13,return ,0,row,2745855,5049,3
+721,13,return ,1,prepared,8996508,3,3
+721,13,return ,2,batch,7158504,3,3
+721,13,no_such_identifier_7841,0,prepared,5174092,3,3
+721,13,no_such_identifier_7841,1,batch,3013470,3,3
+721,13,no_such_identifier_7841,2,row,3790113,5049,3
+721,13,typedef,0,row,1959410,5049,3
+721,13,typedef,1,batch,2247426,3,3
+721,13,typedef,2,prepared,4569158,3,3
+721,13,redis,0,batch,2489040,3,3
+721,13,redis,1,row,2072617,5049,3
+721,13,redis,2,prepared,1863906,3,3
+721,13,unsigned long,0,batch,2021114,3,3
+721,13,unsigned long,1,prepared,1986413,3,3
+721,13,unsigned long,2,row,5557614,5049,3
+721,14,aaaaaaaa,0,batch,2469339,3,3
+721,14,aaaaaaaa,1,prepared,2281929,3,3
+721,14,aaaaaaaa,2,row,2203125,5049,3
+721,14,server.,0,row,12351297,5049,3
+721,14,server.,1,batch,2166522,3,3
+721,14,server.,2,prepared,2243826,3,3
+721,14,redis,0,batch,4637862,3,3
+721,14,redis,1,row,7686934,5049,3
+721,14,redis,2,prepared,2873162,3,3
+721,14,no_such_identifier_7841,0,row,8104358,5049,3
+721,14,no_such_identifier_7841,1,prepared,2873462,3,3
+721,14,no_such_identifier_7841,2,batch,2548944,3,3
+721,14,return ,0,prepared,2520242,3,3
+721,14,return ,1,row,2333132,5049,3
+721,14,return ,2,batch,2334432,3,3
+721,14,typedef,0,row,4964480,5049,3
+721,14,typedef,1,prepared,7983750,3,3
+721,14,typedef,2,batch,2237227,3,3
+721,14,unsigned long,0,prepared,2297229,3,3
+721,14,unsigned long,1,row,2866162,5049,3
+721,14,unsigned long,2,batch,8357372,3,3
+721,14,if,0,row,1897107,5049,3
+721,14,if,1,prepared,2105518,3,3
+721,14,if,2,batch,12346497,3,3
+721,15,redis,0,prepared,2467839,3,3
+721,15,redis,1,row,2317731,5049,3
+721,15,redis,2,batch,3848117,3,3
+721,15,if,0,prepared,4920978,3,3
+721,15,if,1,row,2085017,5049,3
+721,15,if,2,batch,2018014,3,3
+721,15,typedef,0,batch,3650706,3,3
+721,15,typedef,1,prepared,3683708,3,3
+721,15,typedef,2,row,2931166,5049,3
+721,15,no_such_identifier_7841,0,row,1957910,5049,3
+721,15,no_such_identifier_7841,1,batch,1940510,3,3
+721,15,no_such_identifier_7841,2,prepared,2384835,3,3
+721,15,aaaaaaaa,0,batch,3169379,3,3
+721,15,aaaaaaaa,1,prepared,1818803,3,3
+721,15,aaaaaaaa,2,row,3626304,5049,3
+721,15,unsigned long,0,prepared,1747098,3,3
+721,15,unsigned long,1,row,2210325,5049,3
+721,15,unsigned long,2,batch,1652993,3,3
+721,15,return ,0,prepared,1851005,3,3
+721,15,return ,1,row,2855861,5049,3
+721,15,return ,2,batch,2041715,3,3
+721,15,server.,0,prepared,1819003,3,3
+721,15,server.,1,batch,1869105,3,3
+721,15,server.,2,row,2707453,5049,3
+721,16,redis,0,prepared,2565145,3,3
+721,16,redis,1,batch,2352533,3,3
+721,16,redis,2,row,2198124,5049,3
+721,16,unsigned long,0,batch,2621148,3,3
+721,16,unsigned long,1,prepared,10284580,3,3
+721,16,unsigned long,2,row,2020314,5049,3
+721,16,typedef,0,batch,2103118,3,3
+721,16,typedef,1,prepared,2065217,3,3
+721,16,typedef,2,row,3940323,5049,3
+721,16,server.,0,row,2169222,5049,3
+721,16,server.,1,batch,3369090,3,3
+721,16,server.,2,prepared,1851805,3,3
+721,16,return ,0,row,2097218,5049,3
+721,16,return ,1,prepared,3437694,3,3
+721,16,return ,2,batch,2896663,3,3
+721,16,no_such_identifier_7841,0,row,2416136,5049,3
+721,16,no_such_identifier_7841,1,prepared,2317431,3,3
+721,16,no_such_identifier_7841,2,batch,2262327,3,3
+721,16,aaaaaaaa,0,batch,3762013,3,3
+721,16,aaaaaaaa,1,prepared,3268385,3,3
+721,16,aaaaaaaa,2,row,2722454,5049,3
+721,16,if,0,row,2644250,5049,3
+721,16,if,1,batch,2262128,3,3
+721,16,if,2,prepared,9081012,3,3
+721,17,no_such_identifier_7841,0,batch,5241096,3,3
+721,17,no_such_identifier_7841,1,prepared,2403835,3,3
+721,17,no_such_identifier_7841,2,row,8884501,5049,3
+721,17,unsigned long,0,batch,2607347,3,3
+721,17,unsigned long,1,prepared,2566545,3,3
+721,17,unsigned long,2,row,4174236,5049,3
+721,17,redis,0,batch,4437350,3,3
+721,17,redis,1,row,4058129,5049,3
+721,17,redis,2,prepared,3867018,3,3
+721,17,typedef,0,prepared,3218282,3,3
+721,17,typedef,1,row,10669502,5049,3
+721,17,typedef,2,batch,2656250,3,3
+721,17,server.,0,row,2349433,5049,3
+721,17,server.,1,prepared,2211725,3,3
+721,17,server.,2,batch,3653506,3,3
+721,17,return ,0,batch,4598259,3,3
+721,17,return ,1,row,2495941,5049,3
+721,17,return ,2,prepared,5157691,3,3
+721,17,if,0,prepared,5760925,3,3
+721,17,if,1,row,2121920,5049,3
+721,17,if,2,batch,2095218,3,3
+721,17,aaaaaaaa,0,batch,11510550,3,3
+721,17,aaaaaaaa,1,prepared,2372634,3,3
+721,17,aaaaaaaa,2,row,2322331,5049,3
+721,18,redis,0,row,14335809,5049,3
+721,18,redis,1,prepared,3097575,3,3
+721,18,redis,2,batch,3656706,3,3
+721,18,unsigned long,0,batch,4699665,3,3
+721,18,unsigned long,1,prepared,2275128,3,3
+721,18,unsigned long,2,row,2540443,5049,3
+721,18,server.,0,prepared,2731754,3,3
+721,18,server.,1,row,4552657,5049,3
+721,18,server.,2,batch,2318731,3,3
+721,18,if,0,row,2192824,5049,3
+721,18,if,1,prepared,3920521,3,3
+721,18,if,2,batch,1824903,3,3
+721,18,no_such_identifier_7841,0,prepared,2091818,3,3
+721,18,no_such_identifier_7841,1,row,1762100,5049,3
+721,18,no_such_identifier_7841,2,batch,1771000,3,3
+721,18,aaaaaaaa,0,row,1831603,5049,3
+721,18,aaaaaaaa,1,prepared,2807858,3,3
+721,18,aaaaaaaa,2,batch,9622243,3,3
+721,18,return ,0,batch,2267628,3,3
+721,18,return ,1,prepared,3783114,3,3
+721,18,return ,2,row,3042571,5049,3
+721,18,typedef,0,prepared,4881475,3,3
+721,18,typedef,1,row,2326031,5049,3
+721,18,typedef,2,batch,2412637,3,3
+721,19,aaaaaaaa,0,prepared,4171435,3,3
+721,19,aaaaaaaa,1,batch,6601573,3,3
+721,19,aaaaaaaa,2,row,2285529,5049,3
+721,19,server.,0,batch,2183123,3,3
+721,19,server.,1,prepared,2439038,3,3
+721,19,server.,2,row,3346289,5049,3
+721,19,if,0,batch,2096818,3,3
+721,19,if,1,prepared,2139820,3,3
+721,19,if,2,row,1991713,5049,3
+721,19,unsigned long,0,row,10019865,5049,3
+721,19,unsigned long,1,prepared,4230739,3,3
+721,19,unsigned long,2,batch,7667033,3,3
+721,19,no_such_identifier_7841,0,row,2332932,5049,3
+721,19,no_such_identifier_7841,1,batch,2287429,3,3
+721,19,no_such_identifier_7841,2,prepared,5380103,3,3
+721,19,redis,0,batch,8476478,3,3
+721,19,redis,1,prepared,2215025,3,3
+721,19,redis,2,row,2198124,5049,3
+721,19,typedef,0,batch,3457095,3,3
+721,19,typedef,1,prepared,7502523,3,3
+721,19,typedef,2,row,2280529,5049,3
+721,19,return ,0,prepared,2394135,3,3
+721,19,return ,1,batch,2210925,3,3
+721,19,return ,2,row,3339389,5049,3
+721,20,redis,0,row,3201981,5049,3
+721,20,redis,1,batch,2709253,3,3
+721,20,redis,2,prepared,2026014,3,3
+721,20,server.,0,batch,2333132,3,3
+721,20,server.,1,row,7721936,5049,3
+721,20,server.,2,prepared,5006682,3,3
+721,20,no_such_identifier_7841,0,row,2267428,5049,3
+721,20,no_such_identifier_7841,1,prepared,2389135,3,3
+721,20,no_such_identifier_7841,2,batch,7821341,3,3
+721,20,unsigned long,0,prepared,3226082,3,3
+721,20,unsigned long,1,row,2228526,5049,3
+721,20,unsigned long,2,batch,5036584,3,3
+721,20,if,0,batch,5249596,3,3
+721,20,if,1,row,1808402,5049,3
+721,20,if,2,prepared,2121420,3,3
+721,20,aaaaaaaa,0,prepared,2426037,3,3
+721,20,aaaaaaaa,1,batch,3279485,3,3
+721,20,aaaaaaaa,2,row,3509498,5049,3
+721,20,return ,0,batch,2281929,3,3
+721,20,return ,1,prepared,2676151,3,3
+721,20,return ,2,row,3646606,5049,3
+721,20,typedef,0,batch,5223795,3,3
+721,20,typedef,1,row,2331831,5049,3
+721,20,typedef,2,prepared,1907108,3,3
+721,21,redis,0,row,2182923,5049,3
+721,21,redis,1,batch,2124920,3,3
+721,21,redis,2,prepared,3571701,3,3
+721,21,aaaaaaaa,0,prepared,6066642,3,3
+721,21,aaaaaaaa,1,row,2739454,5049,3
+721,21,aaaaaaaa,2,batch,2615148,3,3
+721,21,if,0,batch,4241839,3,3
+721,21,if,1,row,8395574,5049,3
+721,21,if,2,prepared,2540543,3,3
+721,21,return ,0,prepared,3638705,3,3
+721,21,return ,1,row,2609948,5049,3
+721,21,return ,2,batch,2296429,3,3
+721,21,unsigned long,0,row,2086018,5049,3
+721,21,unsigned long,1,batch,8332670,3,3
+721,21,unsigned long,2,prepared,2111919,3,3
+721,21,typedef,0,row,1985612,5049,3
+721,21,typedef,1,prepared,3286685,3,3
+721,21,typedef,2,batch,3312887,3,3
+721,21,server.,0,row,8744093,5049,3
+721,21,server.,1,batch,2245927,3,3
+721,21,server.,2,prepared,2507342,3,3
+721,21,no_such_identifier_7841,0,batch,3080374,3,3
+721,21,no_such_identifier_7841,1,prepared,3430293,3,3
+721,21,no_such_identifier_7841,2,row,2388335,5049,3

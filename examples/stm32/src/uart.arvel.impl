@@ -1,0 +1,30 @@
+impl module bare::uart;
+
+// Only for the QEMU STM32 USART model. The startup stub supplies USART1.
+fn transmit(let budget: i64, let base: i64) -> i64 {
+    rt_mmio_write32(let base +% 8, let 69);
+    rt_mmio_write32(let base +% 12, let 8200);
+    rt_io_fence();
+    if (rt_mmio_read32(let base +% 12) & 8200) != 8200 {
+        return 0;
+    }
+    var text: i64 = 35511952888385;
+    var part: i64 = 0;
+    while part < 2 {
+        while text != 0 {
+            var left = budget;
+            while left > 0 && (rt_mmio_read32(let base) & 128) == 0 {
+                left = left -% 1;
+            }
+            if left <= 0 {
+                return 0;
+            }
+            rt_mmio_write32(let base +% 4, let text & 255);
+            text = text >> 8;
+        }
+        text = 674639;
+        part = part +% 1;
+    }
+    rt_io_fence();
+    return 1;
+}

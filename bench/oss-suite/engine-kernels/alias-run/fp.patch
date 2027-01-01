@@ -1,0 +1,11 @@
+--- a/bench/oss-suite/engine-kernels/arvel/kernels.arvel.impl
++++ b/bench/oss-suite/engine-kernels/arvel/kernels.arvel.impl
+@@ -176,2 +176,8 @@
+ fn engine_dot(let x: i64, let y: i64, let n: i64) -> i64 {
++    if n == 64 {
++        return simd_f32_dot32_blocks(let x, let y, let 2);
++    }
++    if n == 128 {
++        return simd_f32_dot32_blocks(let x, let y, let 4);
++    }
+     // Keep four independent FMA chains and one shared horizontal reduction.

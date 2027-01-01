@@ -1,0 +1,27 @@
+impl module examples::scans;
+
+fn sum_i32(let data: i64, let n: i64) -> i64 {
+    let values = rt_borrow_i32(let data, let n);
+    var sum: i64 = 0;
+    var i: i64 = 0;
+    while i < rt_i32_len(let values) {
+        sum = sum +% rt_i32_get(let values, let i);
+        i = i + 1;
+    }
+    return sum;
+}
+
+fn count_separators(let data: i64, let n: i64) -> i64 {
+    let text = rt_borrow_bytes(let data, let n);
+    let commas = rt_bytes_count(let text, let 44);
+    let newlines = rt_bytes_count(let text, let 10);
+    return commas +% newlines;
+}
+
+fn count_separate(let first: i64, let second: i64, let n: i64) -> i64 {
+    let a = rt_borrow_bytes(let first, let n);
+    let b = rt_borrow_bytes(let second, let n);
+    let commas = rt_bytes_count(let a, let 44);
+    let newlines = rt_bytes_count(let b, let 10);
+    return commas +% newlines;
+}

@@ -1,0 +1,2 @@
+api module bare::arithmetic;
+pub fn add_registers(let x: i64, let y: i64) -> i64;

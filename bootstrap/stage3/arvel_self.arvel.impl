@@ -28,6 +28,7 @@ priv fn err_emit_c(let c: i64) -> i64 {
 //   1 = E-SYN-001   2 = E-SYN-002   4 = E-SYN-004   5 = E-SYN-005
 //   11 = E-MOD-001
 //   21 = E-MEM-001  23 = E-MEM-003  28 = E-MEM-008
+//   31 = E-BOOT-001 (attributes unsupported by this bootstrap compiler)
 priv fn fail_diag(let code_id: i64) -> i64 {
     err_emit_c(69); // 'E'
     err_emit_c(45); // '-'
@@ -35,6 +36,8 @@ priv fn fail_diag(let code_id: i64) -> i64 {
         err_emit_c(83); err_emit_c(89); err_emit_c(78); // SYN
     } else if code_id < 20 {
         err_emit_c(77); err_emit_c(79); err_emit_c(68); // MOD
+    } else if code_id == 31 {
+        err_emit_c(66); err_emit_c(79); err_emit_c(79); err_emit_c(84); // BOOT
     } else {
         err_emit_c(77); err_emit_c(69); err_emit_c(77); // MEM
     }
@@ -937,6 +940,10 @@ priv fn next_tok(let st: i64) -> i64 {
     }
 
     let c0: i64 = rt_load_u8(src + pos);
+
+    // Stage 3 has no attribute checker. Never silently discard an @
+    // contract and emit an unchecked executable. Comments were skipped above.
+    if c0 == 64 { fail_diag(31); }
 
     // Identifier
     if is_id_start(c0) == 1 {

@@ -1,0 +1,24 @@
+--- a/bench/oss-suite/engine-kernels/arvel/kernels.arvel.impl
++++ b/bench/oss-suite/engine-kernels/arvel/kernels.arvel.impl
+@@ -183,7 +183,20 @@
+     // GGML supplies complete groups of four. Expose that fact to the
+     // ordered dot pass so this path needs no scalar cleanup loop.
+     if (n & 3) == 0 {
+-        return dot_tail(let x +% off, let y +% off, let n & 28, let total);
++        var sum = total;
++        var pos = off;
++        if (n & 16) != 0 {
++            sum = dot_tail(let x +% pos, let y +% pos, let 16, let sum);
++            pos = pos +% 64;
++        }
++        if (n & 8) != 0 {
++            sum = dot_tail(let x +% pos, let y +% pos, let 8, let sum);
++            pos = pos +% 32;
++        }
++        if (n & 4) != 0 {
++            sum = dot_tail(let x +% pos, let y +% pos, let 4, let sum);
++        }
++        return sum;
+     }
+     return dot_tail(let x +% off, let y +% off, let n & 31, let total);
+ }

@@ -4,6 +4,7 @@ use arvel_abi::{CanonBlock, CanonFn, CanonInst, CanonModule, CanonOp, CanonTy, l
 use arvel_air::{LowerTypeEnv, lower_fn_body_to_air_with_env};
 use arvel_base::{FileId, NodeId};
 use arvel_link::{LinkKind, LinkProfile, LinkRequest, host_linker, measure_text_section_bytes};
+use arvel_llvm_bridge::llvm_ir::BareTarget;
 use arvel_llvm_bridge::{
     CodegenConfig, CodegenTier, compile_canon_module_to_obj, compile_runtime_obj_for_cpu,
 };
@@ -17,6 +18,15 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 pub struct BuildOptions {
+    pub freestanding: Option<BareTarget>,
+    pub pgo: Option<arvel_llvm_bridge::Pgo>,
+    pub no_block: bool,
+    pub resource_report: Option<PathBuf>,
+    pub effect_roots: Vec<String>,
+    pub explain_scans: bool,
+    pub no_loop_scans: bool,
+    pub emit_llvm_dir: Option<PathBuf>,
+    pub no_alloc: bool,
     pub tier: CodegenTier,
     pub release: bool,
     pub debug_info: bool,
@@ -241,9 +251,11 @@ pub fn run_build_pipeline(
         .find(|(_, _, _, k, _)| *k == FileKind::Impl)
         .map(|(_, p, _, _, _)| p.to_string_lossy().into_owned());
     // Pass 1: Ingest all struct/enum/const definitions across the workspace before resolving `sret` fns
+    let mut contracts = crate::contracts::Contracts::default();
     let mut parsed_for_sret = Vec::with_capacity(loaded.len());
     for (fid, p, pkg, kind, txt) in loaded {
         let parsed = arvel_syntax::parse_file(fid, &txt);
+        contracts.collect(&parsed.ast, &txt, &top_level_items(&parsed.ast))?;
         type_env.ingest_types(&parsed.ast, &txt);
         parsed_for_sret.push((fid, p, pkg, kind, txt, parsed));
     }
@@ -336,10 +348,13 @@ pub fn run_build_pipeline(
     };
     std::fs::create_dir_all(&build_dir).map_err(|e| format!("mkdir failed: {e}"))?;
 
-    let rt_c = find_runtime_c().ok_or_else(|| "could not locate runtime/arvel_rt.c".to_owned())?;
+
     let rt_ext = if cfg!(target_os = "windows") { "obj" } else { "o" };
     let rt_obj = build_dir.join(format!("arvel_rt.{rt_ext}"));
-    compile_runtime_obj_for_cpu(&rt_c, &rt_obj, opts.tier, opts.target_cpu.as_deref())?;
+    if opts.freestanding.is_none() {
+        let rt_c = find_runtime_c().ok_or_else(|| "could not locate runtime/arvel_rt.c".to_owned())?;
+        compile_runtime_obj_for_cpu(&rt_c, &rt_obj, opts.tier, opts.target_cpu.as_deref())?;
+    }
 
     let mut cg_cfg = if opts.debug_info {
         // INV-11: `-g` routes through parallel LLVM `-O0` FastISel + DWARF5 / Split-DWARF
@@ -350,6 +365,8 @@ pub fn run_build_pipeline(
         CodegenConfig::dev()
     };
     cg_cfg.target_cpu = opts.target_cpu.clone();
+    cg_cfg.pgo = opts.pgo.clone();
+    cg_cfg.no_loop_scans = opts.no_loop_scans;
     cg_cfg.pic = opts.lib_kind.is_some();
 
     for fname in type_env.sret_fns.keys() {
@@ -448,14 +465,88 @@ pub fn run_build_pipeline(
             }
         }
     }
+    let effects = if opts.no_alloc || opts.no_block {
+        crate::contracts::check_kernel_effects(&cmods, &exported_symbols, &opts.effect_roots,
+            crate::contracts::Scope::Library(opts.no_block))
+    } else {
+        Ok(())
+    };
+    if let Err(contract) = effects.and_then(|_| contracts.check(&cmods, &exported_symbols)) {
+        // Codegen normally verifies the IR. A failed effect check skips
+        // codegen, but must not hide an invalid borrow in the same program.
+        for (_, module) in &cmods {
+            if let Err(errors) = arvel_abi::verify_canon_module(module) {
+                return Err(format!("CanonIr verification failed: {errors:?}\n{contract}"));
+            }
+        }
+        return Err(contract);
+    }
+    if let Some(target) = opts.freestanding {
+        if contracts.needs_machine_data() {
+            return Err("machine contracts require native Linux x86-64 objects".into());
+        }
+        let [(_, module)] = cmods.as_slice() else {
+            return Err("freestanding builds require exactly one implementation module".into());
+        };
+        let exe_path = opts.out_exe.clone().ok_or("missing freestanding object path")?;
+        let ir = arvel_llvm_bridge::llvm_ir::emit_bare(module, target)?;
+        let (filename, flags): (&str, &[&str]) = match target {
+            BareTarget::Riscv64 => ("freestanding.rv64.ll", &["-march=rv64imac", "-mabi=lp64", "-mcmodel=medany"]),
+            BareTarget::Aarch64 => ("freestanding.aarch64.ll", &["-march=armv8-a", "-mno-outline-atomics", "-mgeneral-regs-only"]),
+            BareTarget::Thumbv7m => ("freestanding.thumbv7m.ll", &["-mcpu=cortex-m3", "-mthumb", "-mfloat-abi=soft"]),
+        };
+        let ll = build_dir.join(filename);
+        std::fs::write(&ll, &ir).map_err(|e| e.to_string())?;
+        if let Some(dir) = &opts.emit_llvm_dir {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            std::fs::write(dir.join(filename), ir).map_err(|e| e.to_string())?;
+        }
+        let clang = arvel_llvm_bridge::detect_clang().ok_or("freestanding builds require Clang")?;
+        let result = std::process::Command::new(clang)
+            .arg(format!("--target={}", target.triple())).args(flags)
+            .args(["-ffreestanding", "-fno-stack-protector",
+                "-ffunction-sections", "-fdata-sections", "-O3", "-ffp-contract=off",
+                "-c", "-x", "ir"]).arg(&ll).arg("-o").arg(&exe_path)
+            .output().map_err(|e| e.to_string())?;
+        if !result.status.success() {
+            return Err(format!("{target:?} object compilation failed: {}", String::from_utf8_lossy(&result.stderr)));
+        }
+        return Ok(BuildSummary { exe_path });
+    }
+    cg_cfg.stack_usage = contracts.needs_machine_data() || opts.resource_report.is_some();
+    if cg_cfg.stack_usage && !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        return Err("machine contracts and --resource-report require Linux x86-64".into());
+    }
+    if let Some(dir) = &opts.emit_llvm_dir {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("cannot create LLVM output directory {}: {e}", dir.display()))?;
+    }
     let cg_results: Result<Vec<(String, PathBuf)>, String> = cmods
         .par_iter()
         .map(|(pkg, cmod)| {
             let res = compile_canon_module_to_obj(cmod, &build_dir, &cg_cfg)?;
+            if opts.explain_scans || opts.emit_llvm_dir.is_some() {
+                let ir = std::fs::read_to_string(&res.ll_path)
+                    .map_err(|e| format!("cannot read LLVM IR for {pkg}: {e}"))?;
+                if opts.explain_scans {
+                    for remark in ir.lines().filter_map(|line| line.strip_prefix("  ; arvel-scan ")) {
+                        eprintln!("scan: {pkg}::{remark}");
+                    }
+                }
+                if let Some(dir) = &opts.emit_llvm_dir {
+                    let file = res.ll_path.file_name().ok_or("missing LLVM module filename")?;
+                    let dest = dir.join(file);
+                    std::fs::write(&dest, ir)
+                        .map_err(|e| format!("cannot export LLVM IR to {}: {e}", dest.display()))?;
+                }
+            }
             Ok((pkg.clone(), res.obj_path))
         })
         .collect();
     let pkg_objs = cg_results?;
+    if cg_cfg.stack_usage {
+        contracts.inspect(&cmods, &pkg_objs, opts.resource_report.as_deref())?;
+    }
     let codegen_ms = t_cg.elapsed().as_secs_f64() * 1000.0;
 
     let link_kind = opts.lib_kind.unwrap_or(LinkKind::Executable);
@@ -489,7 +580,9 @@ pub fn run_build_pipeline(
     let link_rep = linker.link(&LinkRequest {
         objects: all_objs.clone(),
         output_exe: exe_path.clone(),
-        profile: if opts.release {
+        profile: if matches!(opts.pgo, Some(arvel_llvm_bridge::Pgo::Generate)) {
+            LinkProfile::Instrumented
+        } else if opts.release {
             LinkProfile::Release
         } else {
             LinkProfile::Dev

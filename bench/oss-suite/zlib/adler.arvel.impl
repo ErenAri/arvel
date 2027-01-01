@@ -1,0 +1,29 @@
+impl module oss::adler;
+
+fn arvel_adler32(let seed: i64, let data: i64, let len: i64) -> i64 {
+    if data == 0 {
+        return 1;
+    }
+    var a = seed & 65535;
+    var b = (seed >> 16) & 65535;
+    var i: i64 = 0;
+    while i < len {
+        // Reduce at most 64 KiB apart. Even all-255 input keeps b below 2^40.
+        let end = if len -% i > 65536 { i +% 65536 } else { len };
+        while end -% i >= 32 {
+            let moments = simd_u8x32_moments(let data +% i);
+            a = a +% (moments & 4294967295);
+            // Byte j contributes to 32 - j prefix sums in this block.
+            b = b +% (a << 5) -% (moments >> 32);
+            i = i +% 32;
+        }
+        while i < end {
+            a = a +% pal_load_u8(let data +% i);
+            b = b +% a;
+            i = i +% 1;
+        }
+        a = a % 65521;
+        b = b % 65521;
+    }
+    return (b << 16) | a;
+}

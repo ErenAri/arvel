@@ -1,0 +1,19 @@
+--- a/bench/oss-suite/engine-kernels/dfast/arvel/block.arvel.impl
++++ b/bench/oss-suite/engine-kernels/dfast/arvel/block.arvel.impl
+@@ -24,10 +24,12 @@
+
+ priv fn emit_seq(let ctx: i64, let seq: i64, let dst: i64, let src: i64, let end: i64, let literals: i64, let code: i64, let length: i64) -> i64 {
+     // The literal buffer has Zstandard's wildcopy slack. Do not read past the source.
+-    if literals <= 16 && end -% src >= 16 {
+-        pal_memcpy(let dst, let src, let 16);
+-    } else {
+-        pal_memcpy(let dst, let src, let literals);
++    if literals != 0 {
++        if literals <= 16 && end -% src >= 16 {
++            pal_memcpy(let dst, let src, let 16);
++        } else {
++            pal_memcpy(let dst, let src, let literals);
++        }
+     }
+     let ml = length -% 3;
+     if (literals | ml) > 65535 {

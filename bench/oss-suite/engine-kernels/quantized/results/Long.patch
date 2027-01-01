@@ -1,0 +1,11 @@
+--- a/bench/oss-suite/engine-kernels/dfast/arvel/block.arvel.impl
++++ b/bench/oss-suite/engine-kernels/dfast/arvel/block.arvel.impl
+@@ -87,7 +87,7 @@
+                 break;
+             }
+             var candidate = long_idx;
+-            if long_idx >= low && rt_load_u64_le(let base +% long_idx) == word {
++            if ((rt_load_u64_le(let base +% (if long_idx >= low { long_idx } else { ip })) ^ word) | ((long_idx -% low) >> 63)) == 0 {
+                 length = 8 +% extend(let ptr +% 8, let base +% long_idx +% 8, let end -% ip -% 8);
+             } else {
+                 if short_idx >= low && rt_load_u32(let base +% short_idx) == (word & 4294967295) {

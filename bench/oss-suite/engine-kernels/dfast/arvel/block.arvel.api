@@ -1,0 +1,5 @@
+api module engines::dfast;
+
+// Internal, little-endian Zstandard 1.5.7 context described in ../adapter.c.
+// Returns trailing literals. The caller owns all storage.
+pub fn arvel_double_fast(let ctx: i64) -> i64;
