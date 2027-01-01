@@ -1,0 +1,56 @@
+impl module bare::schedule;
+
+// Neither task yields. The local counter must survive each preemption.
+fn run_task(let addr: i64) -> i64 {
+    var count = 0;
+    while rt_mmio_read32(let addr) == count {
+        count = count +% 1;
+        rt_mmio_write32(let addr, let count);
+    }
+    return 0;
+}
+
+fn arm_slice() -> i64 {
+    let timer = 3758153744;
+    rt_mmio_write32(let timer +% 4, let 249999);
+    rt_mmio_write32(let timer +% 8, let 0);
+    rt_mmio_write32(let timer, let 7);
+    return 0;
+}
+
+// Stop SysTick, clear any duplicate tick and pend the lower-priority PendSV.
+fn end_slice() -> i64 {
+    rt_mmio_write32(let 3758153744, let 0);
+    rt_mmio_write32(let 3758157060, let 301989888);
+    rt_io_fence();
+    return 0;
+}
+
+// SRAM holds two counters, two snapshots, two saved PSPs and a slice count.
+// Return 0 on failure, 1 on completion, otherwise the next saved frame.
+fn pick_next(let saved: i64) -> i64 {
+    let base = 536870912;
+    let slices = rt_mmio_read32(let base +% 24);
+    let offset = (slices & 1) << 2;
+    let top = base +% 2048 +% (offset << 9);
+    if saved < top -% 1024 || saved > top -% 64 || (saved & 7) != 0 {
+        return 0;
+    }
+    let slot = base +% offset;
+    let count = rt_mmio_read32(let slot);
+    if count <= rt_mmio_read32(let slot +% 8) {
+        return 0;
+    }
+    rt_mmio_write32(let slot +% 8, let count);
+    rt_mmio_write32(let slot +% 16, let saved);
+    rt_mmio_write32(let base +% 24, let slices +% 1);
+    if slices == 7 {
+        return 1;
+    }
+    let next = rt_mmio_read32(let base +% 20 -% offset);
+    let other_top = base +% 4096 -% (offset << 9);
+    if next < other_top -% 1024 || next > other_top -% 64 || (next & 7) != 0 {
+        return 0;
+    }
+    return next;
+}

@@ -620,6 +620,11 @@ fn numeric_slice_kind_bounds_and_local_free_are_checked() {
                  "pal_free(let p); return rt_i64_get(let b, let 0);",
                  "pal_free(let p); pal_free(let p); return 0;",
                  "pal_free(let p +% 1); return 0;",
+                 "let x = if p != 0 { p } else { p +% 1 }; pal_free(let x); return 0;",
+                 "let q = pal_alloc(let 8); let x = if p != 0 { p +% 2 } else { q +% 2 }; pal_free(let x -% 1); return 0;",
+                 "let x = p | 0; pal_free(let p); return pal_load_u8(let x);",
+                 "let x = 0 ^ p; pal_free(let x); pal_free(let p); return 0;",
+                 "pal_free(let (p +% 1) >> 0); return 0;",
                  "pal_free(let 4 +% p -% 1); return 0;",
                  "pal_free(let p -% 1); return 0;",
                  "pal_free(let p); return rt_load_u32(let p);",
@@ -1555,7 +1560,8 @@ fn main() -> i64 {
         let p = pal_alloc(let 8);
         let b = rt_borrow_i64(let p, let 1);
         i = i + rt_i64_len(let b);
-        pal_free(let p +% 4 -% 4);
+        let alias = if p != 0 { p +% 4 } else { (0 | p) +% 4 };
+        pal_free(let alias -% 4);
     }
     return i;
 }

@@ -80,9 +80,12 @@ fn arvel_double_fast(let ctx: i64) -> i64 {
             let short_slot = slot(let small, let word, let prime, let ss);
             let long_idx = rt_load_u32(let long_slot);
             let short_idx = rt_load_u32(let short_slot);
+            // Issue the repeat probe before table writes. A disabled offset
+            // reads ptr+1 within the current word and cannot select a match.
+            let probe = rt_load_u32(let ptr +% 1 -% rep1);
             rt_store_u32(let short_slot, let ip);
             rt_store_u32(let long_slot, let ip);
-            if rep1 > 0 && rt_load_u32(let ptr +% 1 -% rep1) == rt_load_u32(let ptr +% 1) {
+            if rep1 > 0 && probe == rt_load_u32(let ptr +% 1) {
                 ip = ip +% 1;
                 length = 4 +% extend(let ptr +% 5, let ptr +% 5 -% rep1, let end -% ip -% 4);
                 code = 1;

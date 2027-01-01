@@ -94,8 +94,10 @@ This analysis is conservative at joins. It can reject correlated branches
 that select disjoint allocations. Raw addresses recovered from memory,
 foreign calls, other integer transforms and arbitrary pointer provenance
 remain outside its guarantees. The verifier rejects a free at a provable nonzero constant offset
-from a local allocation, including reversed addition and chained offsets.
-Offsets that cancel to zero are accepted. Dynamic displacements and
-offsets passed through a phi node still need caller validation. Stale
+from a local allocation, including reversed addition, chained offsets and
+possible nonzero offsets through SSA joins. The verifier follows OR or XOR
+with zero, shifts by zero and AND with a constant all-ones mask. Offsets
+that cancel on every known path are accepted. Dynamic displacements still
+need caller validation. Stale
 access checks also cover the named raw loads and stores, volatile,
 MMIO, shared atomic and SIMD operations listed in the verifier.
