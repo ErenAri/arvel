@@ -26,18 +26,19 @@ fn end_slice() -> i64 {
     return 0;
 }
 
-// SRAM holds two counters, two snapshots, two saved PSPs and a slice count.
+// SRAM holds two snapshots, two saved PSPs and a slice count.
 // Return 0 on failure, 1 on completion, otherwise the next saved frame.
 fn pick_next(let saved: i64) -> i64 {
     let base = 536870912;
     let slices = rt_mmio_read32(let base +% 24);
     let offset = (slices & 1) << 2;
     let top = base +% 2048 +% (offset << 9);
-    if saved < top -% 1024 || saved > top -% 64 || (saved & 7) != 0 {
+    if saved < top -% 1016 || saved > top -% 64 || (saved & 7) != 0 {
         return 0;
     }
     let slot = base +% offset;
-    let count = rt_mmio_read32(let slot);
+    // Each counter sits at the bottom of its private 1 KiB region.
+    let count = rt_mmio_read32(let top -% 1024);
     if count <= rt_mmio_read32(let slot +% 8) {
         return 0;
     }
@@ -49,7 +50,7 @@ fn pick_next(let saved: i64) -> i64 {
     }
     let next = rt_mmio_read32(let base +% 20 -% offset);
     let other_top = base +% 4096 -% (offset << 9);
-    if next < other_top -% 1024 || next > other_top -% 64 || (next & 7) != 0 {
+    if next < other_top -% 1016 || next > other_top -% 64 || (next & 7) != 0 {
         return 0;
     }
     return next;

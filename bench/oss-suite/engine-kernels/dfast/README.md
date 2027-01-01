@@ -171,3 +171,15 @@ clang -O3 -march=x86-64-v3 -fPIC -c -x ir obj/*/block.arvel.impl.ll \
   -foptimization-record-passes=regalloc
 cmp Arvel.o probe.o && cat probe.su && grep -A15 SpillReloadCopies probe.opt.yaml
 ```
+
+### Paired native schedules
+
+The standalone host.py run includes Late (guarded probe after hash-table
+writes), TopDown and BottomUp alongside the original six libraries.
+The last two use the current Arvel source with different LLVM scheduling
+directions. The harness checks identical input IR for these two, verifies
+all libraries against stock and randomizes the order within every round.
+Compare the same seed and round on one host. Identical object hashes are
+a noise control. Linux x86-64 also prints per-function resource reports.
+The unmodified six-library suite remains available via build_blocks.py.
+See [LLVM's scheduler](https://github.com/llvm/llvm-project/blob/llvmorg-18.1.8/llvm/lib/CodeGen/MachineScheduler.cpp).

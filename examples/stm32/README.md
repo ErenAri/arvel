@@ -32,7 +32,7 @@ under emulation. It does not establish interrupt latency on silicon.
 
 ## Preemptive scheduling
 
-The same boot script builds a separate image for each of two scenarios.
+The same boot script builds a separate image for each of three scenarios.
 In the positive image, two non-yielding Arvel loops share the CPU for
 eight slices. SysTick stops the timer and requests PendSV. The assembly
 entry saves r4–r11 on the process stack. Arvel checks the frame bounds,
@@ -41,9 +41,23 @@ The first seven switches must return to thread mode on PSP (FFFFFFFD).
 The eighth progress check exits through QEMU semihosting. The negative
 image replaces the second task with a spin loop and must fail on slice two.
 
-SRAM offsets 0–27 hold scheduler state. The two 1 KiB process stacks end
-at offsets 0x800 and 0x1000. MSP starts at 0x2000. These are privileged
-tasks with basic integer frames only. The bounds checks run after stacking
-and cannot prevent stack corruption. This example provides no isolation,
-floating-point context support or real-time guarantee.
-See the [Cortex-M context switch walkthrough](https://interrupt.memfault.com/blog/cortex-m-rtos-context-switching).
+The tasks run unprivileged. The MPU maps 128 KiB of read-only executable
+flash and just the active 1 KiB read/write, execute-never SRAM region.
+Each region starts with a counter and ends at its stack top (SRAM offsets
+0x800 and 0x1000). MSP starts at offset 0x2000. Only the privileged
+handlers have access to the default map and scheduler state at offsets
+8–27. PendSV masks configurable interrupts while saving the outgoing
+frame, updating shared state, switching the MPU region and restoring PSP.
+DSB and ISB synchronize the MPU changes. This protects the switch on a
+single core, with no synchronization against NMI, DMA or other CPUs.
+
+In the cross-read image, task 1 reads task 0's counter. Success requires
+a MemManage fault with DACCVIOL and MMARVALID set, MMFAR equal to
+0x20000400, and one switch. The next tick is deliberately left disarmed.
+The scheduler tests use QEMU instruction counting for repeatability.
+Only basic integer frames are supported. The counter shares the stack
+region, so this does not guarantee stack overflow detection.
+
+See the [Cortex-M context switch walkthrough](https://interrupt.memfault.com/blog/cortex-m-rtos-context-switching),
+[MPU configuration](https://interrupt.memfault.com/blog/fix-bugs-and-secure-firmware-with-the-mpu)
+and [FreeRTOS Cortex-M3 port](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/main/portable/GCC/ARM_CM3/port.c).

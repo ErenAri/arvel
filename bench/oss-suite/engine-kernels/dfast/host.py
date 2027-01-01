@@ -9,15 +9,15 @@ from statistics import median
 import sys
 import time
 
-from build_blocks import build, fetch
+from build_blocks import SCHEDULES, build, fetch
 from verify import verify
 from run import NAMES, source_data, zstd
 
 
-def measure(folder, data, seed):
-    codecs = {name: zstd(folder / (name + '.so')) for name in NAMES}
+def measure(folder, data, seed, names):
+    codecs = {name: zstd(folder / (name + '.so')) for name in names}
     stock = codecs['Stock']
-    for name in NAMES[1:]:
+    for name in names[1:]:
         codecs[name].df_calls.restype = codecs[name].df_bytes.restype = ct.c_uint64
     cap = stock.ZSTD_compressBound(len(data))
     buf = ct.create_string_buffer(cap)
@@ -26,14 +26,14 @@ def measure(folder, data, seed):
         raise ValueError('stock compression failed')
     expected = buf.raw[:size]
     digest = hashlib.sha256(expected).hexdigest()
-    samples = {name: [] for name in NAMES}
+    samples = {name: [] for name in names}
     rng = random.Random(seed)
     with (folder.parent / f'{seed}.csv').open('x', newline='') as stream:
         writer = csv.writer(stream, lineterminator='\n')
         writer.writerow(('seed', 'round', 'position', 'name', 'elapsed_ns', 'cpu_ns',
                          'input_bytes', 'compressed_bytes', 'sha256'))
         for r in range(22):
-            order = list(NAMES)
+            order = list(names)
             rng.shuffle(order)
             for pos, name in enumerate(order):
                 lib = codecs[name]
@@ -63,10 +63,11 @@ if __name__ == '__main__':
     data = source_data(work)
     if hashlib.sha256(data).hexdigest() != 'b2e6a490b1e8fa3581f1c486c1b504d33bd3b2c50053f7645a2a40916c3ec356':
         raise ValueError('unexpected Redis source corpus')
-    build(blocks)
-    verify(work, blocks)
+    names = tuple(NAMES) + SCHEDULES
+    build(blocks, paired=True)
+    verify(work, blocks, names)
     cpu = min(os.sched_getaffinity(0))
     os.sched_setaffinity(0, {cpu})
     print('Logical CPU', cpu)
     for run in (2101, 2102, 2103):
-        measure(blocks, data, run)
+        measure(blocks, data, run, names)

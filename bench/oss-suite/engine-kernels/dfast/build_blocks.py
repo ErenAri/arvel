@@ -1,5 +1,6 @@
 """Link complete DoubleFast block implementations into pinned, otherwise stock Zstd."""
 from pathlib import Path
+import hashlib
 import os
 import platform
 import shutil
@@ -13,7 +14,25 @@ from build import ARVEL, ARCH, ROOT, fetch, run
 SHA = '37d7284556b20954e56e1ca85b80226768902e2edabd3b649e9e72c0c9012ee3'
 
 
-def build(work):
+SCHEDULES = ('Late', 'TopDown', 'BottomUp')
+
+
+def late_source(work):
+    """Reconstruct the guarded repeat probe without changing other code."""
+    path = work / 'late'
+    path.mkdir()
+    shutil.copyfile(HERE / 'arvel/block.arvel.api', path / 'block.arvel.api')
+    source = (HERE / 'arvel/block.arvel.impl').read_text()
+    load = 'rt_load_u32(let ptr +% 1 -% rep1)'
+    decl = f'            let probe = {load};\n'
+    if source.count(decl) != 1 or source.count('probe ==') != 1:
+        raise ValueError('update the late probe comparison for this source')
+    source = source[:source.index('            // Issue the repeat probe')] + source[source.index(decl) + len(decl):]
+    (path / 'block.arvel.impl').write_text(source.replace('probe ==', load + ' =='))
+    return path
+
+
+def build(work, *, paired=False):
     machine = platform.machine()
     if machine not in ('x86_64', 'aarch64'):
         raise ValueError(f'unsupported target {machine}')
@@ -42,14 +61,35 @@ def build(work):
         HERE / 'block.rs', '-o', work / 'Rust.o')
     run(sys.executable, '-m', 'ziglang', 'build-obj', '-O', 'ReleaseFast', '-fPIC',
         '-mcpu=baseline' if arm else '-mcpu=x86_64_v3', HERE / 'block.zig', '-femit-bin=Zig.o', cwd=work)
-    subprocess.run([ARVEL, 'build', HERE / 'arvel', '--lib', '--release', '--no-alloc',
-                    '--no-block', *([] if arm else ['--target-cpu=x86-64-v3']), '--out', work / 'kernel.so'],
-                   env=dict(os.environ, ARVEL_BUILD_DIR=str(work / 'obj')), cwd=ROOT, check=True)
-    obj, = (work / 'obj').glob('*/block.arvel.impl.o')
-    shutil.copyfile(obj, work / 'Arvel.o')
+    variants = ('Arvel',) + (SCHEDULES if paired else ())
+    for name in variants:
+        src = late_source(work) if name == 'Late' else HERE / 'arvel'
+        objdir = work / ('obj' if name == 'Arvel' else name + '-obj')
+        report = work / (name + '-report')
+        options = [] if arm else ['--target-cpu=x86-64-v3']
+        if paired and not arm:
+            options.extend(['--resource-report', report])
+        if name in ('TopDown', 'BottomUp'):
+            options.append('--machine-schedule=' + ('top-down' if name == 'TopDown' else 'bottom-up'))
+        subprocess.run([ARVEL, 'build', src, '--lib', '--release', '--no-alloc',
+                        '--no-block', *options, '--out', work / (name + '-kernel.so')],
+                       env=dict(os.environ, ARVEL_BUILD_DIR=str(objdir)), cwd=ROOT, check=True)
+        obj, = objdir.glob('*/block.arvel.impl.o')
+        shutil.copyfile(obj, work / (name + '.o'))
+        if paired:
+            print(name, "object", hashlib.sha256(obj.read_bytes()).hexdigest())
+        if paired and not arm:
+            print(name, (report / 'functions.tsv').read_text().strip())
+    if paired:
+        # The strategy flag must leave the program entering LLVM unchanged.
+        original_ir, = (work / 'obj').glob('*/block.arvel.impl.ll')
+        for name in ('TopDown', 'BottomUp'):
+            variant_ir, = (work / (name + '-obj')).glob('*/block.arvel.impl.ll')
+            if original_ir.read_bytes() != variant_ir.read_bytes():
+                raise ValueError(f'{name} changed input IR')
     exports = work / 'exports.map'
     exports.write_text('{ global: ZSTD_*; df_*; local: *; };\n')
-    for name in ('Arvel', 'C', 'Cpp', 'Rust', 'Zig'):
+    for name in variants + ('C', 'Cpp', 'Rust', 'Zig'):
         if name in ('C', 'Cpp'):
             parts = [original if name == 'C' else work / 'Cpp.o', work / 'observer.o']
         else:

@@ -31,12 +31,19 @@ pub enum Pgo {
     Use(PathBuf),
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum MachineSchedule {
+    TopDown,
+    BottomUp,
+}
+
 #[derive(Clone, Debug)]
 pub struct CodegenConfig {
     /// Request Clang's target-specific frame measurements for this object.
     pub stack_usage: bool,
     pub pgo: Option<Pgo>,
     pub no_loop_scans: bool,
+    pub schedule: Option<MachineSchedule>,
     pub tier: CodegenTier,
     pub opt_level: u8, // 0 for Tier1Dev, 2 or 3 for Tier2Release
     pub split_dwarf: bool,
@@ -54,6 +61,7 @@ impl CodegenConfig {
             stack_usage: false,
             pgo: None,
             no_loop_scans: false,
+            schedule: None,
             tier: CodegenTier::Tier1Dev,
             opt_level: 0,
             split_dwarf: cfg!(target_os = "linux"),
@@ -69,6 +77,7 @@ impl CodegenConfig {
             stack_usage: false,
             pgo: None,
             no_loop_scans: false,
+            schedule: None,
             tier: CodegenTier::Tier1Dev,
             opt_level: 0,
             split_dwarf: cfg!(target_os = "linux"),
@@ -84,6 +93,7 @@ impl CodegenConfig {
             stack_usage: false,
             pgo: None,
             no_loop_scans: false,
+            schedule: None,
             tier: CodegenTier::Tier2Release,
             opt_level: 3,
             split_dwarf: false,
@@ -323,6 +333,12 @@ pub fn compile_canon_module_to_obj(
     let t0 = Instant::now();
     let mut cmd = Command::new(&clang);
     cmd.args(["-x", "ir", "-c"]);
+    if let Some(direction) = cfg.schedule {
+        cmd.arg("-mllvm").arg(match direction {
+            MachineSchedule::TopDown => "-misched-topdown",
+            MachineSchedule::BottomUp => "-misched-bottomup",
+        });
+    }
     if cfg.stack_usage {
         let records = obj_path.with_extension("opt.yaml");
         for file in [obj_path.with_extension("su"), records.clone()] {

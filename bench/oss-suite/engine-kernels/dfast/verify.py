@@ -31,10 +31,10 @@ def cases(work):
     yield 'redis', source_data(work)
 
 
-def verify(work, folder):
-    libs = {name: zstd(folder / (name + '.so')) for name in NAMES}
+def verify(work, folder, names=NAMES):
+    libs = {name: zstd(folder / (name + '.so')) for name in names}
     stock = libs['Stock']
-    for name in NAMES[1:]:
+    for name in names[1:]:
         libs[name].df_calls.restype = libs[name].df_bytes.restype = ct.c_uint64
     tested = active = blocks = 0
     for label, raw in cases(work):

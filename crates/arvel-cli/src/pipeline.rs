@@ -25,6 +25,7 @@ pub struct BuildOptions {
     pub effect_roots: Vec<String>,
     pub explain_scans: bool,
     pub no_loop_scans: bool,
+    pub schedule: Option<arvel_llvm_bridge::codegen::MachineSchedule>,
     pub emit_llvm_dir: Option<PathBuf>,
     pub no_alloc: bool,
     pub tier: CodegenTier,
@@ -367,6 +368,7 @@ pub fn run_build_pipeline(
     cg_cfg.target_cpu = opts.target_cpu.clone();
     cg_cfg.pgo = opts.pgo.clone();
     cg_cfg.no_loop_scans = opts.no_loop_scans;
+    cg_cfg.schedule = opts.schedule;
     cg_cfg.pic = opts.lib_kind.is_some();
 
     for fname in type_env.sret_fns.keys() {

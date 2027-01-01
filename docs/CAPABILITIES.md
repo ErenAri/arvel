@@ -98,6 +98,20 @@ from a local allocation, including reversed addition, chained offsets and
 possible nonzero offsets through SSA joins. The verifier follows OR or XOR
 with zero, shifts by zero and AND with a constant all-ones mask. Offsets
 that cancel on every known path are accepted. Dynamic displacements still
-need caller validation. Stale
-access checks also cover the named raw loads and stores, volatile,
+need caller validation. Stale access checks also cover the named raw loads and stores, volatile,
 MMIO, shared atomic and SIMD operations listed in the verifier.
+
+### Helper functions and machine scheduling
+
+Within a Canon module, direct parameter forwarding propagates possible
+frees and known memory accesses back to callers, including through nested
+helpers. A conditional free is treated as possible. This summary does not
+track returned pointers, computed addresses inside helpers or foreign code.
+
+For native release builds, compare `--machine-schedule=top-down` and
+`--machine-schedule=bottom-up` with the default. These opt-in flags select
+an LLVM machine scheduler direction before register allocation. They depend
+on Clang support for the corresponding LLVM flags. Use `--resource-report`
+on Linux x86-64 to inspect spills, reloads and stack frames. A different
+schedule can generate identical code or increase pressure. Check workload
+timings before choosing one.
