@@ -326,6 +326,55 @@ fn accesses_memory(name: &str, index: usize) -> bool {
         || (index == 0 && matches!(slice_intrinsic(name), Some((SliceOp::Borrow, _))))
 }
 
+// Find parameters that may be returned unchanged. Walk backwards through
+// joins and calls. Each callee summary wakes only its waiting call sites.
+// The visited set bounds cycles in both the SSA graph and the call graph.
+fn returned_parameters(module: &CanonModule) -> FxHashMap<&str, FxHashSet<usize>> {
+    let mut definitions = FxHashMap::default();
+    let mut pending = Vec::new();
+    for f in &module.functions {
+        for inst in f.blocks.iter().flat_map(|b| &b.insts) {
+            definitions.insert((f.name.as_str(), inst.id), &inst.op);
+            if let CanonOp::Ret { val: Some(v) } = inst.op {
+                pending.push((f.name.as_str(), v));
+            }
+        }
+    }
+    let mut seen = FxHashSet::default();
+    let mut waiting: FxHashMap<&str, Vec<(&str, &[ValId])>> = FxHashMap::default();
+    let mut result: FxHashMap<&str, FxHashSet<usize>> = FxHashMap::default();
+    while let Some((name, value)) = pending.pop() {
+        if !seen.insert((name, value)) {
+            continue;
+        }
+        match definitions.get(&(name, value)).copied() {
+            Some(CanonOp::Param(i)) => {
+                let index = *i as usize;
+                if result.entry(name).or_default().insert(index) {
+                    for &(caller, args) in waiting.get(name).into_iter().flatten() {
+                        if let Some(&arg) = args.get(index) {
+                            pending.push((caller, arg));
+                        }
+                    }
+                }
+            }
+            Some(CanonOp::Phi { incoming }) => {
+                pending.extend(incoming.iter().map(|&(_, v)| (name, v)));
+            }
+            Some(CanonOp::Call { callee, args }) => {
+                waiting.entry(callee).or_default().push((name, args));
+                for &index in result.get(callee.as_str()).into_iter().flatten() {
+                    if let Some(&arg) = args.get(index) {
+                        pending.push((name, arg));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    result
+}
+
 // Propagate effects backwards along exact parameter forwarding edges. Each
 // (function, parameter, effect) enters the queue once, even under recursion.
 fn parameter_effects(module: &CanonModule) -> FxHashMap<(&str, usize), u8> {
@@ -370,6 +419,7 @@ const ACCESS: u8 = 2;
 
 /// Strictly verify `CanonModule` invariants (`INV-10`: zero UB, zero `undef`, explicit modes, valid CFG).
 pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyError>> {
+    let returned = returned_parameters(module);
     let effects = parameter_effects(module);
     let releases = |name: &str, i| (name == "pal_free" && i == 0)
         || effects.get(&(name, i)).is_some_and(|bits| bits & RELEASE != 0);
@@ -477,6 +527,13 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
                 CanonOp::Call { callee, .. } if callee == "pal_alloc" => {
                     allocations.insert(inst.id);
                 }
+                CanonOp::Call { callee, args } => {
+                    for &index in returned.get(callee.as_str()).into_iter().flatten() {
+                        if let Some(&arg) = args.get(index) {
+                            derived.entry(arg).or_default().push(inst.id);
+                        }
+                    }
+                }
                 CanonOp::Add { lhs, rhs, .. } | CanonOp::Sub { lhs, rhs, .. } => {
                     arithmetic.insert(inst.id, (*lhs, *rhs, matches!(inst.op, CanonOp::Sub { .. })));
                     derived.entry(*lhs).or_default().push(inst.id);
@@ -524,7 +581,7 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
                     let Some(&amount) = constants.get(&other) else { continue };
                     if subtract { delta.wrapping_sub(amount) } else { delta.wrapping_add(amount) }
                 } else {
-                    delta // phi or bitwise identity
+                    delta // phi, forwarded return or bitwise identity
                 };
                 pending.push((child, next));
             }

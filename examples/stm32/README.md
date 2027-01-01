@@ -32,7 +32,7 @@ under emulation. It does not establish interrupt latency on silicon.
 
 ## Preemptive scheduling
 
-The same boot script builds a separate image for each of three scenarios.
+The same boot script builds a separate image for each of six scenarios.
 In the positive image, two non-yielding Arvel loops share the CPU for
 eight slices. SysTick stops the timer and requests PendSV. The assembly
 entry saves r4–r11 on the process stack. Arvel checks the frame bounds,
@@ -51,9 +51,10 @@ frame, updating shared state, switching the MPU region and restoring PSP.
 DSB and ISB synchronize the MPU changes. This protects the switch on a
 single core, with no synchronization against NMI, DMA or other CPUs.
 
-In the cross-read image, task 1 reads task 0's counter. Success requires
+In four negative images, task 1 attempts to read or write either task 0's
+counter or the privileged scheduler state. Success requires
 a MemManage fault with DACCVIOL and MMARVALID set, MMFAR equal to
-0x20000400, and one switch. The next tick is deliberately left disarmed.
+0x20000400 or 0x20000018 respectively, and one switch. The next tick is deliberately left disarmed.
 The scheduler tests use QEMU instruction counting for repeatability.
 Only basic integer frames are supported. The counter shares the stack
 region, so this does not guarantee stack overflow detection.

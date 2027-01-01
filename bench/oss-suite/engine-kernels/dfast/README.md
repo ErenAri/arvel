@@ -183,3 +183,10 @@ Compare the same seed and round on one host. Identical object hashes are
 a noise control. Linux x86-64 also prints per-function resource reports.
 The unmodified six-library suite remains available via build_blocks.py.
 See [LLVM's scheduler](https://github.com/llvm/llvm-project/blob/llvmorg-18.1.8/llvm/lib/CodeGen/MachineScheduler.cpp).
+
+The standalone probe also measures Literal32, an experimental pair of
+16-byte copies for 17–32 literal bytes. Both accesses stay inside the
+literal span. Overlapping destination bytes receive the same values.
+Eight extra periodic inputs exercise sizes around both thresholds, for
+219 input/level pairs including 127 active pairs and 1,447 blocks per
+replacement. The default kernel retains its original copy strategy.

@@ -11,6 +11,8 @@ on:
       - 'crates/**'
       - 'runtime/**'
       - 'examples/byte-scans/**'
+      - 'examples/native-migration/**'
+      - 'tools/import_c_api.py'
       - 'examples/rv64-kernel/**'
       - 'examples/system-kernel/**'
       - 'examples/rv64-tasks/**'
@@ -36,6 +38,10 @@ jobs:
           cargo build --locked --release -p arvel-cli
           bash bench/native-probe/operators.sh "$RUNNER_TEMP/operators"
           bash bench/native-probe/run.sh "$RUNNER_TEMP/probe"
+      - name: Exercise C and C++ migration, ABI checks and rollback
+        run: |
+          python3 -m pip install meson==1.7.2 ninja==1.11.1.4
+          bash examples/native-migration/test.sh
       - name: Verify and measure Zstandard DoubleFast
         run: |
           set -o pipefail

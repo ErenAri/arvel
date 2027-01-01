@@ -1,6 +1,12 @@
 # ARVEL — Arenas, Regions, Value Exclusivity, and Leaf-compilation
 
-**ARVEL** is a GC-free, memory-safe, self-hosting systems programming language built for **Embedded & In-Memory Data-Oriented Engines** (Columnar OLAP/Query Engines, Hybrid AI CPU/RAM Data Infrastructure, Durable `io_uring` WAL-KV Storage Engines, and 1M–10M+ LOC Compiler Toolchains). It combines Mutable Value Semantics (MVS), first-class `@soa struct` + 32-byte SIMD-aligned generational `SoaArena[T]` with zero-sync `freeze` scopes, `sink`-leased `CancelToken`-safe `io_uring`, strict `.arvel.api`/`.arvel.impl` leaf compilation with zero-overhead C-ABI `.so`/`.h` embedding, and a dual-tier LLVM backend (`TPDE-LLVM` Tier-1 dev + `LLVM -O3` Tier-2 release).
+**Arvel** is a systems programming language for native applications and
+freestanding software. Its Rust/LLVM compiler checks selected lifetimes
+and resource contracts. Raw addresses and foreign calls require caller
+validation. A separate bootstrap compiler implements a smaller subset.
+
+Try the [C and C++ migration example](examples/native-migration/README.md)
+or read the [native interface profile](docs/spec/native-v1.md).
 
 ---
 

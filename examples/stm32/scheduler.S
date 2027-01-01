@@ -35,8 +35,8 @@ zero:
     str r2, [r0, #32]
     ldr r1, =fail
     str r1, [r0, #52]
-#ifdef CROSS_READ
-    ldr r1, =cross_read
+#ifdef FAULT_ADDRESS
+    ldr r1, =probe_access
 #elif defined(STALL)
     ldr r1, =stall
 #else
@@ -84,10 +84,16 @@ zero:
     b fail
 stall:
     b stall
-cross_read:
-    ldr r0, =0x20000400
+#ifdef FAULT_ADDRESS
+probe_access:
+    ldr r0, =FAULT_ADDRESS
+#ifdef FAULT_WRITE
+    str r1, [r0]
+#else
     ldr r1, [r0]
+#endif
     b fail
+#endif
 
 // r0 is inside the next task's region. Only privileged handlers can
 // access the default map. Keep the update inside the masked switch.
@@ -106,13 +112,13 @@ map_task:
     bx lr
 .thumb_func
 memory_fault:
-#ifdef CROSS_READ
+#ifdef FAULT_ADDRESS
     ldr r0, =0xe000ed28
     ldr r1, [r0]
     cmp r1, #0x82
     bne fail
     ldr r1, [r0, #12]
-    ldr r0, =0x20000400
+    ldr r0, =FAULT_ADDRESS
     cmp r0, r1
     beq success
 #endif
@@ -130,7 +136,7 @@ pend_sv:
     beq success
     mov r4, r0
     bl map_task
-#ifndef CROSS_READ
+#ifndef FAULT_ADDRESS
     bl arm_slice
 #endif
     mov r0, r4

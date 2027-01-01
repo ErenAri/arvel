@@ -618,6 +618,10 @@ fn parameter_effects_follow_forwarded_arguments() {
     let dir = uniq_dir("helper_effects");
     let api = "api module t::helpers;\npub fn main() -> i64;\n";
     for (body, ok) in [
+        ("let a = relay(let p); release(let p); return inspect(let a);", false),
+        ("release(let relay(let p +% 1)); return 0;", false),
+        ("let q = pal_alloc(let 8); let a = select_ptr(let p, let q); release(let a); return inspect(let q);", false),
+        ("let q = pal_alloc(let 8); release(let relay(let q)); release(let p); return 0;", true),
         ("release(let p); return inspect(let p);", false),
         ("release(let p +% 1); return 0;", false),
         ("if p != 0 { release(let p); } pal_free(let p); return 0;", false),
@@ -625,6 +629,9 @@ fn parameter_effects_follow_forwarded_arguments() {
         ("let v = inspect(let p); release(let p); return v;", true),
     ] {
         write_arvel_pkg(&dir, api, &format!(r#"impl module t::helpers;
+priv fn relay(let a: i64) -> i64 {{ return second_arg(let 1, let a); }}
+priv fn second_arg(let n: i64, let a: i64) -> i64 {{ return a; }}
+priv fn select_ptr(let a: i64, let b: i64) -> i64 {{ return if a != 0 {{ a }} else {{ b }}; }}
 priv fn drop_arg(let n: i64, let a: i64) -> i64 {{ pal_free(let a); return n; }}
 priv fn release(let a: i64) -> i64 {{ return drop_arg(let 1, let a); }}
 priv fn inspect(let a: i64) -> i64 {{ return pal_load_u8(let a); }}
