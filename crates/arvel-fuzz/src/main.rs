@@ -160,17 +160,19 @@ fn gen_program(id: usize, rng: &mut Rng) -> (String, String) {
 /// Cycle through arithmetic, stale generation, pin and access-width traps.
 fn gen_trap_program(id: usize, kind: usize) -> (String, String, i32) {
     let api = format!("api module fuzz_trap::t_{id};\npub fn main() -> i64;\n");
-    if kind % 10 >= 3 {
-        let width = [8, 9, 15, 16, 23, 31, 32][(id / 10 + kind) % 7];
+    if kind % 12 >= 3 {
+        let width = [8, 9, 15, 16, 23, 31, 32][(id / 12 + kind) % 7];
         let end = width / 8;
-        let op = match kind % 10 {
+        let op = match kind % 12 {
             3 => "rt_arena_get_pinned(let ar, let -1, let 0)".to_owned(),
             4 => "rt_arena_get_pinned_ptr(let ar, let 4294967296)".to_owned(),
             5 => "rt_arena_remove(let ar, let h); rt_arena_get_pinned(let ar, let pin, let 0)".to_owned(),
             6 => format!("rt_arena_get_pinned(let ar, let pin, let {end})"),
             7 => format!("rt_arena_get(let ar, let h, let {end})"),
             8 => "rt_arena_set(let ar, let h, let 4294967296, let 0)".to_owned(),
-            _ => "rt_arena_get(let ar, let h, let -1)".to_owned(),
+            9 => "rt_arena_get(let ar, let h, let -1)".to_owned(),
+            10 => "rt_arena_remove(let ar, let h); rt_arena_insert4(let ar, let 7, let 0, let 0, let 0); rt_arena_get(let ar, let h, let 0)".to_owned(),
+            _ => "rt_arena_set(let ar, let h, let -1, let 0)".to_owned(),
         };
         let imp = format!("impl module fuzz_trap::t_{id};
 fn main() -> i64 {{
@@ -182,7 +184,7 @@ fn main() -> i64 {{
 }}\n");
         return (api, imp, 103);
     }
-    let (body, expected_exit) = match kind % 10 {
+    let (body, expected_exit) = match kind % 12 {
         0 => (
             "    var x: i64 = 9223372036854775807;\n    var y: i64 = 1;\n    x + y\n",
             101,

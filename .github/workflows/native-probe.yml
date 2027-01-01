@@ -30,10 +30,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.101.0"
       - run: |
           sudo apt-get update
-          sudo apt-get install -y clang mold
+          sudo apt-get install -y clang clang-18 gcc-13 g++-13 mold
           python3 -m pip install ziglang==0.14.1
           cargo build --locked --release -p arvel-cli
           bash bench/native-probe/operators.sh "$RUNNER_TEMP/operators"
@@ -116,8 +118,9 @@ jobs:
             ${{ runner.temp }}/rv64/*.log
             ${{ runner.temp }}/rv64/*.txt
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: probe-${{ runner.arch }}
           path: |
             ${{ runner.temp }}/probe/host.txt
-            ${{ runner.temp }}/probe/timings.csv
+            ${{ runner.temp }}/probe/*.csv
