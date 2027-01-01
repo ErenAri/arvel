@@ -310,8 +310,71 @@ pub enum CanonVerifyError {
     InvalidBlockId { fn_name: String, block: u32 },
 }
 
+fn accesses_memory(name: &str, index: usize) -> bool {
+    let count = match name {
+        "pal_memcpy" | "pal_memmove" | "simd_q4_q8_dot_blocks" | "simd_q4_panel8"
+        | "simd_u8x32_match" | "simd_f32_dot32_blocks" => 2,
+        "rt_load_u64_le" | "rt_load_u32" | "rt_store_u32" | "rt_store_u64_le"
+        | "rt_store_i64" | "rt_volatile_read64" | "rt_volatile_write64"
+        | "rt_mmio_read32" | "rt_mmio_write32" | "rt_mmio_read8" | "rt_mmio_write8"
+        | "rt_shared_add64" | "rt_shared_read64" | "simd_popcount512_blocks"
+        | "simd_u8x32_eq_mask" => 1,
+        name if name.starts_with("pal_load_") || name.starts_with("pal_store_") => 1,
+        _ => 0,
+    };
+    index < count || (name == "simd_q4_panel8" && index == 3)
+        || (index == 0 && matches!(slice_intrinsic(name), Some((SliceOp::Borrow, _))))
+}
+
+// Propagate effects backwards along exact parameter forwarding edges. Each
+// (function, parameter, effect) enters the queue once, even under recursion.
+fn parameter_effects(module: &CanonModule) -> FxHashMap<(&str, usize), u8> {
+    let mut callers: FxHashMap<_, Vec<_>> = FxHashMap::default();
+    let mut todo = Vec::new();
+    for f in &module.functions {
+        let params: FxHashMap<_, _> = f.blocks.iter().flat_map(|b| &b.insts)
+            .filter_map(|inst| match inst.op {
+                CanonOp::Param(i) => Some((inst.id, i as usize)),
+                _ => None,
+            }).collect();
+        for inst in f.blocks.iter().flat_map(|b| &b.insts) {
+            let CanonOp::Call { callee, args } = &inst.op else { continue };
+            for (i, arg) in args.iter().enumerate() {
+                let Some(&param) = params.get(arg) else { continue };
+                let caller = (f.name.as_str(), param);
+                if callee == "pal_free" && i == 0 {
+                    todo.push((caller, RELEASE));
+                } else if accesses_memory(callee, i) {
+                    todo.push((caller, ACCESS));
+                } else {
+                    callers.entry((callee.as_str(), i)).or_default().push(caller);
+                }
+            }
+        }
+    }
+    let mut effects = FxHashMap::default();
+    while let Some((key, effect)) = todo.pop() {
+        let flags = effects.entry(key).or_insert(0);
+        if *flags & effect == 0 {
+            *flags |= effect;
+            for &caller in callers.get(&key).into_iter().flatten() {
+                todo.push((caller, effect));
+            }
+        }
+    }
+    effects
+}
+
+const RELEASE: u8 = 1;
+const ACCESS: u8 = 2;
+
 /// Strictly verify `CanonModule` invariants (`INV-10`: zero UB, zero `undef`, explicit modes, valid CFG).
 pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyError>> {
+    let effects = parameter_effects(module);
+    let releases = |name: &str, i| (name == "pal_free" && i == 0)
+        || effects.get(&(name, i)).is_some_and(|bits| bits & RELEASE != 0);
+    let reads = |name: &str, i| accesses_memory(name, i)
+        || effects.get(&(name, i)).is_some_and(|bits| bits & ACCESS != 0);
     let mut errs = Vec::new();
     for f in &module.functions {
         if f.blocks.is_empty() {
@@ -508,11 +571,12 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
                             break;
                         }
                         live_frees.remove(&inst.id);
-                        if let CanonOp::Call { callee, args } = &inst.op
-                            && callee == "pal_free" && let Some(addr) = args.first()
-                            && let Some(owners) = roots.get(addr)
-                        {
-                            live_frees.extend(owners.iter().copied());
+                        if let CanonOp::Call { callee, args } = &inst.op {
+                            for (i, addr) in args.iter().enumerate() {
+                                if releases(callee, i) && let Some(owners) = roots.get(addr) {
+                                    live_frees.extend(owners.iter().copied());
+                                }
+                            }
                         }
                     }
                     if live_frees != outgoing[id] {
@@ -697,25 +761,15 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
                 };
                 let mut accepts_borrow = false;
                 if let CanonOp::Call { callee, args } = &inst.op {
-                    let memory_args = match callee.as_str() {
-                        "pal_memcpy" | "pal_memmove" | "simd_q4_q8_dot_blocks" | "simd_q4_panel8"
-                        | "simd_u8x32_match" | "simd_f32_dot32_blocks" => 2,
-                        "rt_load_u64_le" | "rt_load_u32" | "rt_store_u32" | "rt_store_u64_le"
-                        | "rt_store_i64" | "rt_volatile_read64" | "rt_volatile_write64"
-                        | "rt_mmio_read32" | "rt_mmio_write32" | "rt_mmio_read8" | "rt_mmio_write8"
-                        | "rt_shared_add64" | "rt_shared_read64" | "simd_popcount512_blocks"
-                        | "simd_u8x32_eq_mask" => 1,
-                        name if name.starts_with("pal_load_") || name.starts_with("pal_store_") => 1,
-                        _ => 0,
-                    };
                     let stale = |addr: &ValId| expired(addr, &freed);
-                    if args.iter().take(memory_args).any(stale)
-                        || (callee == "simd_q4_panel8" && args.get(3).is_some_and(stale))
+                    if args.iter().enumerate().any(|(i, addr)| reads(callee, i) && stale(addr))
                     {
                         errs.push(invalid("memory access after pal_free"));
                     }
-                    if callee == "pal_free" && let Some(&addr) = args.first()
-                    {
+                    for (i, &addr) in args.iter().enumerate() {
+                        if !releases(callee, i) {
+                            continue;
+                        }
                         if offsets.get(&addr).is_some_and(|ds| ds.iter().any(|&d| d != 0)) {
                             errs.push(invalid("pal_free requires the original allocation address"));
                         }

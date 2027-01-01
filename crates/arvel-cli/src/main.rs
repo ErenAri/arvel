@@ -131,7 +131,7 @@ fn print_usage() {
     eprintln!("  arvel parse  [dir-or-file] [--timings] [--threads N]");
     eprintln!("  arvel check  [dir-or-file] [--daemon] [--locked] [--timings] [--incremental-stats] [--bench-edit] [--threads N]");
     eprintln!("  arvel build <dir> --release --freestanding=<riscv64|aarch64|thumbv7m> --out <file.o>");
-    eprintln!("  arvel build  [dir-or-file] [--release] [--lib [--no-alloc] [--no-block] [--effect-root <export>...]] [--resource-report <dir>] [--explain-scans] [--no-loop-scans] [--crate-type=cdylib|staticlib] [--emit-c-header <path.h>] [--emit-llvm-dir <dir>] [--locked] [--tier1|--tier2] [-g] [--timings] [--out <exe>] [--threads N]");
+    eprintln!("  arvel build  [dir-or-file] [--release] [--lib [--no-alloc] [--no-block] [--effect-root <export>...]] [--resource-report <dir>] [--explain-scans] [--no-loop-scans] [--machine-schedule=top-down|bottom-up] [--crate-type=cdylib|staticlib] [--emit-c-header <path.h>] [--emit-llvm-dir <dir>] [--locked] [--tier1|--tier2] [-g] [--timings] [--out <exe>] [--threads N]");
     eprintln!("  arvel run    [dir-or-file] [--release] [--locked] [--tier1|--tier2] [--timings]");
     eprintln!("  Linux release builds: --profile-generate or --profile-use <merged.profdata>");
     eprintln!("  arvel test   [dir-or-file] [--release] [--locked]");
@@ -266,6 +266,7 @@ fn run_cli() -> ExitCode {
     let mut effect_roots = Vec::new();
     let mut resource_report = None;
     let mut explain_scans = false;
+    let mut schedule = None;
     let mut no_loop_scans = false;
     let mut release = false;
     let mut debug_info = false;
@@ -334,6 +335,8 @@ fn run_cli() -> ExitCode {
                 effect_roots.push(name.clone());
             }
             "--explain-scans" => explain_scans = true,
+            "--machine-schedule=top-down" => schedule = Some(arvel_llvm_bridge::codegen::MachineSchedule::TopDown),
+            "--machine-schedule=bottom-up" => schedule = Some(arvel_llvm_bridge::codegen::MachineSchedule::BottomUp),
             "--no-loop-scans" => no_loop_scans = true,
             "--emit-llvm-dir" => {
                 i += 1;
@@ -439,6 +442,12 @@ fn run_cli() -> ExitCode {
         i += 1;
     }
 
+    if schedule.is_some() && (cmd != "build" || !release || debug_info || bench_edit
+        || tier_override == Some(CodegenTier::Tier1Dev) || freestanding.is_some() || check_only)
+    {
+        eprintln!("--machine-schedule requires a native release build");
+        return ExitCode::FAILURE;
+    }
     if freestanding.is_some() {
         if cmd != "build" || !release || tier_override == Some(CodegenTier::Tier1Dev)
             || bench_edit || debug_info || target_cpu.is_some() || pgo.is_some()
@@ -825,6 +834,7 @@ fn run_cli() -> ExitCode {
                 resource_report,
                 explain_scans,
                 no_loop_scans,
+                schedule,
                 emit_llvm_dir,
                 out_exe,
                 target_cpu,

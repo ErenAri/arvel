@@ -56,24 +56,30 @@ for family in f1 f2f4; do
 done
 
 ARVEL_BUILD_DIR="$out/tasks-build" "$arvel" build "$here/tasks" --release --freestanding=thumbv7m --no-alloc --out "$out/tasks.o"
-for variant in scheduler stalled; do
+for variant in scheduler stalled cross-read; do
     flags=()
     slices=8
     expected=0
     if [[ $variant == stalled ]]; then flags=(-DSTALL); slices=2; expected=1; fi
+    if [[ $variant == cross-read ]]; then flags=(-DCROSS_READ); slices=1; fi
     "${CLANG:-clang}" --target=thumbv7m-none-eabi -mcpu=cortex-m3 "${flags[@]}" -c "$here/scheduler.S" -o "$out/$variant.o"
     "${LD_LLD:-ld.lld}" --gc-sections --no-undefined -T "$here/memory.ld" "$out/$variant.o" "$out/tasks.o" -o "$out/$variant.elf"
     test -z "$(nm -u "$out/$variant.elf")"
     for board in stm32vldiscovery netduino2 netduinoplus2 olimex-stm32-h405; do
         log="$out/$board-$variant"
         rc=0
-        timeout 10 qemu-system-arm -M "$board" -display none -monitor none -serial stdio -nic none \
+        timeout 10 qemu-system-arm -icount shift=3,sleep=off -M "$board" -display none -monitor none -serial stdio -nic none \
             -d int -D "$log.trace" -semihosting-config enable=on,target=native \
             -kernel "$out/$variant.elf" </dev/null >"$log.log" || rc=$?
         test "$rc" = "$expected"
         test "$(grep -c 'taking pending .*exception 15$' "$log.trace")" -eq "$slices"
         test "$(grep -c 'taking pending .*exception 14$' "$log.trace")" -eq "$slices"
-        test "$(grep -c 'magic PC fffffffd previous exception 14$' "$log.trace")" -eq "$((slices - 1))"
+        returns=$((slices - 1))
+        if [[ $variant == cross-read ]]; then
+            returns=1
+            test "$(grep -c 'taking pending .*exception 4$' "$log.trace")" -eq 1
+        fi
+        test "$(grep -c 'magic PC fffffffd previous exception 14$' "$log.trace")" -eq "$returns"
         echo "$board $variant passed"
     done
 done
