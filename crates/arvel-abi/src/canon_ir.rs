@@ -402,6 +402,7 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
         // execution of an allocation in a loop starts a fresh lifetime.
         let mut allocations = FxHashSet::default();
         let mut offsets = FxHashMap::default();
+        let mut derived: FxHashMap<ValId, Vec<ValId>> = FxHashMap::default();
         for inst in f.blocks.iter().flat_map(|b| &b.insts) {
             match &inst.op {
                 CanonOp::Call { callee, .. } if callee == "pal_alloc" => {
@@ -409,8 +410,32 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
                 }
                 CanonOp::Add { lhs, .. } | CanonOp::Sub { lhs, .. } => {
                     offsets.insert(inst.id, *lhs);
+                    derived.entry(*lhs).or_default().push(inst.id);
+                    if let CanonOp::Add { rhs, .. } = &inst.op {
+                        derived.entry(*rhs).or_default().push(inst.id);
+                    }
+                }
+                CanonOp::Phi { incoming } => {
+                    for &(_, source) in incoming {
+                        derived.entry(source).or_default().push(inst.id);
+                    }
                 }
                 _ => {}
+            }
+        }
+        // Propagate each local allocation through offsets and SSA joins.
+        // Each (value, allocation) pair enters the worklist at most once,
+        // including for loop-carried pointers with cyclic phi inputs.
+        let mut roots: FxHashMap<ValId, FxHashSet<ValId>> = FxHashMap::default();
+        for &root in &allocations {
+            roots.entry(root).or_default().insert(root);
+            let mut todo = vec![root];
+            while let Some(value) = todo.pop() {
+                for &child in derived.get(&value).into_iter().flatten() {
+                    if roots.entry(child).or_default().insert(root) {
+                        todo.push(child);
+                    }
+                }
             }
         }
         let base = |mut addr| {
@@ -442,9 +467,9 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
                         live_frees.remove(&inst.id);
                         if let CanonOp::Call { callee, args } = &inst.op
                             && callee == "pal_free" && let Some(addr) = args.first()
-                            && allocations.contains(addr)
+                            && let Some(owners) = roots.get(addr)
                         {
-                            live_frees.insert(*addr);
+                            live_frees.extend(owners.iter().copied());
                         }
                     }
                     if live_frees != outgoing[id] {
@@ -623,6 +648,10 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
                     fn_name: f.name.clone(), inst: inst.id, detail,
                 };
                 freed.remove(&inst.id);
+                let expired = |addr: &ValId, dead: &FxHashSet<ValId>| {
+                    dead.contains(addr) || dead.contains(&base(*addr))
+                        || roots.get(addr).is_some_and(|owners| !owners.is_disjoint(dead))
+                };
                 let mut accepts_borrow = false;
                 if let CanonOp::Call { callee, args } = &inst.op {
                     let memory_args = match callee.as_str() {
@@ -630,16 +659,21 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
                         name if name.starts_with("pal_load_") || name.starts_with("pal_store_") => 1,
                         _ => 0,
                     };
-                    let expired = |addr: &ValId| freed.contains(addr) || freed.contains(&base(*addr));
-                    if args.iter().take(memory_args).any(expired)
-                        || (callee == "simd_q4_panel8" && args.get(3).is_some_and(expired))
+                    let stale = |addr: &ValId| expired(addr, &freed);
+                    if args.iter().take(memory_args).any(stale)
+                        || (callee == "simd_q4_panel8" && args.get(3).is_some_and(stale))
                     {
                         errs.push(invalid("memory access after pal_free"));
                     }
                     if callee == "pal_free" && let Some(&addr) = args.first()
-                        && !freed.insert(addr)
                     {
-                        errs.push(invalid("duplicate pal_free on the same address"));
+                        if expired(&addr, &freed) {
+                            errs.push(invalid("possible duplicate pal_free through an alias"));
+                        }
+                        freed.insert(addr);
+                        if let Some(owners) = roots.get(&addr) {
+                            freed.extend(owners.iter().copied());
+                        }
                     }
                     if let Some((op, kind)) = slice_intrinsic(callee) {
                         let n = if op == SliceOp::Len { 1 } else { 2 };
@@ -655,15 +689,13 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
                         } else if accepts_borrow {
                             match borrows.get(&args[0]) {
                                 Some(&(actual, addr)) if actual == kind => {
-                                    if freed.contains(&addr) || freed.contains(&base(addr)) {
+                                    if expired(&addr, &freed) {
                                         errs.push(invalid("slice used after pal_free"));
                                     }
                                 }
                                 _ => errs.push(invalid("expected a local borrow with matching element type")),
                             }
-                        } else if freed.contains(&args[0])
-                            || freed.contains(&base(args[0]))
-                        {
+                        } else if expired(&args[0], &freed) {
                             errs.push(invalid("cannot borrow storage after pal_free"));
                         }
                     }

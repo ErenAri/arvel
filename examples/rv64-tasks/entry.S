@@ -35,29 +35,35 @@ bad:
     ecall
 // The scheduler returns the parent here after the child retires.
 collect:
-    li a7, 3
-    li a6, 1
+    // s3 is the generation just retired. Check status and reject a stale reap.
+    li a7, 5
+    mv a6, s3
     jal ra, gate
-    li t0, 2
-    beq s3, t0, collect_second
-    li t0, 1
+    li t0, 3
     bne a0, t0, bad
+    li a7, 3
+    addi a6, s3, -1
     jal ra, gate
     bnez a0, bad
+    mv a6, s3
+    jal ra, gate
+    bne a0, s3, bad
+    jal ra, gate
+    bnez a0, bad
+    li t0, GENERATIONS
+    beq s3, t0, finish
     li a7, 1
     jal ra, gate
-    li t0, 2
+    addi a6, s3, 1
+    bne a0, a6, bad
+    li a7, 5
+    jal ra, gate
+    li t0, 1
     bne a0, t0, bad
     li a7, 2
     jal ra, gate
     j run
-collect_second:
-    // Generation one's stale handle must not reap generation two.
-    bnez a0, bad
-    li a6, 2
-    jal ra, gate
-    li t0, 2
-    bne a0, t0, bad
+finish:
     li a7, 4
     jal ra, gate
     j bad
@@ -245,8 +251,9 @@ start_timer:
     li t2, 1
     bne t1, t2, fail
     ld t1, 64(t0)
+    li t2, 1
+    beq t1, t2, arm
     li t2, 2
-    bne t1, t2, arm
     sd t2, 48(t0)
 arm:
     mv a0, s0
@@ -324,12 +331,12 @@ complete:
     li t0, 32768
     add t0, s1, t0
     ld t1, 40(t0)
-    li t2, 3
+    li t2, GENERATIONS+1
     bne t1, t2, fail
     ld t1, 48(t0)
     bnez t1, fail
     ld t1, 64(t0)
-    li t2, 2
+    li t2, GENERATIONS
     bne t1, t2, fail
     // Inspect all reclaimed words, including the saved register frame.
     li t1, 16384

@@ -12,7 +12,7 @@ from time import perf_counter_ns
 from run import Engines, I, N, P, source_data, zstd
 
 
-def capture(work, model_path, engines):
+def capture(work, model_path, engines, *, decode=False):
     import llama_cpp
     records = {'prefix': [], 'dot': []}
     # Intern identical ranges so repeated vectors share storage. Preserve
@@ -58,15 +58,18 @@ def capture(work, model_path, engines):
         out = ct.create_string_buffer(lib.ZSTD_compressBound(len(raw)))
         if lib.ZSTD_compress(out, len(out), source, len(raw), 3) > len(out):
             raise ValueError('Zstandard capture failed')
+        # Large batched models can bypass the vector-dot hook entirely.
+        # Keep prefill as the default and require explicit decode selection.
         with closing(llama_cpp.Llama(model_path=str(model_path), n_ctx=256, n_threads=1,
+                                     n_batch=1 if decode else 256,
                                      n_threads_batch=1, logits_all=True, verbose=False)) as model:
             tokens = model.tokenize(b'Once upon a time, there was a very small bird. '*20)[:128]
             model.reset()
-            model.eval(tokens)
+            model.eval(tokens[:16] if decode else tokens)
     finally:
         engines.choose('Stock')
     if errors or not all(records.values()):
-        raise ValueError((errors[:1], 'trace cannot be replayed'))
+        raise ValueError((errors[:1], {k: len(v) for k, v in records.items()}, 'trace cannot be replayed'))
     print('first mismatch before byte 32', sum(r < 32 for _, _, _, r in records['prefix']))
     print('dot sizes', Counter(n for _, _, n, _ in records['dot']))
     return records, (source, buffers)

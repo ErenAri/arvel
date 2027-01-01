@@ -314,6 +314,12 @@ fn rv_syscall(let arena: i64, let code: i64, let number: i64, let handle: i64) -
     let live = state +% 48;
     let generation = state +% 64;
     let id = rt_volatile_read64(let generation);
+    if number == 5 {
+        if handle == id && id > 0 {
+            return rt_volatile_read64(let live);
+        }
+        return 0;
+    }
     if number == 3 {
         // Only a retired child with the matching generation can be reaped.
         if rt_volatile_read64(let live) != 3 || handle != id {
@@ -332,7 +338,8 @@ fn rv_syscall(let arena: i64, let code: i64, let number: i64, let handle: i64) -
         rt_volatile_write64(let live, let 0);
         return id;
     }
-    if number != 1 || id >= 2 {
+    // Retire the slot permanently instead of wrapping a stale handle.
+    if number != 1 || id == 9223372036854775807 {
         return 0;
     }
     if rt_volatile_read64(let live) != 0 {
@@ -345,8 +352,8 @@ fn rv_syscall(let arena: i64, let code: i64, let number: i64, let handle: i64) -
     rt_volatile_write64(let frame, let 4096);
     rt_volatile_write64(let frame +% 16, let 12288);
     rt_volatile_write64(let frame +% 88, let 1);
-    if id == 1 {
-        // A second run stays with the new owner. Preserve the fault count.
+    if id != 0 {
+        // Each subsequent run stays with the new owner. Preserve the fault count.
         rt_volatile_write64(let arena +% 12288, let 0);
         rt_volatile_write64(let state +% 16, let 0);
         rt_volatile_write64(let state +% 24, let 0);

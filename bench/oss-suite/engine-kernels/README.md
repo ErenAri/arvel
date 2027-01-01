@@ -1,5 +1,7 @@
 # Internal kernel comparisons
 
+See the [FP32 and DoubleFast follow-up](alias-run/README.md) for repeat measurements and the single-token profiling option.
+
 See the [packed llama.cpp trial, Zstandard counters and four-engine repeat](quantized/README.md).
 
 The [scheduling experiment](scheduling/README.md) combines `--with-control`

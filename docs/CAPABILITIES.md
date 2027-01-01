@@ -75,3 +75,22 @@ whole-library rejection, missing names and private roots.
 For the [roadmap](https://github.com/ErenAri/arvel/issues/2), update each row
 with a reproducer and tested revision when its scope changes. Prioritize
 the raw pointer and foreign call boundary before broadening safety claims.
+
+## Local pointer lifetime checks
+
+The [canonical verifier](../crates/arvel-abi/src/canon_ir.rs) follows
+`pal_alloc` results through either operand of addition, the address
+operand of subtraction and incoming values of SSA phi nodes. At a join
+it retains all possible local owners. Freeing through a derived value
+marks the possible owners as freed. Subsequent checked accesses through
+any alias can then fail compilation. The check covers typed slice use,
+selected PAL loads, stores and copies, and packed Q4 operations.
+
+Run `cargo test --release -p arvel-cli --test v5_perf_breakthrough_suite numeric_slice_kind_bounds_and_local_free_are_checked`
+for rejection cases. The loop fixture `loop_allocation_starts_a_new_lifetime`
+checks that a newly executed allocation starts fresh.
+
+This analysis is conservative at joins. It can reject correlated branches
+that select disjoint allocations. Raw addresses recovered from memory,
+foreign calls, other integer transforms and arbitrary pointer provenance
+remain outside its guarantees. It does not validate interior frees.

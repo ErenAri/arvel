@@ -53,8 +53,8 @@ def compression(work, folder, rng, rows, seed, names=('Stock', 'Control', 'Arvel
         print('compression', label, {k: median(v) for k, v in results.items()})
 
 
-def run(work, model, output, seed, double_fast=None):
-    traces, keepalive = capture(work, model, Engines(work))
+def run(work, model, output, seed, double_fast=None, *, decode=False):
+    traces, keepalive = capture(work, model, Engines(work), decode=decode)
     libs = {name: ct.CDLL(str(work / (name + '.so'))) for name in ('Control', 'Arvel')}
     counter = ct.CDLL(str(work / 'counters.so')).count_replay
     counter.argtypes = [P, P, N, ct.c_uint, ct.POINTER(ct.c_uint64)]
@@ -93,5 +93,7 @@ if __name__ == '__main__':
     parser.add_argument('output', type=Path)
     parser.add_argument('--seed', type=int, required=True)
     parser.add_argument('--double-fast', type=Path, help='count complete level-3 compressions too')
+    parser.add_argument('--decode', action='store_true',
+                        help='capture 16 tokens one at a time instead of batched prefill')
     args = parser.parse_args()
-    run(args.work.resolve(), args.model, args.output, args.seed, args.double_fast)
+    run(args.work.resolve(), args.model, args.output, args.seed, args.double_fast, decode=args.decode)

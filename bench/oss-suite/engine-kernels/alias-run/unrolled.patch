@@ -1,0 +1,38 @@
+--- a/bench/oss-suite/engine-kernels/arvel/kernels.arvel.impl
++++ b/bench/oss-suite/engine-kernels/arvel/kernels.arvel.impl
+@@ -177,3 +177,3 @@
+     // Keep four independent FMA chains and one shared horizontal reduction.
+-    let total = simd_f32_dot32_blocks(let x, let y, let n >> 5);
++    let total = short_dot_blocks(let x, let y, let n >> 5);
+     if (n & 31) == 0 {
+@@ -201 +201,30 @@
+ }
++
++// Give the backend a constant trip count for short rows up to 255 values.
++// Preserve the same four FMA chains and the ordered scalar tail.
++priv fn short_dot_blocks(let x: i64, let y: i64, let blocks: i64) -> i64 {
++    if blocks < 8 {
++        if blocks == 1 {
++            return simd_f32_dot32_blocks(let x, let y, let 1);
++        }
++        if blocks == 2 {
++            return simd_f32_dot32_blocks(let x, let y, let 2);
++        }
++        if blocks == 3 {
++            return simd_f32_dot32_blocks(let x, let y, let 3);
++        }
++        if blocks == 4 {
++            return simd_f32_dot32_blocks(let x, let y, let 4);
++        }
++        if blocks == 5 {
++            return simd_f32_dot32_blocks(let x, let y, let 5);
++        }
++        if blocks == 6 {
++            return simd_f32_dot32_blocks(let x, let y, let 6);
++        }
++        if blocks == 7 {
++            return simd_f32_dot32_blocks(let x, let y, let 7);
++        }
++    }
++    return simd_f32_dot32_blocks(let x, let y, let blocks);
++}
