@@ -147,3 +147,27 @@ Raw CSVs include wall time, process CPU time, sizes and frame digest.
 The workflow uploads these with compiler and host details. Timings on
 a shared runner are observations, not regression thresholds. The
 correctness checks are required for CI success.
+
+### Repeat probe scheduling
+
+The [raw Linux x86-64 counters](results/probe/cycles.csv) compare stock
+Zstandard 1.5.7, Control (Arvel at 71c09b4) and Early (the repeat load
+before the table writes). Each seed shuffles the three implementations
+over 21 rounds of the level-3 Redis corpus in counters.py, pinned to CPU 2
+on an i5-9400F under WSL. All three use the same upstream objects.
+Across 105 frames per implementation the medians were 111,068,164,
+111,413,229 and 110,936,448 cycles respectively. Early led Control on
+four seed medians and Stock on two. The small differences do not
+establish a consistent speed advantage.
+
+With Clang 18.1.3 targeting x86-64-v3, LLVM reported 21 spills in both
+builds and 79 vs 61 reloads. Static stack usage fell from 200 to 184
+bytes. To inspect a host.py output directory, run this from its blocks
+subdirectory with the same Clang used to build Arvel's object.
+
+```bash
+clang -O3 -march=x86-64-v3 -fPIC -c -x ir obj/*/block.arvel.impl.ll \
+  -o probe.o -Wno-override-module -fstack-usage -fsave-optimization-record \
+  -foptimization-record-passes=regalloc
+cmp Arvel.o probe.o && cat probe.su && grep -A15 SpillReloadCopies probe.opt.yaml
+```

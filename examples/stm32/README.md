@@ -29,3 +29,21 @@ and an empty UART log. A timeout fails both variants. An allocating
 handler must be rejected by the function's own @no_alloc contract
 without the whole-build flag. This checks a specific Thumb handler
 under emulation. It does not establish interrupt latency on silicon.
+
+## Preemptive scheduling
+
+The same boot script builds a separate image for each of two scenarios.
+In the positive image, two non-yielding Arvel loops share the CPU for
+eight slices. SysTick stops the timer and requests PendSV. The assembly
+entry saves r4–r11 on the process stack. Arvel checks the frame bounds,
+alignment and task progress, then selects the other saved frame.
+The first seven switches must return to thread mode on PSP (FFFFFFFD).
+The eighth progress check exits through QEMU semihosting. The negative
+image replaces the second task with a spin loop and must fail on slice two.
+
+SRAM offsets 0–27 hold scheduler state. The two 1 KiB process stacks end
+at offsets 0x800 and 0x1000. MSP starts at 0x2000. These are privileged
+tasks with basic integer frames only. The bounds checks run after stacking
+and cannot prevent stack corruption. This example provides no isolation,
+floating-point context support or real-time guarantee.
+See the [Cortex-M context switch walkthrough](https://interrupt.memfault.com/blog/cortex-m-rtos-context-switching).

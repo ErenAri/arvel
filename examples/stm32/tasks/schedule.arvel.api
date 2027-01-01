@@ -1,0 +1,9 @@
+api module bare::schedule;
+@no_alloc @no_block @no_hidden_copy
+pub fn run_task(let addr: i64) -> i64;
+@no_alloc @no_block @no_hidden_copy
+pub fn arm_slice() -> i64;
+@no_alloc @no_block @no_hidden_copy
+pub fn end_slice() -> i64;
+@no_alloc @no_block @no_hidden_copy
+pub fn pick_next(let saved: i64) -> i64;

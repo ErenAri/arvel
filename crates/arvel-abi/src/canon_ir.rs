@@ -429,22 +429,43 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
                 _ => {}
             }
         }
-        let local_offset = |mut addr| {
-            let mut delta = 0_i64;
-            for _ in 0..arithmetic.len() {
-                let Some(&(lhs, rhs, subtract)) = arithmetic.get(&addr) else { break };
-                if let Some(&value) = constants.get(&rhs) {
-                    delta = if subtract { delta.wrapping_sub(value) } else { delta.wrapping_add(value) };
-                    addr = lhs;
-                } else if !subtract && let Some(&value) = constants.get(&lhs) {
-                    delta = delta.wrapping_add(value);
-                    addr = rhs;
-                } else {
-                    return None;
-                }
+        // Resolve identity operations after collecting constants, independent
+        // of block order. Other bit operations may destroy pointer provenance.
+        for inst in f.blocks.iter().flat_map(|b| &b.insts) {
+            let source = match inst.op {
+                CanonOp::BitOr { lhs, rhs } | CanonOp::BitXor { lhs, rhs }
+                    if constants.get(&lhs) == Some(&0) => rhs,
+                CanonOp::BitOr { lhs, rhs } | CanonOp::BitXor { lhs, rhs }
+                | CanonOp::ShlWrap { lhs, rhs } | CanonOp::AShrWrap { lhs, rhs }
+                    if constants.get(&rhs) == Some(&0) => lhs,
+                CanonOp::BitAnd { lhs, rhs } if constants.get(&lhs) == Some(&-1) => rhs,
+                CanonOp::BitAnd { lhs, rhs } if constants.get(&rhs) == Some(&-1) => lhs,
+                _ => continue,
+            };
+            derived.entry(source).or_default().push(inst.id);
+        }
+        // Two different offsets suffice to prove a possible interior free:
+        // adding the same constant to both cannot make both zero. This also
+        // bounds propagation through loop-carried phis to two visits per edge.
+        let mut offsets: FxHashMap<ValId, Vec<i64>> = FxHashMap::default();
+        let mut pending: Vec<_> = allocations.iter().map(|&root| (root, 0_i64)).collect();
+        while let Some((value, delta)) = pending.pop() {
+            let seen = offsets.entry(value).or_default();
+            if seen.len() == 2 || seen.contains(&delta) {
+                continue;
             }
-            allocations.contains(&addr).then_some(delta)
-        };
+            seen.push(delta);
+            for &child in derived.get(&value).into_iter().flatten() {
+                let next = if let Some(&(lhs, rhs, subtract)) = arithmetic.get(&child) {
+                    let other = if value == lhs { rhs } else { lhs };
+                    let Some(&amount) = constants.get(&other) else { continue };
+                    if subtract { delta.wrapping_sub(amount) } else { delta.wrapping_add(amount) }
+                } else {
+                    delta // phi or bitwise identity
+                };
+                pending.push((child, next));
+            }
+        }
         // Propagate each local allocation through offsets and SSA joins.
         // Each (value, allocation) pair enters the worklist at most once,
         // including for loop-carried pointers with cyclic phi inputs.
@@ -695,7 +716,7 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
                     }
                     if callee == "pal_free" && let Some(&addr) = args.first()
                     {
-                        if local_offset(addr).is_some_and(|delta| delta != 0) {
+                        if offsets.get(&addr).is_some_and(|ds| ds.iter().any(|&d| d != 0)) {
                             errs.push(invalid("pal_free requires the original allocation address"));
                         }
                         if expired(&addr, &freed) {
