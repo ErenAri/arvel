@@ -545,6 +545,7 @@ fn byte_borrow_rejects_escape_forgery_and_out_of_range_reads() {
         write_arvel_pkg(&dir, api, &format!("impl module t::bytes;
 fn main() -> i64 {{ let b = rt_borrow_bytes(let 0, let 0); return {expr}; }}"));
         let result = Command::new(arvel_bin()).current_dir(repo_root())
+            .env("ARVEL_BUILD_DIR", dir.join("diagnostic-obj"))
             .arg("build").arg(&dir).arg("--release").output().unwrap();
         let error = String::from_utf8_lossy(&result.stderr);
         assert!(!result.status.success() && error.contains("InvalidByteBorrow"), "{expr}: {error}");
@@ -629,6 +630,7 @@ priv fn release(let a: i64) -> i64 {{ return drop_arg(let 1, let a); }}
 priv fn inspect(let a: i64) -> i64 {{ return pal_load_u8(let a); }}
 fn main() -> i64 {{ let p = pal_alloc(let 8); pal_store_u8(let p, let 0); {body} }}"#));
         let out = Command::new(arvel_bin()).current_dir(repo_root())
+            .env("ARVEL_BUILD_DIR", dir.join("diagnostic-obj"))
             .arg("build").arg(&dir).arg("--release").output().unwrap();
         let msg = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success() == ok && (ok || msg.contains("InvalidByteBorrow")), "{body}: {msg}");
@@ -669,6 +671,7 @@ fn numeric_slice_kind_bounds_and_local_free_are_checked() {
         write_arvel_pkg(&dir, api, &format!("impl module t::bad;
 fn main() -> i64 {{ let p = pal_alloc(let 8); let b = rt_borrow_i64(let p, let 1); {body} }}"));
         let out = Command::new(arvel_bin()).current_dir(repo_root())
+            .env("ARVEL_BUILD_DIR", dir.join("diagnostic-obj"))
             .arg("build").arg(&dir).arg("--release").output().unwrap();
         let msg = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success() && msg.contains("InvalidByteBorrow"), "{body}: {msg}");
@@ -1573,6 +1576,7 @@ fn main() -> i64 {
 "#,
     );
     let out = Command::new(arvel_bin()).current_dir(repo_root())
+        .env("ARVEL_BUILD_DIR", dir.join("diagnostic-obj"))
         .arg("build").arg(&dir).arg("--release").output().unwrap();
     assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("requires x86-64"));
     let (exe, _) = build_and_get_ir(&dir, &dir.join("obj"), "packed_dot", true, Some("x86-64-v3"));
