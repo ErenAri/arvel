@@ -10,6 +10,10 @@ or read the [native interface profile](docs/spec/native-v1.md).
 
 ---
 
+See the [V1.1 audit](docs/V1_1_AUDIT.md) for reproducible checks and known
+limitations. Benchmark tables below describe specific historical runs.
+The current four-engine comparisons show both wins and losses.
+
 ## Development roadmap
 
 The [system kernel](examples/system-kernel/README.md) boots on QEMU
@@ -133,7 +137,7 @@ arvel daemon stop
 
 ---
 
-## Zero-Asterisk 5-Language `arvel-db` Benchmarks (`V9-APEX-DOMINANCE`, Equal `x86-64-v3`, Linux AMD EPYC CI)
+## Historical arvel-db measurements on AMD EPYC (Linux x86-64-v3)
 
 Measured head-to-head on **equal `x86-64-v3` (AVX2+FMA)** against **C++23 (`clang++-22 -O3` + `<immintrin.h>` + direct `io_uring`)**, **Rust (`rustc --edition=2024 -O` + `std::arch::x86_64` AVX2/FMA + direct `io_uring`)**, **Zig (`0.14.1 -OReleaseFast` + `@Vector` + `std.os.linux.IoUring`)**, and **Go (`1.26.11`, `GOAMD64=v3`)** on CI Run [`51052536497`](https://github.com/ErenAri/arvel/actions/runs/51052536497) (median of 3 runs, **100% bit-exact checksum parity across all 5 languages + SQLite3**, **0 `unsafe` in ARVEL**, **0 TSan races across all 8 Linux TSan gates**):
 
@@ -152,7 +156,7 @@ Measured head-to-head on **equal `x86-64-v3` (AVX2+FMA)** against **C++23 (`clan
 - **Thread-per-Core Sharded `std::uring` (`IORING_REGISTER_FILES` + `IORING_REGISTER_BUFFERS` + `DEFER_TASKRUN`):** Verified live on Linux CI (`V8_URING_FIXED_BUFS_ACTIVE: OK`, `V9_URING_FIXED_FILES_ACTIVE: OK`, `V9_URING_SHARDED_TSAN_VERIFIED: OK`, `0` races).
 - **Zero-Copy Python Buffer Protocol Embedding:** `arvel_db_rag_create` / `arvel_db_rag_query_raw` / `arvel_db_rag_drop` consumes Python `array.array('f')` / NumPy raw pointers directly with zero copies (`V8_PYTHON_ZEROCOPY_VERIFIED: OK`, `impl_files_read=0`).
 
-### Zero-Overhead Python & C Embedding (`.arvel.api`-Only Header Gen)
+### Python and C embedding (`.arvel.api`-Only Header Gen)
 
 ```sh
 # Emit shared library + C99/C++20 header strictly from .arvel.api (impl_files_read=0, RL-1)

@@ -47,3 +47,23 @@ with (root / "timings.csv").open("x", newline="") as stream:
                     writer.writerow((series, r, pos, name, n, elapsed))
                     samples[name].append(elapsed)
         print("series", series, "median ns", {k: statistics.median(v) for k, v in samples.items()})
+
+# Keep perf syscalls outside the timed experiment. Restricted hosts record
+# unavailable events with an errno instead of inventing zero counts.
+import errno
+count = ct.CDLL(str(root / 'pmu.so')).count_sum
+count.argtypes = [ct.c_void_p, ct.c_void_p, ct.c_int64, ct.c_int64,
+                  ct.c_uint, ct.POINTER(ct.c_uint64)]
+count.restype = ct.c_int
+with (root / 'counters.csv').open('x', newline='') as stream:
+    writer = csv.writer(stream)
+    writer.writerow(('event', 'round', 'implementation', 'value', 'error'))
+    for event, label in enumerate(('cycles', 'instructions', 'branches', 'branch_misses')):
+        for r in range(1, 12):
+            rng.shuffle(order)
+            for name in order:
+                value = ct.c_uint64()
+                err = count(functions[name], ptr, n, expected, event, ct.byref(value))
+                if err == errno.EDOM:
+                    raise ValueError(f'{name}: incorrect profiled sum')
+                writer.writerow((label, r, name, '' if err else value.value, err))

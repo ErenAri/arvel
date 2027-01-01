@@ -90,12 +90,12 @@ jobs:
             echo "REALWORLD [$prog] LINUX ELF PARITY: TPDE=$C1 O3=$C2"
             test "$C1" = "$C2"
           done
-      - name: Run 1,030-Program Differential Fuzzer on Linux ELF
+      - name: Run 1,060-Program Differential Fuzzer on Linux ELF
         id: differential
         env:
           ARVEL_FUZZ_FAILURES: ${{ runner.temp }}/arvel-fuzz-failures
         run: |
-          target/release/arvel-fuzz --count 1000 --traps 30 --seed 12163682952494120961
+          target/release/arvel-fuzz --count 1000 --traps 60 --seed 12163682952494120961
       - name: Preserve generated sources on differential failure
         if: failure() && steps.differential.outcome == 'failure'
         uses: actions/upload-artifact@v4
@@ -108,7 +108,10 @@ jobs:
           for sanitizer in address,undefined thread; do
             clang-22 -std=c11 -O2 -fsanitize="$sanitizer" -fno-sanitize-recover=all runtime/arena_ownership_test.c runtime/arvel_rt.c -pthread -lm -o "$RUNNER_TEMP/arena_test"
             "$RUNNER_TEMP/arena_test"
+            clang-22 -std=c11 -O2 -fsanitize="$sanitizer" -fno-sanitize-recover=all runtime/soa_generation_test.c -pthread -lm -o "$RUNNER_TEMP/soa_test"
+            "$RUNNER_TEMP/soa_test"
           done
+          bash runtime/check_soa_traps.sh
       - name: V1 ThreadSanitizer (TSan) Stress Gate — BRC + task.scope + Oxide RFD 400 + DataFusion + freeze
         run: |
           clang-22 -std=c11 -O2 -fsanitize=thread -g -I runtime runtime/arvel_v1_tsan_stress.c runtime/arvel_rt.c -pthread -lm -o /tmp/arvel_v1_tsan

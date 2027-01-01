@@ -63,3 +63,41 @@ the narrower lanes before wrapping addition. The binary32 loop groups
 loads by four but keeps each addition in source order, including the
 initial negative zero. These checks establish correctness for the tested
 patterns. The final instruction selection and speed depend on the backend.
+
+## V1.1 regression check
+
+The hosted comparison uses GCC and G++ 13.3.0, Clang 18.1.3, Rust 1.101.0
+and Zig 0.14.1. The script checks these versions and logs the revision.
+For a separate local run set PROBE_RUST to the exact installed rustc version
+and label the result separately. Use a Linux image with Clang 18 as clang
+and without clang-22, which the Arvel driver would prefer. All timed
+implementations use the platform baseline, optimized shared libraries,
+no profile input, no cross-language LTO and one pinned thread.
+Use the same ABI and input for every library. The generic targets may
+still make different tuning choices. The plain loop and tier 1 are controls.
+Only the plain loop participates in timing.
+
+The [calibration table](calibration.csv) contains three series medians
+per job from four independent workflow runs. Rebuild it with
+
+```bash
+for id in 53173921946 53178262177 53178648490 53183596526; do
+    gh run download "$id" -p 'probe-*' -D "$id"
+done
+python3 -B bench/native-probe/calibrate.py 53173921946 53178262177 53178648490 53183596526
+```
+
+[gate.py](gate.py) validates all 651 samples before comparing the Arvel
+release median with the same-series Clang median. The per-vendor ceiling is
+1.10 times the greater of parity and the worst observed ratio. Two of
+three series over the ceiling fail. Each vendor needs at least two runs.
+This is a coarse relative slowdown alarm. Shared slowdowns, smaller
+regressions and other workloads can escape it. A new vendor needs review.
+CI verifies rejection of a deliberately wrong library and a separate
+threefold slowdown injected into a copy of the samples.
+
+The probe artifact includes timings.csv, summary.csv (median, median
+absolute deviation and sample variance), host.txt and counters.csv.
+Each event is counted separately outside the timed loop. A blank value
+and nonzero errno mean the event was unavailable or multiplexed.
+Only compare valid counters. Hosted VMs can restrict perf_event_open.

@@ -760,6 +760,7 @@ typedef struct ArvelSoaArena {
 } ArvelSoaArena;
 
 int64_t rt_soa_arena_new(int64_t ncols_i64, int64_t init_cap, int64_t stride_mask) {
+    if (init_cap > UINT32_MAX) arvel_trap_arena_stale();
     ArvelSoaArena* a = (ArvelSoaArena*)calloc(1, sizeof(ArvelSoaArena));
     if (!a) { fputs("ARVEL_TRAP:OOM\n", stderr); exit(105); }
     uint32_t ncols = (ncols_i64 > 0 && ncols_i64 <= 32) ? (uint32_t)ncols_i64 : 1;
@@ -782,6 +783,7 @@ int64_t rt_soa_arena_new(int64_t ncols_i64, int64_t init_cap, int64_t stride_mas
 }
 
 static void soa_arena_grow(ArvelSoaArena* a) {
+    if (a->cap > UINT32_MAX / 2u) arvel_trap_arena_stale();
     uint32_t ncap = a->cap ? a->cap * 2 : 64;
     uint32_t* ngen = (uint32_t*)calloc(ncap, sizeof(uint32_t));
     uint32_t* nfn = (uint32_t*)malloc(ncap * sizeof(uint32_t));
@@ -834,9 +836,15 @@ int64_t rt_soa_arena_remove(int64_t a_i64, int64_t handle_i64) {
     if (slot >= a->len || (g & 1u) == 0 || a->gen[slot] != g) {
         arvel_trap_arena_stale();
     }
-    a->gen[slot] = g + 1u; /* even = dead; next insert gets g + 2 */
-    a->free_next[slot] = a->free_head;
-    a->free_head = slot;
+    // Retire exhausted slots permanently. Wrapping back to generation
+    // one would make the first handle valid for an unrelated row.
+    if (g == UINT32_MAX) {
+        a->gen[slot] = 0;
+    } else {
+        a->gen[slot] = g + 1u;
+        a->free_next[slot] = a->free_head;
+        a->free_head = slot;
+    }
     a->live_cnt--;
     return 1;
 }
@@ -865,7 +873,7 @@ int64_t rt_soa_arena_len(int64_t a_i64) {
 
 int64_t rt_soa_arena_col_slice(int64_t a_i64, int64_t col_idx, int64_t out_slice_ptr) {
     ArvelSoaArena* a = (ArvelSoaArena*)(uintptr_t)a_i64;
-    if (col_idx < 0 || (uint32_t)col_idx >= a->ncols) {
+    if ((uint64_t)col_idx >= a->ncols) {
         arvel_trap_unreachable();
     }
     int64_t* sl = (int64_t*)(uintptr_t)out_slice_ptr;
