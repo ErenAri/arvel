@@ -400,16 +400,22 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
 
         // Forward may-free analysis for explicit local allocations. A new
         // execution of an allocation in a loop starts a fresh lifetime.
+        // A free must refer to the allocation base. Only diagnose a
+        // displacement if every step to a local allocation is constant.
+        let mut constants = FxHashMap::default();
+        let mut arithmetic = FxHashMap::default();
         let mut allocations = FxHashSet::default();
-        let mut offsets = FxHashMap::default();
         let mut derived: FxHashMap<ValId, Vec<ValId>> = FxHashMap::default();
         for inst in f.blocks.iter().flat_map(|b| &b.insts) {
             match &inst.op {
+                CanonOp::ConstI64(value) => {
+                    constants.insert(inst.id, *value);
+                }
                 CanonOp::Call { callee, .. } if callee == "pal_alloc" => {
                     allocations.insert(inst.id);
                 }
-                CanonOp::Add { lhs, .. } | CanonOp::Sub { lhs, .. } => {
-                    offsets.insert(inst.id, *lhs);
+                CanonOp::Add { lhs, rhs, .. } | CanonOp::Sub { lhs, rhs, .. } => {
+                    arithmetic.insert(inst.id, (*lhs, *rhs, matches!(inst.op, CanonOp::Sub { .. })));
                     derived.entry(*lhs).or_default().push(inst.id);
                     if let CanonOp::Add { rhs, .. } = &inst.op {
                         derived.entry(*rhs).or_default().push(inst.id);
@@ -423,6 +429,22 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
                 _ => {}
             }
         }
+        let local_offset = |mut addr| {
+            let mut delta = 0_i64;
+            for _ in 0..arithmetic.len() {
+                let Some(&(lhs, rhs, subtract)) = arithmetic.get(&addr) else { break };
+                if let Some(&value) = constants.get(&rhs) {
+                    delta = if subtract { delta.wrapping_sub(value) } else { delta.wrapping_add(value) };
+                    addr = lhs;
+                } else if !subtract && let Some(&value) = constants.get(&lhs) {
+                    delta = delta.wrapping_add(value);
+                    addr = rhs;
+                } else {
+                    return None;
+                }
+            }
+            allocations.contains(&addr).then_some(delta)
+        };
         // Propagate each local allocation through offsets and SSA joins.
         // Each (value, allocation) pair enters the worklist at most once,
         // including for loop-carried pointers with cyclic phi inputs.
@@ -440,8 +462,8 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
         }
         let base = |mut addr| {
             // A malformed cyclic SSA graph must not hang verification.
-            for _ in 0..offsets.len() {
-                let Some(&parent) = offsets.get(&addr) else { break };
+            for _ in 0..arithmetic.len() {
+                let Some(&(parent, _, _)) = arithmetic.get(&addr) else { break };
                 addr = parent;
             }
             addr
@@ -655,7 +677,13 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
                 let mut accepts_borrow = false;
                 if let CanonOp::Call { callee, args } = &inst.op {
                     let memory_args = match callee.as_str() {
-                        "pal_memcpy" | "pal_memmove" | "simd_q4_q8_dot_blocks" | "simd_q4_panel8" => 2,
+                        "pal_memcpy" | "pal_memmove" | "simd_q4_q8_dot_blocks" | "simd_q4_panel8"
+                        | "simd_u8x32_match" | "simd_f32_dot32_blocks" => 2,
+                        "rt_load_u64_le" | "rt_load_u32" | "rt_store_u32" | "rt_store_u64_le"
+                        | "rt_store_i64" | "rt_volatile_read64" | "rt_volatile_write64"
+                        | "rt_mmio_read32" | "rt_mmio_write32" | "rt_mmio_read8" | "rt_mmio_write8"
+                        | "rt_shared_add64" | "rt_shared_read64" | "simd_popcount512_blocks"
+                        | "simd_u8x32_eq_mask" => 1,
                         name if name.starts_with("pal_load_") || name.starts_with("pal_store_") => 1,
                         _ => 0,
                     };
@@ -667,6 +695,9 @@ pub fn verify_canon_module(module: &CanonModule) -> Result<(), Vec<CanonVerifyEr
                     }
                     if callee == "pal_free" && let Some(&addr) = args.first()
                     {
+                        if local_offset(addr).is_some_and(|delta| delta != 0) {
+                            errs.push(invalid("pal_free requires the original allocation address"));
+                        }
                         if expired(&addr, &freed) {
                             errs.push(invalid("possible duplicate pal_free through an alias"));
                         }

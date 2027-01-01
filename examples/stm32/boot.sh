@@ -6,6 +6,21 @@ mkdir -p "$out"
 out=$(realpath "$out")
 arvel=${ARVEL:-"$here/../../target/release/arvel"}
 ARVEL_BUILD_DIR="$out/build" "$arvel" build "$here/src" --release --freestanding=thumbv7m --no-alloc --out "$out/uart.o"
+# Check the function-level contract without the whole-build --no-alloc flag.
+mkdir -p "$out/allocating"
+cp "$here/src/uart.arvel.api" "$out/allocating/"
+sed '/^fn systick()/a\    pal_alloc(let 16);' "$here/src/uart.arvel.impl" > "$out/allocating/uart.arvel.impl"
+if ARVEL_BUILD_DIR="$out/allocating-build" "$arvel" build "$out/allocating" --release \
+    --freestanding=thumbv7m --out "$out/allocating.o" 2>"$out/allocating.log"; then
+    echo "Unexpected success for allocating handler" >&2
+    exit 1
+fi
+grep -Eq '@no_alloc: .*::systick .*pal_alloc' "$out/allocating.log"
+mkdir -p "$out/disabled"
+cp "$here/src/uart.arvel.api" "$out/disabled/"
+# Negative control leaves the counter running with TICKINT disabled.
+sed 's/let timer, let 7);/let timer, let 5);/' "$here/src/uart.arvel.impl" > "$out/disabled/uart.arvel.impl"
+ARVEL_BUILD_DIR="$out/disabled-build" "$arvel" build "$out/disabled" --release --freestanding=thumbv7m --no-alloc --out "$out/disabled.o"
 for family in f1 f2f4; do
     addr=0x40013800
     boards=(stm32vldiscovery)
@@ -14,12 +29,28 @@ for family in f1 f2f4; do
         boards=(netduino2 netduinoplus2 olimex-stm32-h405)
     fi
     "${CLANG:-clang}" --target=thumbv7m-none-eabi -mcpu=cortex-m3 -DUSART1="$addr" -c "$here/reset.S" -o "$out/reset.o"
-    "${LD_LLD:-ld.lld}" --gc-sections --no-undefined -T "$here/memory.ld" "$out/reset.o" "$out/uart.o" -o "$out/$family.elf"
-    test -z "$(nm -u "$out/$family.elf")"
-    for board in "${boards[@]}"; do
-        timeout 10 qemu-system-arm -M "$board" -display none -monitor none -serial stdio -nic none \
-            -semihosting-config enable=on,target=native -kernel "$out/$family.elf" </dev/null >"$out/$board.log"
-        printf 'ARVEL OK\n' | cmp - "$out/$board.log"
-        echo "$board passed"
+    for variant in uart disabled; do
+        file="$out/$family"
+        if [[ $variant == disabled ]]; then file="$out/disabled/$family"; fi
+        "${LD_LLD:-ld.lld}" --gc-sections --no-undefined -T "$here/memory.ld" "$out/reset.o" "$out/$variant.o" -o "$file.elf"
+        test -z "$(nm -u "$file.elf")"
+        for board in "${boards[@]}"; do
+            log="$(dirname "$file")/$board"
+            rc=0
+            timeout 10 qemu-system-arm -M "$board" -display none -monitor none -serial stdio -nic none \
+                -d int -D "$log.trace" -semihosting-config enable=on,target=native \
+                -kernel "$file.elf" </dev/null >"$log.log" || rc=$?
+            if [[ $variant == uart ]]; then
+                test "$rc" = 0
+                printf 'ARVEL OK\n' | cmp - "$log.log"
+                test "$(grep -c 'taking pending .*exception 15$' "$log.trace")" -eq 4
+                test "$(grep -c 'previous exception 15$' "$log.trace")" -eq 4
+            else
+                test "$rc" = 1
+                test ! -s "$log.log"
+                if grep -q 'exception 15$' "$log.trace"; then exit 1; fi
+            fi
+            echo "$board $variant passed"
+        done
     done
 done

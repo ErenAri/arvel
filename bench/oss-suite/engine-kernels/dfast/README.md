@@ -120,3 +120,30 @@ python -B "$suite/report.py" --double-fast --internal "$work"/97?.csv
 To inspect the archived runs directly, use
 `python -B bench/oss-suite/engine-kernels/report.py --double-fast bench/oss-suite/engine-kernels/dfast/results/delayed/*.csv`.
 For the first implementation use `dfast/results/*.csv` instead.
+
+## Hosted x86-64 and AArch64 runs
+
+With the release CLI built, Clang, Make, Rust, Python 3.12 and ziglang
+0.14.1 installed, run the following from the repository root in a fresh
+directory.
+
+```sh
+python3 -B bench/oss-suite/engine-kernels/dfast/host.py "$(mktemp -d)"
+```
+
+The native probe workflow runs this command on both Linux architectures.
+It checks pinned source hashes for Zstandard 1.5.7 and Redis 7.2.4 and
+verifies all six libraries before measuring. The Arm build uses Armv8-A
+for Clang, generic AArch64 for rustc, baseline for Zig and the default
+Arvel target. The x86 build targets x86-64-v3. No PGO or LTO is requested.
+See the [upstream block](https://github.com/facebook/zstd/blob/v1.5.7/lib/compress/zstd_double_fast.c)
+and [build script](build_blocks.py).
+
+Each timed level-3 frame must match stock bytes. All five instrumented
+variants must enter DoubleFast 40 times and cover all 5,170,146 bytes
+of the Redis C corpus. Three seeds run in one process, each with one
+warmup and 21 randomized rounds on the first allowed logical CPU.
+Raw CSVs include wall time, process CPU time, sizes and frame digest.
+The workflow uploads these with compiler and host details. Timings on
+a shared runner are observations, not regression thresholds. The
+correctness checks are required for CI success.

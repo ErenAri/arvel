@@ -28,3 +28,31 @@ fn transmit(let budget: i64, let base: i64) -> i64 {
     rt_io_fence();
     return 1;
 }
+
+// SysTick uses the processor clock. Reserve the first SRAM word for ticks.
+fn start_ticks(let cycles: i64) -> i64 {
+    if cycles < 2 || cycles > 16777216 {
+        return 0;
+    }
+    let timer = 3758153744;
+    rt_mmio_write32(let timer, let 0);
+    rt_mmio_write32(let 3758157060, let 33554432);
+    rt_mmio_write32(let 536870912, let 0);
+    rt_mmio_write32(let timer +% 4, let cycles -% 1);
+    rt_mmio_write32(let timer +% 8, let 0);
+    rt_io_fence();
+    rt_mmio_write32(let timer, let 7);
+    return 1;
+}
+
+// Exception 15. Cortex-M stacks the caller-saved registers on entry.
+fn systick() -> i64 {
+    let count = rt_mmio_read32(let 536870912) +% 1;
+    if count == 4 {
+        rt_mmio_write32(let 3758153744, let 0);
+        rt_mmio_write32(let 3758157060, let 33554432);
+        rt_io_fence();
+    }
+    rt_mmio_write32(let 536870912, let count);
+    return 0;
+}

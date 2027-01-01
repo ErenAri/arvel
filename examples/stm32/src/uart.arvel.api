@@ -1,3 +1,8 @@
 api module bare::uart;
 @no_alloc @no_hidden_copy
 pub fn transmit(let budget: i64, let base: i64) -> i64;
+
+@no_alloc @no_block @no_hidden_copy
+pub fn start_ticks(let cycles: i64) -> i64;
+@no_alloc @no_block @no_hidden_copy
+pub fn systick() -> i64;
