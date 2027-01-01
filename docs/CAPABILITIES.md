@@ -93,4 +93,9 @@ checks that a newly executed allocation starts fresh.
 This analysis is conservative at joins. It can reject correlated branches
 that select disjoint allocations. Raw addresses recovered from memory,
 foreign calls, other integer transforms and arbitrary pointer provenance
-remain outside its guarantees. It does not validate interior frees.
+remain outside its guarantees. The verifier rejects a free at a provable nonzero constant offset
+from a local allocation, including reversed addition and chained offsets.
+Offsets that cancel to zero are accepted. Dynamic displacements and
+offsets passed through a phi node still need caller validation. Stale
+access checks also cover the named raw loads and stores, volatile,
+MMIO, shared atomic and SIMD operations listed in the verifier.

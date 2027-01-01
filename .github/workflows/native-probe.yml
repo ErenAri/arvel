@@ -4,6 +4,9 @@ on:
     paths:
       - 'bench/native-probe/**'
       - 'bench/oss-suite/engine-kernels/quantized/arvel/**'
+      - 'bench/oss-suite/engine-kernels/dfast/**'
+      - 'bench/oss-suite/engine-kernels/build.py'
+      - 'bench/oss-suite/engine-kernels/run.py'
       - '.github/workflows/native-probe.yml'
       - 'crates/**'
       - 'runtime/**'
@@ -33,6 +36,25 @@ jobs:
           cargo build --locked --release -p arvel-cli
           bash bench/native-probe/operators.sh "$RUNNER_TEMP/operators"
           bash bench/native-probe/run.sh "$RUNNER_TEMP/probe"
+      - name: Verify and measure Zstandard DoubleFast
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/df"
+          {
+            uname -m
+            lscpu
+            clang --version
+            rustc --version
+            python3 -m ziglang version
+          } > "$RUNNER_TEMP/df/host.txt"
+          python3 -B bench/oss-suite/engine-kernels/dfast/host.py "$RUNNER_TEMP/df" | tee "$RUNNER_TEMP/df/build.log"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: doublefast-${{ runner.arch }}
+          path: |
+            ${{ runner.temp }}/df/*.csv
+            ${{ runner.temp }}/df/host.txt
+            ${{ runner.temp }}/df/build.log
       - name: Compare packed Q4 panels with scalar C
         if: runner.arch == 'X64'
         run: bash bench/native-probe/panel.sh "$RUNNER_TEMP/panel"
@@ -60,6 +82,8 @@ jobs:
           path: |
             ${{ runner.temp }}/stm32/*.elf
             ${{ runner.temp }}/stm32/*.log
+            ${{ runner.temp }}/stm32/*.trace
+            ${{ runner.temp }}/stm32/disabled/*.trace
       - uses: actions/upload-artifact@v4
         if: runner.arch == 'X64'
         with:

@@ -13,7 +13,6 @@ import time
 from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 
-import numpy as np
 
 NAMES = ('Stock', 'C', 'Cpp', 'Rust', 'Zig', 'Arvel')
 P = ct.c_void_p
@@ -53,6 +52,7 @@ class Engines:
         self.bridge.select_kernels(*funcs, self.orig_dot, self.orig_find)
 
     def check(self):
+        import numpy as np
         rng = np.random.default_rng(513)
         for n in [*range(130), 172, 255, 256, 257, 511, 512, 513, 1023, 1024, 1025, 4097]:
             raw = rng.bytes(n)

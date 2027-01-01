@@ -1,6 +1,7 @@
 """Link complete DoubleFast block implementations into pinned, otherwise stock Zstd."""
 from pathlib import Path
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -13,18 +14,23 @@ SHA = '37d7284556b20954e56e1ca85b80226768902e2edabd3b649e9e72c0c9012ee3'
 
 
 def build(work):
+    machine = platform.machine()
+    if machine not in ('x86_64', 'aarch64'):
+        raise ValueError(f'unsupported target {machine}')
+    arm = machine == 'aarch64'
+    arch = '-march=armv8-a' if arm else ARCH
     work.mkdir(parents=True, exist_ok=True)
     if (work / 'Arvel.so').exists():
         raise ValueError('choose a fresh output directory')
     tree = work / 'upstream'
     fetch(tree, 'facebook/zstd', 'v1.5.7', SHA)
     lib = tree / 'lib'
-    run('make', '-j4', 'libzstd', 'CC=clang', 'CFLAGS=-O3 -fPIC ' + ARCH, cwd=lib)
+    run('make', '-j4', 'libzstd', 'CC=clang', 'CFLAGS=-O3 -fPIC ' + arch, cwd=lib)
     shutil.copyfile(lib / 'libzstd.so', work / 'Stock.so')
     objects, = (lib / 'obj').glob('*/dynamic')
     common = sorted(p for p in objects.glob('*.o') if p.name != 'zstd_double_fast.o')
     original = objects / 'zstd_double_fast.o'
-    flags = ['-O3', ARCH, '-fPIC', '-DZSTD_MULTITHREAD', '-DXXH_NAMESPACE=ZSTD_',
+    flags = ['-O3', arch, '-fPIC', '-DZSTD_MULTITHREAD', '-DXXH_NAMESPACE=ZSTD_',
              '-I', lib / 'compress']
     for name, defines in [('adapter', []), ('observer', ['-DDF_UPSTREAM'])]:
         run('clang', *flags, *defines, '-c', HERE / 'adapter.c', '-o', work / (name + '.o'))
@@ -32,12 +38,12 @@ def build(work):
     cpp.write_text('extern "C" {\n#include "zstd_double_fast.c"\n}\n')
     run('clang++', *flags, '-c', cpp, '-o', work / 'Cpp.o')
     run('rustc', '--edition=2021', '--crate-type=lib', '--emit=obj', '-Copt-level=3',
-        '-Ctarget-cpu=x86-64-v3', '-Cpanic=abort', '-Crelocation-model=pic',
+        '-Ctarget-cpu=generic' if arm else '-Ctarget-cpu=x86-64-v3', '-Cpanic=abort', '-Crelocation-model=pic',
         HERE / 'block.rs', '-o', work / 'Rust.o')
     run(sys.executable, '-m', 'ziglang', 'build-obj', '-O', 'ReleaseFast', '-fPIC',
-        '-mcpu=x86_64_v3', HERE / 'block.zig', '-femit-bin=Zig.o', cwd=work)
+        '-mcpu=baseline' if arm else '-mcpu=x86_64_v3', HERE / 'block.zig', '-femit-bin=Zig.o', cwd=work)
     subprocess.run([ARVEL, 'build', HERE / 'arvel', '--lib', '--release', '--no-alloc',
-                    '--no-block', '--target-cpu=x86-64-v3', '--out', work / 'kernel.so'],
+                    '--no-block', *([] if arm else ['--target-cpu=x86-64-v3']), '--out', work / 'kernel.so'],
                    env=dict(os.environ, ARVEL_BUILD_DIR=str(work / 'obj')), cwd=ROOT, check=True)
     obj, = (work / 'obj').glob('*/block.arvel.impl.o')
     shutil.copyfile(obj, work / 'Arvel.o')
